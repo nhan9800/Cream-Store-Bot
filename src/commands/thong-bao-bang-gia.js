@@ -46,8 +46,9 @@ export function buildPriceAnnouncementContent(guildId, products) {
     : [];
   const netflixLines = netflixSlot
     ? [
-      `### ${E('brand_netflix')} Netflix Slot 1 Tháng · Ổn Định`,
+      `### ${E('brand_netflix')} Netflix Premium 4K · Profile Private (1 Tháng)`,
       `- **Giá bán:** ${formatCurrency(netflixSlot.price)}`,
+      '- **Gói cao cấp nhất:** 4K UHD · 1 profile riêng tư · Có hàng liền.',
       `- **Gia hạn:** Hỗ trợ gia hạn tiếp trên tài khoản đã cấp.`,
     ]
     : [];

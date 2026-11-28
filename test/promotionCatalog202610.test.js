@@ -11,7 +11,7 @@ import {
 // Independent fixture for owner sale prices outside the November catalog changes.
 const ownerPrices = {
   'sale-server-boost-3-months': 280000,
-  'sale-netflix-premium-4k-private-1-month': 75000,
+  'sale-netflix-premium-4k-private-1-month': 65000,
   'sale-office-365-onedrive-12-months': 200000,
   'sale-capcut-pro-1-month': 55000,
   'sale-capcut-pro-6-months': 290000,

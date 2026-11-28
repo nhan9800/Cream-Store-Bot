@@ -261,13 +261,14 @@ describe('Cenar price board V3', () => {
     expect(products.find(product => product.product_key === 'discord-nitro-boost-1-nam-login').price).toBe(850000);
   });
 
-  it('publishes only the stable 75k Netflix Slot and retires the 35k product', () => {
+  it('publishes the owner-priced 65k Netflix Premium 4K Private and retires the 35k product', () => {
     const netflixSlot = DEFAULT_PRODUCT_CATALOG.find((product) => (
       product.product_key === 'netflix-extra-1-month-renewable'
     ));
-    expect(netflixSlot?.price).toBe(75000);
-    expect(netflixSlot?.name).toContain('Netflix Slot');
-    expect(netflixSlot?.description).toContain('ổn định');
+    expect(netflixSlot?.price).toBe(65000);
+    expect(netflixSlot?.name).toContain('Netflix Premium 4K');
+    expect(netflixSlot?.name).toContain('Profile Private');
+    expect(netflixSlot?.description).toContain('Có hàng liền');
     expect(netflixSlot?.description).toContain('hỗ trợ gia hạn tiếp');
     expect(DEFAULT_PRODUCT_CATALOG.some((product) => (
       product.product_key === 'netflix-premium-1-month-non-renewable'
@@ -276,19 +277,19 @@ describe('Cenar price board V3', () => {
     const products = getActiveProducts(GUILD_ID);
     const activeNetflix = products.filter((product) => /netflix/i.test(product.name));
     expect(activeNetflix).toHaveLength(1);
-    expect(activeNetflix[0].price).toBe(75000);
+    expect(activeNetflix[0].price).toBe(65000);
 
     const netflixPanel = buildPriceBoardPayloads(GUILD_ID, {}, products)
       .map((payload) => serialize(payload))
-      .find((json) => json.includes('Netflix Slot · Ổn Định'));
-    expect(netflixPanel).toContain('Netflix Slot 1 Tháng');
-    expect(netflixPanel).toContain('75.000');
+      .find((json) => json.includes('Netflix Premium · 4K Private'));
+    expect(netflixPanel).toContain('Netflix Premium 4K');
+    expect(netflixPanel).toContain('65.000');
     expect(netflixPanel).not.toContain('35.000');
-    expect(netflixPanel).toContain('hỗ trợ gia hạn tiếp');
+    expect(netflixPanel).toContain('Hỗ trợ gia hạn tiếp');
 
     const announcement = buildPriceAnnouncementContent(GUILD_ID, products);
-    expect(announcement).toContain('Netflix Slot 1 Tháng · Ổn Định');
-    expect(announcement).toContain('75.000');
+    expect(announcement).toContain('Netflix Premium 4K · Profile Private (1 Tháng)');
+    expect(announcement).toContain('65.000');
     expect(announcement).not.toContain('35.000');
     expect(announcement).toContain('Hỗ trợ gia hạn tiếp');
   });
