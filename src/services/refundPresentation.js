@@ -18,7 +18,8 @@ const groupAccount = account => account.replace(/(.{4})(?=.)/g, '$1 ');
 
 // Each card uses distinct custom artwork; a slot is skipped when it resolves to an ID already used.
 const SLOTS = {
-  brand: ['payment_refund', 'guide_refund', 'icon_announce'], receipt: ['order_id', 'cenar_ui27_receipt'],
+  // payment_refund resolves to a thumbs-down asset; refund cards lead with the neutral notice icon.
+  brand: ['icon_announce', 'guide_refund', 'payment_refund'], receipt: ['order_id', 'cenar_ui27_receipt'],
   product: ['order_product', 'cenar_ui27_product'], calendar: ['icon_calendar', 'cenar_ui27_calendar'],
   paid: ['payment_money', 'cenar_ui27_money'], usage: ['icon_chart', 'cenar_ui27_chart'], fee: ['icon_price', 'cenar_ui27_price'],
   other: ['cenar_ui27_clipboard', 'icon_clipboard'], total: ['status_check', 'cenar_ui27_check'], change: ['panel_edit', 'cenar_ui27_edit'],
@@ -62,13 +63,13 @@ export function refundQuoteLines(q, d = {}) {
     `${d.fee || ''} **${feeLabel}** · −${money(q.fee)}`,
     ...otherLines(q, d),
     '', `### ${d.total || ''} Số còn hoàn: ${money(q.refund)}`,
-    `-# Tiền gốc − phần đã dùng − ${isStandard(q) ? 'phí xử lý' : 'khoản bổ sung'}. Các khoản trừ làm tròn xuống 1đ.`,
+    `-# Tiền gốc − phần đã dùng − ${isStandard(q) ? 'phí xử lý' : 'khoản bổ sung'}${q.otherDeduction > 0 ? ' − chi phí khác' : ''}. Các khoản trừ làm tròn xuống 1đ.`,
   ];
 }
 
 function timeSection(q, d) {
   if (!q.start) return `### ${d.calendar} Thời gian sử dụng\nĐơn chưa được giao nên **không trừ thời gian sử dụng**.`;
-  const stop = isStandard(q) ? 'ngày bạn yêu cầu hoàn' : 'mở bảo hành';
+  const stop = isStandard(q) && q.cutoffSource !== 'WARRANTY' ? 'ngày bạn yêu cầu hoàn' : 'mở bảo hành';
   return `### ${d.calendar} Thời gian đối soát\n**Bắt đầu:** ${stamp(q.start)}\n**Hết hạn:** ${stamp(q.end)}\n**Dừng tính sử dụng:** ${stamp(q.cutoff)} · ${stop}\n**Đã dùng:** ${days(q.usedMs)} / ${days(q.totalMs)} ngày${q.downtimeMs > 1500 ? `\n**Đã loại trừ thời gian chờ bảo hành:** ${days(q.downtimeMs)} ngày` : ''}`;
 }
 
