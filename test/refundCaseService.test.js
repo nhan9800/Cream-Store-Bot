@@ -151,6 +151,17 @@ describe('re-offer after the customer accepted (2026-11-28)', () => {
       refund_amount: again.quote.refund });
   });
 
+  it('keeps the replaced quote usage window and the reason text intact', () => {
+    const ready = accept();
+    const start = Date.parse(ready.quote.start);
+    const earlier = { ...ready.quote, cutoff: new Date(start + 4 * DAY).toISOString(), downtimeMs: DAY };
+    db.prepare('UPDATE order_refund_cases SET quote_json=? WHERE id=?').run(JSON.stringify(earlier), ready.id);
+    const row = open({ feePercent: 30, reoffer: { note: 'Chi phí nguồn   đã sử dụng, shop xin lỗi', notPaid: true } });
+    expect(row.quote.reoffer.note).toBe('Chi phí nguồn đã sử dụng, shop xin lỗi');
+    expect(row.quote.cutoff).toBe(new Date(start + 3 * DAY).toISOString());
+    expect(row.quote.usedMs).toBe(3 * DAY);
+  });
+
   it('shows the customer why the quote changed and every named cost, with distinct emoji', () => {
     accept();
     const row = open({ feePercent: 45, otherDeduction: 2000, otherItems: [{ label: 'Phí chuyển khoản', amount: 5000 }, { label: 'Phí bảo hành đã dùng', amount: 10000 }],

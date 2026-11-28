@@ -77,12 +77,18 @@ export function openStandardRefundCase(db, { orderCode, guildId, actorId, reason
       order = recordPaidOrderRefund(db, { orderCode, guildId, actorId, action: 'REFUND_PENDING', reason }).updated;
     }
     if (order.status !== 'REFUND_PENDING') fail('Đơn này không thể mở hồ sơ hoàn (đã hoàn hoặc trạng thái không hỗ trợ).');
-    const quote = toCaseQuote(previewOrderRefund(db, order, { reasonCode, feePercent, otherDeduction, otherItems }));
-    if (quote.refund < 1) fail('Theo bảng tính không còn số tiền hoàn. Kiểm tra lại phí hoặc thời gian đã dùng.');
     const existing = getRefundCase(db, orderCode);
+    // A re-offer changes the shop's deductions, never the customer's usage: keep the cutoff
+    // (minus any warranty downtime, e.g. Gemini desk quotes) of the quote being replaced.
+    const prior = reoffer && existing?.active ? existing.quote : null;
+    const priorCutoff = Date.parse(prior?.cutoff ?? '');
+    const cutoffAt = Number.isFinite(priorCutoff)
+      ? new Date(priorCutoff - Math.max(0, Number(prior.downtimeMs) || 0)).toISOString() : undefined;
+    const quote = toCaseQuote(previewOrderRefund(db, order, { reasonCode, feePercent, otherDeduction, otherItems, cutoffAt }));
+    if (quote.refund < 1) fail('Theo bảng tính không còn số tiền hoàn. Kiểm tra lại phí hoặc thời gian đã dùng.');
     const now = new Date().toISOString();
     if (reoffer) {
-      const reason = String(reoffer.note ?? '').replace(/s+/g, ' ').trim();
+      const reason = String(reoffer.note ?? '').replace(/\s+/g, ' ').trim();
       if (!existing?.active) fail('Đơn chưa có hồ sơ hoàn đang mở. Dùng /hoantien mo-ho-so trước.');
       if (reoffer.notPaid !== true) fail('Chỉ chào lại khi shop CHƯA chuyển tiền theo mức cũ. Nếu đã chuyển, ghi nhận bằng /hoantien ghi-nhan.');
       if (reason.length < 5) fail('Cần ghi lý do điều chỉnh (ít nhất 5 ký tự). Khách sẽ đọc lý do này.');
