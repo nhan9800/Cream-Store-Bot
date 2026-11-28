@@ -959,7 +959,9 @@ export function buildPaymentQrV2({ order, attachmentName = null, checkoutUrl = n
     new TextDisplayBuilder().setContent(joinLines(
       h2(`${E('payment_payos')} ${international ? 'SECURE BANK CHECKOUT' : 'THANH TOÁN ĐƠN HÀNG'}`),
       `${fmt.user(order.customer_id)} · ${E('order_id')} ${fmt.code(order.order_code)}`,
-      international ? `${E('payment_qr')} Scan the QR code or select ${fmt.b('Pay Now')}.` : `${E('payment_qr')} Quét QR hoặc bấm ${fmt.b('Thanh Toán Ngay')}.`,
+      hasImage
+        ? (international ? `${E('payment_qr')} Scan the QR code or select ${fmt.b('Pay Now')}.` : `${E('payment_qr')} Quét QR hoặc bấm ${fmt.b('Thanh Toán Ngay')}.`)
+        : (international ? `${E('payment_qr')} Open ${fmt.b('Open QR / Pay')} to view this invoice's QR on PayOS.` : `${E('payment_qr')} Bấm ${fmt.b('Mở QR / Thanh Toán')} để xem mã QR của đơn này trên PayOS.`),
     ))
   );
 
@@ -1014,7 +1016,9 @@ export function buildPaymentQrV2({ order, attachmentName = null, checkoutUrl = n
 
   const actionRow = new ActionRowBuilder();
   if (checkoutUrl && /^https?:\/\//i.test(checkoutUrl)) {
-    const payBtn = new ButtonBuilder().setLabel(international ? 'Pay Now' : 'Thanh Toán Ngay').setStyle(ButtonStyle.Link).setURL(checkoutUrl);
+    const payBtn = new ButtonBuilder().setLabel(hasImage
+      ? (international ? 'Pay Now' : 'Thanh Toán Ngay')
+      : (international ? 'Open QR / Pay' : 'Mở QR / Thanh Toán')).setStyle(ButtonStyle.Link).setURL(checkoutUrl);
     const ePay = E.component('payment_checkout'); if (ePay) payBtn.setEmoji(ePay);
     actionRow.addComponents(payBtn);
   }

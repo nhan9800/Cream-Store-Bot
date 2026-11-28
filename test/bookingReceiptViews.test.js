@@ -21,6 +21,16 @@ describe('Cenar Booking receipt cards', () => {
   beforeEach(() => vi.setSystemTime(now));
   afterEach(() => vi.useRealTimers());
 
+  it('retains the exact payable invoice and native details when guild attachments are unavailable', async () => {
+    const payload = await buildBookingReceiptCard({ ...pending, payment, attachmentsAllowed: false });
+    const view = inspect(payload);
+    expect(payload.files).toBeUndefined();
+    expect(view.image).toBeUndefined();
+    expect(view.text).toContain('125.000');
+    expect(view.text).toContain('xem mã QR');
+    expect(view.buttons[0].url).toBe(payment.checkoutUrl);
+  });
+
   it.each([
     ['BOOKING', 'Hóa đơn đặt lịch', 'booking'], ['DEPOSIT', 'Biên nhận nạp tiền', 'nap-tien'],
     ['DONATION', 'Biên nhận ủng hộ', 'ung-ho'], ['REFUND', 'Biên nhận hoàn tiền', 'hoan-tien'],

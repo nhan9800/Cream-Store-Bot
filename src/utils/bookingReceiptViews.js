@@ -170,9 +170,11 @@ export async function buildBookingReceiptCard(input) {
   const { title, code, amount, description, rows, status, preview, checkoutUrl, qr, payableBooking } = model;
   const fileName = `cenar-${preview ? 'mau-' : ''}${model.file}.png`;
   let image;
-  try {
-    image = await renderReceiptArtwork(model);
-  } catch { /* Maintain the native text and PayOS button if the renderer is temporarily unavailable. */ }
+  if (input.attachmentsAllowed !== false) {
+    try {
+      image = await renderReceiptArtwork(model);
+    } catch { /* Maintain native text and PayOS when artwork is unavailable. */ }
+  }
 
   const container = bookingTicketCard({ section: preview ? 'XEM TRƯỚC' : 'BIÊN NHẬN RIÊNG', title: preview ? `BẢN MẪU · ${title}` : title,
     subtitle: `**${amount}** · ${preview ? 'Số tiền minh họa' : status.text}`, emoji: input.emoji, accent: Number.parseInt(status.color.slice(1), 16) });
@@ -191,7 +193,7 @@ export async function buildBookingReceiptCard(input) {
     container.addActionRowComponents(new ActionRowBuilder().addComponents(button));
   }
   if (checkoutUrl || (qr && image)) addBookingTicketSection(container,
-    '-# Kiểm tra số tiền và nội dung chuyển khoản. Bot cập nhật hóa đơn sau khi PayOS đối soát.');
+    `${!image && checkoutUrl ? 'Mở thanh toán PayOS để xem mã QR của hóa đơn này.\n' : ''}-# Kiểm tra số tiền và nội dung chuyển khoản. Bot cập nhật hóa đơn sau khi PayOS đối soát.`);
   else if (payableBooking && status === statuses.PENDING) addBookingTicketSection(container,
     '-# Mở phiếu để staff kiểm tra thông tin thanh toán.');
   const payload = bookingTicketPayload(container);
