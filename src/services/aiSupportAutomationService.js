@@ -532,6 +532,7 @@ async function createVerifiedOrderFromInteraction(interaction, ticket, product, 
   try {
     await sendOrRefreshPaymentQr({ guild: interaction.guild, orderCode: order.order_code });
   } catch (payosError) {
+    if (['PAYMENT_RECONCILIATION_REQUIRED', 'PAYMENT_IDENTITY_MISMATCH', 'PAYMENT_METHOD_LOCKED', 'PAYMENT_DELIVERY_FAILED'].includes(payosError.code)) throw payosError;
     qrProvider = 'VIETQR';
     await sendVietQRPayment({ guild: interaction.guild, orderCode: order.order_code }).catch(async (vietqrError) => {
       qrProvider = null;

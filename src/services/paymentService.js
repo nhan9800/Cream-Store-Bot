@@ -34,6 +34,7 @@ import { createBookingLedger, getBookingInvoiceForOrder, isBookingPayOSReceipt }
 import { createBookingReceiptService } from './bookingReceiptService.js';
 import { bookingPortal } from './bookingStoreSetupService.js';
 import { buildBookingReceiptCard } from '../utils/bookingReceiptViews.js';
+import { sendPaymentWithUploadFallback } from '../utils/paymentUploadFallback.js';
 
 export { getPayOSReceivedAmount };
 
@@ -486,20 +487,7 @@ export async function sendVietQRPayment({ guild, orderCode }) {
     accountName: bankInfo.accountName,
   });
 
-  const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 8_000);
-  let imageBuffer;
-  try {
-    const response = await fetch(vietqrUrl, { signal: controller.signal });
-    if (!response.ok) throw new Error(`VietQR API lỗi: ${response.status}`);
-    imageBuffer = Buffer.from(await response.arrayBuffer());
-  } finally {
-    clearTimeout(deadline);
-    controller.abort();
-  }
-
-  const ticketChannel = await guild.channels.fetch(order.ticket_channel_id).catch(() => null);
-  if (!ticketChannel?.isTextBased()) throw new Error('Ticket của đơn hàng không còn khả dụng.');
+  let ticketChannel = null;
 
   const attachmentName = `vietqr-${order.order_code}.png`;
 
@@ -525,7 +513,6 @@ export async function sendVietQRPayment({ guild, orderCode }) {
   const originalPayload = {
     content: `<@${order.customer_id}>`,
     embeds: [embed],
-    files: [new AttachmentBuilder(imageBuffer, { name: attachmentName })],
     // Retain the invoice recipient, without activating mentions in product or bank text.
     allowedMentions: { parse: [], users: [order.customer_id] },
   };
@@ -538,9 +525,39 @@ export async function sendVietQRPayment({ guild, orderCode }) {
     fields: source.fields.map((field, index) => ({ ...field, name: `${E(fieldSlots[index])} ${field.name}`.trim() })),
     footer: { ...source.footer, text: `${E('icon_expire')} ${source.footer.text}`.trim() },
   };
-  const nativePayload = buildLegacyFeatureCard({ ...originalPayload, embeds: [decorated] });
-  const sentMessage = await ticketChannel.send(nativePayload.flags & MessageFlags.IsComponentsV2
-    ? nativePayload : originalPayload);
+  const sentMessage = await sendPaymentWithUploadFallback({
+    guildId: order.guild_id,
+    buildPayload: async (allowFiles) => {
+      const fresh = getOrderByCode(order.order_code);
+      if (fresh?.status !== 'PENDING_PAYMENT' || fresh.payment_status !== 'UNPAID'
+        || fresh.total_amount !== order.total_amount) {
+        throw new OrderPaymentError('PAYMENT_RECONCILIATION_REQUIRED', 'Trạng thái đơn đã thay đổi. Vui lòng đối soát trước khi gửi QR.');
+      }
+      let files = [];
+      if (allowFiles) {
+        const controller = new AbortController();
+        const deadline = setTimeout(() => controller.abort(), 8_000);
+        try {
+          const response = await fetch(vietqrUrl, { signal: controller.signal });
+          if (!response.ok) throw new Error(`VietQR API lỗi: ${response.status}`);
+          const imageBuffer = Buffer.from(await response.arrayBuffer());
+          files = [new AttachmentBuilder(imageBuffer, { name: attachmentName })];
+        } finally {
+          clearTimeout(deadline);
+          controller.abort();
+        }
+      }
+      const image = { url: allowFiles ? `attachment://${attachmentName}` : vietqrUrl };
+      const original = { ...originalPayload, embeds: [{ ...source, image }], files };
+      const native = buildLegacyFeatureCard({ ...original, embeds: [{ ...decorated, image }] });
+      return native.flags & MessageFlags.IsComponentsV2 ? native : original;
+    },
+    deliver: async payload => {
+      ticketChannel ??= await guild.channels.fetch(order.ticket_channel_id).catch(() => null);
+      if (!ticketChannel?.isTextBased()) throw new Error('Ticket của đơn hàng không còn khả dụng.');
+      return ticketChannel.send(payload);
+    },
+  });
 
   // Lưu VietQR URL vào DB để website hiển thị QR code
   savePaymentLinkData(order.order_code, {
@@ -589,39 +606,61 @@ export async function sendOrRefreshPaymentQr({ guild, orderCode }) {
     throw new Error('Ticket của đơn hàng không còn khả dụng.');
   }
 
-  let messagePayload;
-  if (booking) {
-    const receipt = bookingReceiptData(order, booking);
-    if (receipt?.status !== 'PENDING' || !order.payment_link_id || order.payos_order_code !== booking.provider_order_code
-      || order.total_amount !== booking.amount) {
-      throw new OrderPaymentError('PAYMENT_RECONCILIATION_REQUIRED', 'Hóa đơn Booking cần đối soát.');
+  const buildPayload = async (allowFiles) => {
+    const fresh = getOrderByCode(order.order_code);
+    if (fresh?.status !== 'PENDING_PAYMENT' || fresh.payment_status !== 'UNPAID'
+      || fresh.total_amount !== order.total_amount || fresh.payment_link_id !== order.payment_link_id
+      || !order.payment_checkout_url || invoiceExpiryHasPassed(order.payment_expired_at)) {
+      throw new OrderPaymentError('PAYMENT_RECONCILIATION_REQUIRED', 'Hóa đơn đã thay đổi hoặc hết hạn. Vui lòng đối soát trước khi gửi QR.');
     }
-    messagePayload = await buildBookingReceiptCard({ ...receipt, ephemeral: false, emoji: bookingPortal(guild.client)?.emoji?.calendar,
-      payment: { qrPayload: order.payment_qr_code, checkoutUrl: order.payment_checkout_url,
-        transferCode: order.payment_code, expiresAt: order.payment_expired_at },
-    });
-  } else {
+    if (booking) {
+      const receipt = bookingReceiptData(order, booking);
+      if (receipt?.status !== 'PENDING' || !order.payment_link_id || order.payos_order_code !== booking.provider_order_code
+        || order.total_amount !== booking.amount) {
+        throw new OrderPaymentError('PAYMENT_RECONCILIATION_REQUIRED', 'Hóa đơn Booking cần đối soát.');
+      }
+      return buildBookingReceiptCard({ ...receipt, ephemeral: false, attachmentsAllowed: allowFiles, emoji: bookingPortal(guild.client)?.emoji?.calendar,
+        payment: { qrPayload: order.payment_qr_code, checkoutUrl: order.payment_checkout_url,
+          transferCode: order.payment_code, expiresAt: order.payment_expired_at },
+      });
+    }
     const attachmentName = `payos-${order.order_code}.png`;
-    const imageBuffer = await renderPaymentQrImage(order);
+    const imageBuffer = allowFiles ? await renderPaymentQrImage(order) : null;
     const files = imageBuffer ? [new AttachmentBuilder(imageBuffer, { name: attachmentName })] : [];
     const { container, actionRow, flags } = buildPaymentQrV2({
       order, attachmentName, checkoutUrl: order.payment_checkout_url, hasImage: Boolean(imageBuffer),
     });
-    messagePayload = { components: [container, actionRow], flags, files, allowedMentions: { users: [order.customer_id] } };
-  }
+    return { components: [container, actionRow], flags, files, allowedMentions: { parse: [], users: [order.customer_id] } };
+  };
 
-  let sentMessage = null;
+  let existing = null;
   if (order.payment_message_id) {
-    const existing = await ticketChannel.messages.fetch(order.payment_message_id).catch(() => null);
-    if (existing && (!booking || existing.author?.id === guild.client.user.id)) {
-      sentMessage = await existing.edit(booking ? { ...messagePayload, attachments: [] } : messagePayload).catch(() => null);
-    }
+    existing = await ticketChannel.messages.fetch(order.payment_message_id).catch(error => {
+      if (Number(error?.code) === 10008) return null;
+      throw error;
+    });
+    if (existing?.author?.id && existing.author.id !== guild.client?.user?.id) existing = null;
   }
 
-  if (!sentMessage) {
-    sentMessage = await ticketChannel.send(booking
-      ? { ...messagePayload, nonce: `bookbill-${order.order_code}`, enforceNonce: true } : messagePayload);
-  }
+  const sentMessage = await sendPaymentWithUploadFallback({
+    guildId: order.guild_id, buildPayload,
+    deliver: async payload => {
+      if (existing) {
+        try { return await existing.edit({ ...payload, attachments: [] }); }
+        catch (error) {
+          if (Number(error?.code) !== 10008) throw error;
+          existing = null;
+        }
+      }
+      return ticketChannel.send({ ...payload, nonce: booking ? `bookbill-${order.order_code}`
+        : `qr-${order.order_code}-${order.payment_link_id.slice(0, 8)}`, enforceNonce: true });
+    },
+  }).catch(cause => {
+    if (cause instanceof OrderPaymentError) throw cause;
+    const error = new OrderPaymentError('PAYMENT_DELIVERY_FAILED', 'Hóa đơn PayOS vẫn được giữ nguyên. Chưa gửi được thẻ thanh toán; dùng /qr để gửi lại sau.');
+    error.cause = cause;
+    throw error;
+  });
 
   const updated = savePaymentMessage(order.order_code, sentMessage.id);
   if (booking && updated.payment_status === 'PAID') {
