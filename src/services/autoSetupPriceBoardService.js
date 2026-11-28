@@ -26,7 +26,7 @@ import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
 import { listForumPosts, upsertForumPost } from './forumPublicationService.js';
 
-export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.32';
+export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.33';
 const publicationStates = new Map();
 export function getPriceBoardPublicationState(guildId) {
   return publicationStates.get(String(guildId)) || { status: 'not_started' };
@@ -116,8 +116,8 @@ export const PRICE_GROUPS = [
     match: (p) => String(p.product_key || '').startsWith('spotify-premium-') || p.service_type === 'spotify',
   },
   {
-    key: 'netflix', titleSlot: 'brand_netflix', title: 'Netflix Slot · Ổn Định', accent: 0xE50914,
-    note: 'Chỉ mở bán Netflix Slot ổn định 75.000đ/tháng và hỗ trợ gia hạn tiếp.',
+    key: 'netflix', titleSlot: 'brand_netflix', title: 'Netflix Premium · 4K Private', accent: 0xE50914,
+    note: 'Gói cao cấp nhất · 4K UHD · 1 profile riêng tư · 65.000đ/tháng · Có hàng liền. Hỗ trợ gia hạn tiếp.',
     match: (p) => p.service_type === 'netflix' || /netflix/i.test(p.name),
   },
   {

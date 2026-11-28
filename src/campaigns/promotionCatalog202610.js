@@ -79,7 +79,7 @@ export const PROMOTION_CATALOG_ROWS = Object.freeze([
     catalogKey: 'discord-server-boost-14-3-months', duration: '3 tháng',
     notes: ['Shop xác nhận số lượng Boosts và máy chủ áp dụng tại ticket.'],
   }),
-  sale('connection', 'sale-netflix-premium-4k-private-1-month', 'Netflix Premium · 4K Private', 75000, {
+  sale('connection', 'sale-netflix-premium-4k-private-1-month', 'Netflix Premium · 4K Private', 65000, {
     catalogKey: 'netflix-extra-1-month-renewable', duration: '1 tháng',
     notes: ['Xác nhận đúng hình thức 4K Private và tài khoản được nhận tại ticket trước khi thanh toán.'],
   }),
