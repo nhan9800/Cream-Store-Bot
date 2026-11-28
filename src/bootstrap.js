@@ -45,6 +45,7 @@ import { repairSupplierPaymentNotices, startSupplierPaymentNoticeMaintenance } f
 import { runShopRelaunchRelease } from './services/shopRelaunchReleaseService.js';
 import { runCompactSaleRelease } from './services/compactSaleReleaseService.js';
 import { installDiscordRateLimitHealth } from './services/discordRateLimitHealthService.js';
+import { installDiscordSafetyBoundary, startDiscordSafetyMonitor } from './services/discordSafetyService.js';
 import { runDopermindCatalogReview } from './services/dopermindCatalogReview20261114.js';
 import { runNitroPriceUpdate } from './services/nitroPriceUpdateService.js';
 import { startVinhDanhMaintenance } from './services/vinhDanhService.js';
@@ -106,6 +107,7 @@ export async function buildClient() {
   const client = new Client(getClientOptions());
   global.discordClient = client;
   installDiscordEmojiBoundary(client);
+  installDiscordSafetyBoundary(client);
 
   // Music is intentionally isolated: extractor/FFmpeg failure must never stop
   // commerce, wallet, ticket or warranty services from starting.
@@ -132,6 +134,8 @@ export async function buildClient() {
       return;
     }
     installDiscordRateLimitHealth(readyClient, { guildId: config.guildId, envFile: process.env.ENV_FILE });
+    const discordSafety = await startDiscordSafetyMonitor(readyClient);
+    console.log('[DISCORD-SAFETY]', JSON.stringify(discordSafety));
     // Probe from this hosting process only after it owns the HTTP port. The
     // runtime restricts credentials to Store 1 and never submits a purchase.
     // Supplier downtime must not block commerce or Discord startup.

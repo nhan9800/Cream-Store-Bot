@@ -136,7 +136,6 @@ export async function execute(member) {
     const verifyChannel  = guild.channels.cache.find(c => (c.name.includes('xác-minh') || c.name === 'verify') && c.type === ChannelType.GuildText);
     const bangGiaChan    = guild.channels.cache.find(c => (c.name.includes('bảng-giá') || c.name === 'pricing') && c.type === ChannelType.GuildText);
     const hoTroChan      = guild.channels.cache.find(c => (c.name.includes('hỗ-trợ') || c.name === 'support-center') && c.type === ChannelType.GuildText && !c.name.startsWith('ticket'));
-    const thaoLuanChan   = guild.channels.cache.find(c => (c.name.includes('thảo-luận') || c.name === 'global-chat') && c.type === ChannelType.GuildText);
 
     const accountAgeDays = Math.floor((Date.now() - user.createdTimestamp) / 86400000);
     const accountAgeText = international
@@ -220,62 +219,12 @@ export async function execute(member) {
       await welcomeChannel.send({
         components: [container, ...(btnRow.components.length ? [btnRow] : [])],
         flags: MessageFlags.IsComponentsV2,
-        allowedMentions: { users: [user.id] },
+        allowedMentions: { parse: [], users: [user.id] },
       }).catch(e => console.error('[WELCOME] Thất bại:', e.message));
     }
 
-    // ═══════════════════════════════════════════════════════════════
-    // 3. Kênh #thảo-luận — gọn, đúng brand
-    // ═══════════════════════════════════════════════════════════════
-    if (thaoLuanChan) {
-      await thaoLuanChan.send(buildWelcomeChatV2({
-        guildId: guild.id,
-        userId: user.id,
-        brandName,
-        memberCount,
-        verifyChannelId: verifyChannel?.id,
-        accentColor,
-      })).catch(e => console.error('[WELCOME CHAT] Thất bại:', e.message));
-    }
-
-    // ═══════════════════════════════════════════════════════════════
-    // 4. DM chào mừng (Server 1 only)
-    // ═══════════════════════════════════════════════════════════════
-    if (isServer1) {
-      const dmLines = [
-        `## ${E.sparkle} Chào mừng đến **${brandName}**!`,
-        `Xin chào **${user.username}**! Cảm ơn bạn đã tham gia ${E.tick}`,
-        ``,
-        `**Để truy cập đầy đủ server:**`,
-        `> ${E.verify} Vào kênh ${verifyChannel ? verifyChannel.toString() : '**#xác-minh**'}`,
-        `> ${E.arrow} Bấm **Xác Minh Ngay** — chỉ mất 5 giây`,
-        ``,
-        `**Dịch vụ nổi bật:**`,
-        `> ${E.warning} Nitro & Boost từ **50k** — Decor từ **23k**`,
-        `> ${E.tick} AI Premium (ChatGPT / Gemini / Claude)`,
-        `> ${E.shop} Setup Discord + Bot trọn gói từ **500k**`,
-        ``,
-        `-# ${E.heart} ${brandName} — Uy Tín • Chất Lượng • Giá Tốt Nhất`,
-      ];
-
-      const dmContainer = new ContainerBuilder().setAccentColor(0x7C3AED);
-      dmContainer.addTextDisplayComponents(new TextDisplayBuilder().setContent(dmLines.join('\n')));
-
-      const dmComponents = [dmContainer];
-      if (verifyChannel) {
-        const button = new ButtonBuilder()
-          .setLabel('Xác Minh Ngay')
-          .setStyle(ButtonStyle.Link)
-          .setURL(`https://discord.com/channels/${guild.id}/${verifyChannel.id}`);
-        const buttonEmoji = emoji.component('verify_shield');
-        if (buttonEmoji) button.setEmoji(buttonEmoji);
-        dmComponents.push(
-          new ActionRowBuilder().addComponents(button)
-        );
-      }
-
-      await user.send({ components: dmComponents, flags: MessageFlags.IsComponentsV2 }).catch(() => {});
-    }
+    // Joining a guild is not consent to receive an advertising DM. Keep one
+    // welcome in the designated channel; do not DM or cross-post to chat.
 
   } catch (error) {
     console.error('[WELCOME] Lỗi xử lý guildMemberAdd:', error);

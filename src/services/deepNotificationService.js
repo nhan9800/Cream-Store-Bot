@@ -22,25 +22,16 @@ import { isInternationalGuild, STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { translateProductName } from '../utils/internationalCatalog.js';
 import { runStoreOneAdminRenewalReminders } from './adminRenewalReminderService.js';
 import { reminderGuildId, resolveReminderChannel } from './reminderRoutingService.js';
+import { hasReminderDmConsent, sendConsentedReminder } from './reminderDmConsentService.js';
 
 // ═══════════════ Helpers ═══════════════
 
-async function safeSend(user, content) {
-  try {
-    await user.send(content);
-    return true;
-  } catch {
-    return false;
-  }
+async function safeSend(user, content, guildId) {
+  return sendConsentedReminder({ guildId, user, payload: content });
 }
 
-async function safeSendEmbed(user, payload) {
-  try {
-    await user.send(payload);
-    return true;
-  } catch {
-    return false;
-  }
+async function safeSendEmbed(user, payload, guildId) {
+  return sendConsentedReminder({ guildId, user, payload });
 }
 
 async function getReminderChannel(client, guildId) {
@@ -245,6 +236,7 @@ export async function runDeepNotifications(client) {
   let sent3d = 0, sent2d = 0, sent1d = 0;
 
   for (const order of notify3d) {
+    if (!hasReminderDmConsent(order.guild_id, order.customer_id)) continue;
     const E = createEmojiResolver(order.guild_id);
     const user = await client.users.fetch(order.customer_id).catch(() => null);
     if (!user) continue;
@@ -253,7 +245,7 @@ export async function runDeepNotifications(client) {
       `Mã đơn: \`${order.order_code}\``, `Sản phẩm: **${order.product_name}**`,
       `Ngày hết hạn: <t:${Math.floor(new Date(order.expiry_at).getTime() / 1000)}:F>`,
       'Hãy chuẩn bị gia hạn để quá trình sử dụng không bị ngắt quãng nhé.',
-    ].join('\n'));
+    ].join('\n'), order.guild_id);
     if (ok) {
       markExpiryNoticeRaw(order.order_code, 'expiry_notice_3d_sent_at'); sent3d++;
       try {
@@ -264,6 +256,7 @@ export async function runDeepNotifications(client) {
   }
 
   for (const order of notify2d) {
+    if (!hasReminderDmConsent(order.guild_id, order.customer_id)) continue;
     const E = createEmojiResolver(order.guild_id);
     const user = await client.users.fetch(order.customer_id).catch(() => null);
     if (!user) continue;
@@ -272,7 +265,7 @@ export async function runDeepNotifications(client) {
       `Mã đơn: \`${order.order_code}\``, `Sản phẩm: **${order.product_name}**`,
       `Ngày hết hạn: <t:${Math.floor(new Date(order.expiry_at).getTime() / 1000)}:F>`,
       'Nếu muốn tiếp tục sử dụng, hãy mở ticket hoặc liên hệ shop để gia hạn.',
-    ].join('\n'));
+    ].join('\n'), order.guild_id);
     if (ok) {
       markExpiryNoticeRaw(order.order_code, 'expiry_notice_2d_sent_at'); sent2d++;
       try { const ch = await getReminderChannel(client, order.guild_id); await ch?.send(`${E('icon_announce')} Đã nhắc gia hạn **(2 ngày)** cho <@${order.customer_id}> — \`${order.order_code}\` | **${order.product_name}**`); } catch {}
@@ -280,6 +273,7 @@ export async function runDeepNotifications(client) {
   }
 
   for (const order of notify1d) {
+    if (!hasReminderDmConsent(order.guild_id, order.customer_id)) continue;
     const E = createEmojiResolver(order.guild_id);
     const user = await client.users.fetch(order.customer_id).catch(() => null);
     if (!user) continue;
@@ -288,7 +282,7 @@ export async function runDeepNotifications(client) {
       `Mã đơn: \`${order.order_code}\``, `Sản phẩm: **${order.product_name}**`,
       `Ngày hết hạn: <t:${Math.floor(new Date(order.expiry_at).getTime() / 1000)}:F>`,
       'Hãy mở ticket gia hạn để tránh gián đoạn sử dụng.',
-    ].join('\n'));
+    ].join('\n'), order.guild_id);
     if (ok) {
       markExpiryNoticeRaw(order.order_code, 'expiry_notice_1d_sent_at'); sent1d++;
       try { const ch = await getReminderChannel(client, order.guild_id); await ch?.send(`${E('icon_clock')} Đã nhắc gia hạn **(1 ngày)** cho <@${order.customer_id}> — \`${order.order_code}\` | **${order.product_name}**`); } catch {}
@@ -312,9 +306,9 @@ export async function runSubscriptionNotifications(client) {
   for (const sub of dueSubs) {
     try {
       if (sub.guild_id === STORE_ONE_GUILD_ID || sub.guild_id === 'WEB') {
-        if (sub.service_type === 'youtube' && sub.customer_id) {
+        if (sub.service_type === 'youtube' && sub.customer_id && hasReminderDmConsent(sub.guild_id, sub.customer_id)) {
           const user = await client.users.fetch(sub.customer_id).catch(() => null);
-          if (user && await safeSendEmbed(user, buildCustomerYoutubeNoticeV2({ ...sub, guild_id: STORE_ONE_GUILD_ID }))) {
+          if (user && await safeSendEmbed(user, buildCustomerYoutubeNoticeV2({ ...sub, guild_id: STORE_ONE_GUILD_ID }), sub.guild_id)) {
             sentCustomer++;
           }
         }
@@ -329,11 +323,10 @@ export async function runSubscriptionNotifications(client) {
       sentOwner++;
 
       // YouTube auto_cycle → cũng DM cho khách
-      if (sub.service_type === 'youtube' && sub.customer_id) {
+      if (sub.service_type === 'youtube' && sub.customer_id && hasReminderDmConsent(sub.guild_id, sub.customer_id)) {
         const user = await client.users.fetch(sub.customer_id).catch(() => null);
         if (user) {
-          await safeSendEmbed(user, buildCustomerYoutubeNoticeV2(sub));
-          sentCustomer++;
+          if (await safeSendEmbed(user, buildCustomerYoutubeNoticeV2(sub), sub.guild_id)) sentCustomer++;
         }
       }
     } catch (e) {
@@ -360,10 +353,11 @@ export async function runSubscriptionNotifications(client) {
         continue;
       }
 
+      if (!hasReminderDmConsent(sub.guild_id, sub.customer_id)) continue;
       const user = await client.users.fetch(sub.customer_id).catch(() => null);
       if (!user) continue;
 
-      const ok = await safeSendEmbed(user, buildCustomerRenewalAskV2(sub));
+      const ok = await safeSendEmbed(user, buildCustomerRenewalAskV2(sub), sub.guild_id);
 
       if (ok) {
         markRemindSent(sub.id);

@@ -90,6 +90,7 @@ import { getCoreEmojiPackStatus } from './coreEmojiPackService.js';
 import { getShopRelaunchReleaseHealth } from './shopRelaunchReleaseService.js';
 import { getCompactSaleReleaseHealth } from './compactSaleReleaseService.js';
 import { getDiscordRateLimitHealth } from './discordRateLimitHealthService.js';
+import { getDiscordSafetyHealth } from './discordSafetyService.js';
 import { getOAuthRequestGuardHealth } from './oauthBackupRoutes.js';
 import { getRefundSummary, getRevenueSummary } from './refundLedgerService.js';
 
@@ -517,6 +518,7 @@ export function registerBotApiRoutes(app) {
             commitSha: runtimeCommitSha,
             discordReady,
             discordRateLimits: getDiscordRateLimitHealth(),
+            discordSafety: getDiscordSafetyHealth(),
             verificationRequests: getOAuthRequestGuardHealth(),
             // Cached, status-only startup probe; reading health never calls
             // the supplier or changes the store's Discord readiness.
