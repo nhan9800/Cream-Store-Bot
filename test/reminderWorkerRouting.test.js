@@ -3,13 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   config: { guildId: '1282637033340403754', ownerRoleIds: [], ownerIds: [], adminDiscordIds: [], subscriptionAdminReminderDays: 7 },
   settings: { reminder_channel_id: 'old-reminders', staff_log_channel_id: 'staff-log' },
-  adminCandidates: [], youtubeCandidates: [], spotifyCandidates: [], expiringOrders: [],
+  adminCandidates: [], youtubeCandidates: [], spotifyCandidates: [], expiringOrders: [], reminderConsent: false,
   getSub: vi.fn(), reserve: vi.fn(), markAdmin: vi.fn(), resetAdmin: vi.fn(), markYoutube: vi.fn(), markSpotify: vi.fn(), markExpiry: vi.fn(), response: vi.fn(), staffLog: vi.fn(),
 }));
 vi.mock('../src/config.js', () => ({ config: state.config }));
 vi.mock('../src/database/db.js', () => ({ db: { prepare: () => ({ get: () => state.settings }) }, nowIso: () => new Date().toISOString() }));
 vi.mock('../src/services/guildConfigService.js', () => ({ getGuildConfig: () => state.settings }));
 vi.mock('../src/services/staffLogService.js', () => ({ recordStaffLog: state.staffLog }));
+vi.mock('../src/services/reminderDmConsentService.js', () => ({
+  hasReminderDmConsent: () => state.reminderConsent,
+  sendConsentedReminder: async ({ user, payload }) => {
+    if (!state.reminderConsent) return false;
+    await user.send(payload); return true;
+  },
+}));
 vi.mock('../src/services/subscriptionService.js', () => ({
   claimAdminRenewal: vi.fn(), getAdminRenewalCandidates: () => state.adminCandidates,
   getSubscriptionById: state.getSub, getSubscriptionProgress: () => ({ totalCycles: 12, totalMonths: 12, fulfilledMonths: 1, nextCycleNumber: 2, nextCycleStartMonth: 2, nextCycleEndMonth: 2, nextAction: 'RENEW' }),
@@ -62,6 +69,7 @@ const subscription = extra => ({ id: 1, guild_id: STORE_ONE_GUILD_ID, service_ty
 beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-06T00:00:00.000Z'));
   state.config.guildId = STORE_ONE_GUILD_ID;
+  state.reminderConsent = false;
   state.adminCandidates = []; state.youtubeCandidates = []; state.spotifyCandidates = []; state.expiringOrders = [];
   state.markAdmin.mockReturnValue(true);
 });
@@ -92,11 +100,20 @@ describe('worker consolidation without historical resends', () => {
     expect(state.resetAdmin).not.toHaveBeenCalled(); expect(f.old.messages.fetch).not.toHaveBeenCalled();
     expect(sub.admin_reminder_channel_id).toBe('old-reminders'); expect(sub.admin_reminder_message_id).toBe('old-card');
   });
-  it('preserves the customer DM and expiry marker while its operational log uses the new cold channel', async () => {
+  it('preserves a consented customer DM and expiry marker while its log uses the designated channel', async () => {
+    state.reminderConsent = true;
     const f = fixture(); state.expiringOrders = [{ guild_id: STORE_ONE_GUILD_ID, customer_id: 'customer', order_code: 'CN_FIXTURE', product_name: 'Product', expiry_at: '2026-11-09T00:00:00.000Z' }];
     expect(await runDeepNotifications(f.client)).toEqual({ sent3d: 1, sent2d: 0, sent1d: 0 });
     expect(f.user.send).toHaveBeenCalledOnce(); expect(f.target.send).toHaveBeenCalledOnce(); expect(f.old.send).not.toHaveBeenCalled();
     expect(state.markExpiry).toHaveBeenCalledExactlyOnceWith('CN_FIXTURE', 'expiry_notice_3d_sent_at');
+  });
+  it('does not fetch or DM a customer who has not opted into automated reminders', async () => {
+    const f = fixture();
+    state.expiringOrders = [{ guild_id: STORE_ONE_GUILD_ID, customer_id: 'customer', order_code: 'CN_FIXTURE', product_name: 'Product', expiry_at: '2026-11-09T00:00:00.000Z' }];
+    expect(await runDeepNotifications(f.client)).toEqual({ sent3d: 0, sent2d: 0, sent1d: 0 });
+    expect(f.client.users.fetch).not.toHaveBeenCalled();
+    expect(f.user.send).not.toHaveBeenCalled();
+    expect(state.markExpiry).not.toHaveBeenCalled();
   });
   it('routes customer renewal responses and only subscription action logs, preserving unrelated staff logs', async () => {
     const f = fixture(); state.getSub.mockReturnValue(subscription());

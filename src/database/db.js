@@ -59,6 +59,15 @@ function ensureColumn(tableName, columnName, definitionSql) {
 
 export function initDatabase() {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS reminder_dm_consents (
+      guild_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+      updated_at INTEGER NOT NULL,
+      last_attempt_at INTEGER,
+      last_sent_at INTEGER,
+      PRIMARY KEY(guild_id, customer_id)
+    );
     CREATE TABLE IF NOT EXISTS guild_settings (
       guild_id TEXT PRIMARY KEY,
       ticket_panel_channel_id TEXT,

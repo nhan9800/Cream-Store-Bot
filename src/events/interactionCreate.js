@@ -2414,6 +2414,8 @@ export function registerInteractionHandler(client, commands) {
 
 export function getClientOptions() {
   return {
+    allowedMentions: { parse: [], repliedUser: false },
+    rest: { invalidRequestWarningInterval: 50 },
     intents: [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMessages,

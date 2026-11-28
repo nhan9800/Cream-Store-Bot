@@ -1,0 +1,53 @@
+import fs from 'node:fs';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.hoisted(() => Object.assign(process.env, { ENV_FILE: '.env.consent-test-not-present',
+  DATABASE_PATH: `./data/test-reminder-consent-${process.pid}.sqlite`, ENCRYPTION_KEY: 'consent-test-only' }));
+import { db, initDatabase } from '../src/database/db.js';
+import { hasReminderDmConsent, setReminderDmConsent, sendConsentedReminder } from '../src/services/reminderDmConsentService.js';
+import { execute } from '../src/commands/nhac-han.js';
+
+beforeAll(() => initDatabase());
+beforeEach(() => { db.exec('DELETE FROM reminder_dm_consents'); vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-28T16:00:00Z')); });
+afterEach(() => vi.useRealTimers());
+afterAll(() => { db.close(); for (const suffix of ['', '-wal', '-shm']) fs.rmSync(process.env.DATABASE_PATH + suffix, { force: true }); });
+
+describe('explicit reminder DM permission', () => {
+  it('defaults to no sends, scopes opt-in by user/guild and applies opt-out immediately', async () => {
+    const user = { id: 'customer', send: vi.fn() };
+    const send = guildId => sendConsentedReminder({ guildId, user, payload: 'synthetic reminder' });
+    expect(await send('g1')).toBe(false);
+    setReminderDmConsent({ guildId: 'g1', customerId: user.id, enabled: true });
+    expect(await send('g2')).toBe(false);
+    expect(await send('g1')).toBe(true);
+    setReminderDmConsent({ guildId: 'g1', customerId: user.id, enabled: false });
+    vi.advanceTimersByTime(86400_000);
+    expect(await send('g1')).toBe(false);
+    expect(user.send).toHaveBeenCalledTimes(1);
+  });
+  it('atomically permits at most one automatic attempt per day across parallel workers', async () => {
+    const user = { id: 'customer', send: vi.fn().mockResolvedValue({}) };
+    setReminderDmConsent({ guildId: 'g', customerId: user.id, enabled: true });
+    const send = () => sendConsentedReminder({ guildId: 'g', user, payload: 'fixture' });
+    expect(await Promise.all([send(), send(), send()])).toEqual([true, false, false]);
+    expect(user.send).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(86400_000);
+    expect(await send()).toBe(true);
+  });
+  it('does not repeatedly retry uncertain delivery or a blocked recipient, but releases a known unsent claim', async () => {
+    const user = { id: 'customer', send: vi.fn().mockRejectedValue(new Error('uncertain delivery')) };
+    setReminderDmConsent({ guildId: 'g', customerId: user.id, enabled: true });
+    const send = () => sendConsentedReminder({ guildId: 'g', user, payload: 'fixture' });
+    expect(await send()).toBe(false); expect(await send()).toBe(false);
+    expect(user.send).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(86400_000);
+    user.send.mockRejectedValueOnce(Object.assign(new Error('not sent'), { requestNotSent: true })).mockResolvedValueOnce({});
+    expect(await send()).toBe(false); expect(await send()).toBe(true);
+  });
+  it('only the invoking member controls their own preference and receives an ephemeral acknowledgement', async () => {
+    const interaction = { guildId: 'g', user: { id: 'invoker' }, options: { getBoolean: () => true }, reply: vi.fn() };
+    await execute(interaction);
+    expect(hasReminderDmConsent('g', 'invoker')).toBe(true);
+    expect(hasReminderDmConsent('g', 'another')).toBe(false);
+    expect(interaction.reply.mock.calls[0][0]).toMatchObject({ flags: 64, allowedMentions: { parse: [] } });
+  });
+});
