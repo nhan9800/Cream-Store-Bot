@@ -413,6 +413,17 @@ function safeQuery(fn) {
     }
 }
 
+// Preserve purchases under the existing Netflix SKU's earlier display names.
+// Order names are historical snapshots and must not be rewritten for branding.
+const PUBLIC_ORDER_PRODUCT_MATCH = `(
+    LOWER(TRIM(o.product_name)) = LOWER(TRIM(pc.name))
+    OR (pc.product_key = 'netflix-extra-1-month-renewable' AND LOWER(TRIM(o.product_name)) IN (
+      LOWER('Netflix Slot 1 Tháng (Ổn Định · Có Gia Hạn)'),
+      LOWER('Netflix Extra 1 Tháng (Ổn Định · Có Gia Hạn)'),
+      LOWER('Netflix Extra Premium 1 Tháng (Cá Nhân)')
+    ))
+)`;
+
 export const PUBLIC_PRODUCT_COLUMNS = `
     pc.id, pc.guild_id, pc.name, pc.description, pc.price, pc.duration_months,
     pc.service_type, pc.emoji, pc.is_active, pc.sort_order, pc.original_price,
@@ -430,21 +441,21 @@ export const PUBLIC_PRODUCT_COLUMNS = `
       FROM orders o
       WHERE o.status != 'CANCELLED'
         AND o.payment_status = 'PAID'
-        AND LOWER(TRIM(o.product_name)) = LOWER(TRIM(pc.name))
+        AND ${PUBLIC_ORDER_PRODUCT_MATCH}
     ), 0) AS purchase_count,
     COALESCE((
       SELECT SUM(COALESCE(o.quantity, 1))
       FROM orders o
       WHERE o.status = 'COMPLETED'
         AND o.payment_status = 'PAID'
-        AND LOWER(TRIM(o.product_name)) = LOWER(TRIM(pc.name))
+        AND ${PUBLIC_ORDER_PRODUCT_MATCH}
     ), 0) AS completed_purchase_count,
     (
       SELECT MAX(o.created_at)
       FROM orders o
       WHERE o.status != 'CANCELLED'
         AND o.payment_status = 'PAID'
-        AND LOWER(TRIM(o.product_name)) = LOWER(TRIM(pc.name))
+        AND ${PUBLIC_ORDER_PRODUCT_MATCH}
     ) AS last_paid_at,
     COALESCE((
       SELECT COUNT(*) FROM feedbacks f

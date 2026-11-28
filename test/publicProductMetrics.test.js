@@ -38,6 +38,24 @@ describe('public product purchase metrics', () => {
     expect(product.last_paid_at).toBe('2026-08-05 11:00:00');
     expect(product.warranty_policy).toBe('Bảo hành 4 tháng đầu');
     expect(product).not.toHaveProperty('virtual_purchase_count');
+
+    // Renaming the same Netflix SKU keeps real paid history without including
+    // a different Netflix plan or changing any order's original snapshot.
+    database.prepare(`UPDATE product_catalog SET product_key=?, name=?, price=? WHERE id=1`)
+      .run('netflix-extra-1-month-renewable', 'Netflix Premium 4K · Profile Private (1 Tháng)', 65000);
+    database.exec(`INSERT INTO orders VALUES
+      (2, 'COMPLETED', 'PAID', 'Netflix Slot 1 Tháng (Ổn Định · Có Gia Hạn)', '2026-11-01 10:00:00'),
+      (1, 'PROCESSING', 'PAID', 'Netflix Extra Premium 1 Tháng (Cá Nhân)', '2026-11-02 10:00:00'),
+      (1, 'COMPLETED', 'PAID', 'Netflix Premium 4K · Profile Private (1 Tháng)', '2026-11-28 10:00:00'),
+      (20, 'CANCELLED', 'PAID', 'Netflix Slot 1 Tháng (Ổn Định · Có Gia Hạn)', '2026-11-28 11:00:00'),
+      (20, 'COMPLETED', 'PENDING', 'Netflix Extra Premium 1 Tháng (Cá Nhân)', '2026-11-28 12:00:00'),
+      (20, 'COMPLETED', 'PAID', 'Netflix Premium 1 Tháng (Không Gia Hạn)', '2026-11-28 13:00:00');`);
+    const orderSnapshots = database.prepare('SELECT * FROM orders').all();
+    const netflix = database.prepare(`SELECT ${PUBLIC_PRODUCT_COLUMNS} FROM product_catalog pc`).get();
+    expect(netflix.purchase_count).toBe(4);
+    expect(netflix.completed_purchase_count).toBe(3);
+    expect(netflix.last_paid_at).toBe('2026-11-28 10:00:00');
+    expect(database.prepare('SELECT * FROM orders').all()).toEqual(orderSnapshots);
     database.close();
   });
 });
