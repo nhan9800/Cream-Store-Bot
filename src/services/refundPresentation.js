@@ -62,13 +62,13 @@ export function refundQuoteLines(q, d = {}) {
     `${d.fee || ''} **${feeLabel}** · −${money(q.fee)}`,
     ...otherLines(q, d),
     '', `### ${d.total || ''} Số còn hoàn: ${money(q.refund)}`,
-    `-# Tiền gốc − phần đã dùng − ${isStandard(q) ? 'phí xử lý' : 'khoản bổ sung'}. Các khoản trừ làm tròn xuống 1đ.`,
+    `-# Tiền gốc − phần đã dùng − ${isStandard(q) ? 'phí xử lý' : 'khoản bổ sung'}${q.otherDeduction > 0 ? ' − chi phí khác' : ''}. Các khoản trừ làm tròn xuống 1đ.`,
   ];
 }
 
 function timeSection(q, d) {
   if (!q.start) return `### ${d.calendar} Thời gian sử dụng\nĐơn chưa được giao nên **không trừ thời gian sử dụng**.`;
-  const stop = isStandard(q) ? 'ngày bạn yêu cầu hoàn' : 'mở bảo hành';
+  const stop = isStandard(q) && q.cutoffSource !== 'WARRANTY' ? 'ngày bạn yêu cầu hoàn' : 'mở bảo hành';
   return `### ${d.calendar} Thời gian đối soát\n**Bắt đầu:** ${stamp(q.start)}\n**Hết hạn:** ${stamp(q.end)}\n**Dừng tính sử dụng:** ${stamp(q.cutoff)} · ${stop}\n**Đã dùng:** ${days(q.usedMs)} / ${days(q.totalMs)} ngày${q.downtimeMs > 1500 ? `\n**Đã loại trừ thời gian chờ bảo hành:** ${days(q.downtimeMs)} ngày` : ''}`;
 }
 

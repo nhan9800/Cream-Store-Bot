@@ -126,7 +126,7 @@ export function normalizeOtherItems(items = []) {
   if (list.length > MAX_REFUND_OTHER_ITEMS) throw new RefundLedgerError(`Tối đa ${MAX_REFUND_OTHER_ITEMS} khoản chi phí khác.`);
   return list.map((item) => {
     const amount = Number(item.amount);
-    const label = String(item.label ?? '').replace(/[s`*_~|<>@#]+/g, ' ').trim().slice(0, 60) || 'Chi phí khác';
+    const label = String(item.label ?? '').replace(/[\s`*_~|<>@#]+/g, ' ').trim().slice(0, 60) || 'Chi phí khác';
     if (!Number.isSafeInteger(amount) || amount < 1) throw new RefundLedgerError(`Khoản "${label}" cần số tiền VND lớn hơn 0.`);
     return { label, amount };
   });

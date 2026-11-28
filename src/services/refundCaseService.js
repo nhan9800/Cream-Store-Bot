@@ -86,6 +86,7 @@ export function openStandardRefundCase(db, { orderCode, guildId, actorId, reason
       ? new Date(priorCutoff - Math.max(0, Number(prior.downtimeMs) || 0)).toISOString() : undefined;
     const quote = toCaseQuote(previewOrderRefund(db, order, { reasonCode, feePercent, otherDeduction, otherItems, cutoffAt }));
     if (quote.refund < 1) fail('Theo bảng tính không còn số tiền hoàn. Kiểm tra lại phí hoặc thời gian đã dùng.');
+    if (prior && (prior.cutoffSource === 'WARRANTY' || prior.kind !== 'STANDARD')) quote.cutoffSource = 'WARRANTY';
     const now = new Date().toISOString();
     if (reoffer) {
       const reason = String(reoffer.note ?? '').replace(/\s+/g, ' ').trim();

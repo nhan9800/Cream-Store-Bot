@@ -156,10 +156,24 @@ describe('re-offer after the customer accepted (2026-11-28)', () => {
     const start = Date.parse(ready.quote.start);
     const earlier = { ...ready.quote, cutoff: new Date(start + 4 * DAY).toISOString(), downtimeMs: DAY };
     db.prepare('UPDATE order_refund_cases SET quote_json=? WHERE id=?').run(JSON.stringify(earlier), ready.id);
-    const row = open({ feePercent: 30, reoffer: { note: 'Chi phí nguồn   đã sử dụng, shop xin lỗi', notPaid: true } });
+    const row = open({ feePercent: 30, otherItems: [{ label: 'Hao hụt  sản phẩm **nguồn**', amount: 1000 }],
+      reoffer: { note: 'Chi phí nguồn   đã sử dụng, shop xin lỗi', notPaid: true } });
     expect(row.quote.reoffer.note).toBe('Chi phí nguồn đã sử dụng, shop xin lỗi');
+    expect(row.quote.otherItems).toEqual([{ label: 'Hao hụt sản phẩm nguồn', amount: 1000 }]);
     expect(row.quote.cutoff).toBe(new Date(start + 3 * DAY).toISOString());
     expect(row.quote.usedMs).toBe(3 * DAY);
+    expect(row.quote.cutoffSource).toBeUndefined();
+  });
+
+  it('labels a re-offered Gemini desk quote as stopping at warranty opening', () => {
+    const ready = accept();
+    const gemini = { ...ready.quote, kind: undefined, version: 1 };
+    db.prepare('UPDATE order_refund_cases SET quote_json=? WHERE id=?').run(JSON.stringify(gemini), ready.id);
+    const row = open({ feePercent: 30, reoffer: { note: 'Điều chỉnh chi phí nguồn', notPaid: true } });
+    expect(row.quote.cutoffSource).toBe('WARRANTY');
+    const raw = JSON.stringify(buildRefundOffer(row).components.map((c) => c.toJSON()));
+    expect(raw).toContain('mở bảo hành');
+    expect(raw).not.toContain('ngày bạn yêu cầu hoàn');
   });
 
   it('shows the customer why the quote changed and every named cost, with distinct emoji', () => {
