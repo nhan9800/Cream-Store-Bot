@@ -18,7 +18,8 @@ const groupAccount = account => account.replace(/(.{4})(?=.)/g, '$1 ');
 
 // Each card uses distinct custom artwork; a slot is skipped when it resolves to an ID already used.
 const SLOTS = {
-  brand: ['payment_refund', 'guide_refund', 'icon_announce'], receipt: ['order_id', 'cenar_ui27_receipt'],
+  // payment_refund resolves to a thumbs-down asset; refund cards lead with the neutral notice icon.
+  brand: ['icon_announce', 'guide_refund', 'payment_refund'], receipt: ['order_id', 'cenar_ui27_receipt'],
   product: ['order_product', 'cenar_ui27_product'], calendar: ['icon_calendar', 'cenar_ui27_calendar'],
   paid: ['payment_money', 'cenar_ui27_money'], usage: ['icon_chart', 'cenar_ui27_chart'], fee: ['icon_price', 'cenar_ui27_price'],
   other: ['cenar_ui27_clipboard', 'icon_clipboard'], total: ['status_check', 'cenar_ui27_check'], change: ['panel_edit', 'cenar_ui27_edit'],
