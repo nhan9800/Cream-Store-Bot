@@ -23,7 +23,18 @@ function breakdown(q, d) {
   ].join('\n');
 }
 
-export function quoteCard({ guildId, order, quote, opened = null, reoffer = null }) {
+export function quoteCard({ guildId, order, quote: savedQuote, opened = null, reoffer = null }) {
+  // Stored case quotes and unsaved /tinh previews use different field names.
+  // Adapt for presentation without recalculating any persisted monetary amounts.
+  const days = (ms) => Math.round((ms / 86_400_000) * 10) / 10;
+  const quote = savedQuote.kind === 'STANDARD' ? {
+    ...savedQuote,
+    feePercent: savedQuote.feeBps / 100,
+    feeAmount: savedQuote.fee,
+    retained: savedQuote.paid - savedQuote.refund,
+    usedDays: days(savedQuote.usedMs),
+    totalDays: days(savedQuote.totalMs),
+  } : savedQuote;
   const d = refundDecorations(guildId, ['brand', 'receipt', 'calendar', 'paid', 'usage', 'fee', 'other', 'total', 'reason', 'submit', 'info', 'change']);
   const head = new ContainerBuilder().setAccentColor(opened ? COLORS.done : COLORS.quote)
     .addTextDisplayComponents(T(`# ${d.brand} ${reoffer ? 'ĐÃ CHÀO LẠI MỨC HOÀN' : opened ? 'ĐÃ MỞ HỒ SƠ HOÀN TIỀN' : 'BẢNG TÍNH HOÀN TIỀN'}`),
