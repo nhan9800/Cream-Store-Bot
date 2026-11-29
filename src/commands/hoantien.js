@@ -135,8 +135,9 @@ export async function execute(interaction) {
       const row = openStandardRefundCase(db, { orderCode, guildId, actorId: interaction.user.id, reasonCode: useReason, feePercent: useFee,
         otherDeduction, otherItems, note, reoffer });
       const opened = await publishStandardRefundCase(db, { id: row.id, guild: interaction.guild, guildConfig });
-      const quote = previewOrderRefund(db, getOrderByCode(orderCode), { reasonCode: useReason, feePercent: useFee, otherDeduction, otherItems });
-      await reply(quoteCard({ guildId, order, quote, opened, reoffer: row.quote.reoffer }));
+      // Show the persisted quote that was sent to the customer. Re-offers retain the
+      // previous warranty cutoff; a fresh generic preview may deduct later waiting time.
+      await reply(quoteCard({ guildId, order, quote: row.quote, opened, reoffer: row.quote.reoffer }));
       await Promise.allSettled([
         updateOrderLogMessage(interaction.guild, getOrderByCode(orderCode)),
         emitStaffLog(interaction.client, { guildId, actorId: interaction.user.id, targetId: order.customer_id,
