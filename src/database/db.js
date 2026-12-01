@@ -453,6 +453,30 @@ export function initDatabase() {
       UNIQUE(provider, transaction_id)
     );
 
+    CREATE TABLE IF NOT EXISTS payment_amount_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_code TEXT NOT NULL,
+      guild_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      old_amount INTEGER NOT NULL,
+      new_amount INTEGER NOT NULL,
+      old_payos_order_code INTEGER NOT NULL,
+      new_payos_order_code INTEGER NOT NULL UNIQUE,
+      old_payment_link_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS payment_amount_revisions_old_code ON payment_amount_revisions(old_payos_order_code);
+    CREATE TABLE IF NOT EXISTS retired_qr_receipts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      revision_id INTEGER NOT NULL,
+      order_code TEXT NOT NULL,
+      transaction_id TEXT NOT NULL UNIQUE,
+      amount INTEGER NOT NULL,
+      raw_payload TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'NEEDS_REVIEW',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS abuse_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       guild_id TEXT NOT NULL,
