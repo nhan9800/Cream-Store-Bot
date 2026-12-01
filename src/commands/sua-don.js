@@ -63,7 +63,7 @@ export async function execute(interaction) {
     }
 
     if (amount !== null && Number(amount) !== Number(before.total_amount ?? 0) && before.payment_status !== 'PAID' && (before.payment_link_id || before.payment_checkout_url || before.payment_qr_code)) {
-      await interaction.editReply(`${E('status_warn')} Đơn này đã tạo link/QR PayOS. Hãy giữ nguyên giá hoặc tạo lại flow thanh toán mới để tránh lệch số tiền.`);
+      await interaction.editReply(`${E('status_warn')} Đơn đã có QR. Dùng \`/qr ma_don:${orderCode} so_tien:${amount}\` để đối soát hóa đơn cũ và đổi giá kèm QR mới.`);
       return;
     }
 

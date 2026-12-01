@@ -35,6 +35,8 @@ import { createBookingReceiptService } from './bookingReceiptService.js';
 import { bookingPortal } from './bookingStoreSetupService.js';
 import { buildBookingReceiptCard } from '../utils/bookingReceiptViews.js';
 import { sendPaymentWithUploadFallback } from '../utils/paymentUploadFallback.js';
+import { withOrderPaymentLock } from '../utils/orderPaymentLock.js';
+import { repriceUnpaidOrder, recordRetiredQrReceipt } from './paymentRepriceService.js';
 
 export { getPayOSReceivedAmount };
 
@@ -268,10 +270,18 @@ function invoiceExpiryHasPassed(value) {
 }
 
 export async function createOrLoadPayOSLink(order) {
+  return withOrderPaymentLock(order.order_code ?? order.orderCode, () => createOrLoadPayOSLinkUnlocked(order));
+}
+
+async function createOrLoadPayOSLinkUnlocked(order) {
   assertPaymentConfig();
 
   const supplierCode = order.orderCode ?? order.order_code;
   const persisted = typeof supplierCode === 'string' ? getOrderByCode(supplierCode) : null;
+  if (persisted && (Number(order.totalAmount ?? order.total_amount) !== persisted.total_amount
+    || Number(order.payosOrderCode ?? order.payos_order_code) !== persisted.payos_order_code)) {
+    throw new OrderPaymentError('PAYMENT_IDENTITY_MISMATCH', 'Số tiền hoặc hóa đơn đã thay đổi. Vui lòng lấy lại đơn trước khi tạo QR.');
+  }
   const booking = getBookingInvoiceForOrder(db, persisted);
   const bookingDeadline = booking?.checkout_expires_at;
   const clearToOfferBooking = () => !bookingDeadline || bookingDeadline > Date.now();
@@ -429,6 +439,58 @@ export async function verifyPayOSInvoiceCancellation(order, reason) {
   }
 }
 
+async function verifyRepriceCancellation(order, reason) {
+  const verify = (info) => {
+    assertPayOSLookupIdentity(order, info);
+    const received = getPayOSReceivedAmount(info);
+    const hasReceipts = Array.isArray(info.transactions) ? info.transactions.length > 0
+      : info.transactions != null && (typeof info.transactions !== 'object' || Object.keys(info.transactions).length > 0);
+    if (info.amount !== order.total_amount || typeof received !== 'number' || received !== 0 || hasReceipts) {
+      throw new OrderPaymentError('PAYMENT_RECONCILIATION_REQUIRED', 'Hóa đơn cũ có tiền đã nhận hoặc dữ liệu chưa khớp. Chưa đổi giá; hãy đối soát PayOS.');
+    }
+    return String(info.status ?? '').toUpperCase();
+  };
+  let info = await getPayOSPaymentInfo(order.payment_link_id || order.payos_order_code);
+  let state = verify(info);
+  if (['CANCELLED','EXPIRED'].includes(state)) return;
+  if (state !== 'PENDING') throw new OrderPaymentError('PAYMENT_RECONCILIATION_REQUIRED', 'PayOS đang xử lý hoặc đã nhận tiền; chưa thể đổi giá.');
+  await cancelPayOSPaymentLink(order, reason);
+  info = await getPayOSPaymentInfo(order.payment_link_id || order.payos_order_code);
+  state = verify(info);
+  if (!['CANCELLED','EXPIRED'].includes(state)) {
+    throw new OrderPaymentError('PAYOS_CANCELLATION_UNVERIFIED', 'PayOS chưa xác nhận hủy hóa đơn cũ. Bot giữ nguyên giá để bạn đối soát.');
+  }
+}
+
+export async function repriceOrderPaymentQr({ guild, orderCode, amount, actorId, provider = 'payos' }) {
+  return withOrderPaymentLock(orderCode, async () => {
+    const result = await repriceUnpaidOrder({guildId:guild.id,actorId,orderCode,amount,provider,verifyCancellation:verifyRepriceCancellation});
+    const order = result.order;
+    // Retire the old image/buttons even if the subsequent provider creation fails.
+    // On retry, finish a failed retirement before creating another invoice.
+    if (order.payment_message_id && !order.payment_link_id) {
+      try {
+        const channel = await guild.channels.fetch(order.ticket_channel_id);
+        if (!channel?.isTextBased()) throw new Error('Ticket không còn khả dụng.');
+        const message = await channel.messages.fetch(order.payment_message_id).catch(error => {
+          if (Number(error?.code) === 10008) return null;
+          throw error;
+        });
+        if (message) {
+          if (message.author?.id !== guild.client?.user?.id) throw new Error('Không thể thay thẻ của bot khác.');
+          const E = createEmojiResolver(order.guild_id);
+          await message.edit({content:null,embeds:[],attachments:[],files:[],flags:MessageFlags.IsComponentsV2,
+            components:[new ContainerBuilder().setAccentColor(0xf2cf7a).addTextDisplayComponents(
+              new TextDisplayBuilder().setContent(`### ${E('payment_qr')} ĐÃ ĐIỀU CHỈNH SỐ TIỀN\nĐơn \`${order.order_code}\`: **${formatCurrency(order.total_amount)}**.\nQR trước đã được thay thế. Vui lòng chờ mã thanh toán mới, không chuyển theo ảnh QR cũ.`))],allowedMentions:{parse:[]}});
+        }
+      } catch {
+        result.deliveryWarning = 'Giá mới đã lưu nhưng chưa thay được thẻ QR cũ. Chưa tạo hóa đơn mới; kiểm tra quyền bot rồi chạy lại cùng lệnh /qr.';
+      }
+    }
+    return result;
+  });
+}
+
 export async function confirmPayOSWebhookUrl() {
   assertPaymentConfig();
   const webhookUrl = getWebhookUrl();
@@ -462,9 +524,13 @@ export function buildVietQRUrl({ bankBin, accountNo, amount, content, accountNam
   return `https://img.vietqr.io/image/${bankBin}-${accountNo}-${template}.png?amount=${amount}&addInfo=${encodedContent}&accountName=${encodedName}`;
 }
 
-export async function sendVietQRPayment({ guild, orderCode }) {
+export async function sendVietQRPayment({ guild, orderCode, expectedOrder }) {
+  return withOrderPaymentLock(orderCode, () => sendVietQRPaymentUnlocked({guild,orderCode,expectedOrder}));
+}
+async function sendVietQRPaymentUnlocked({ guild, orderCode, expectedOrder }) {
   const order = getOrderByCode(orderCode);
   if (!order) throw new Error('Không tìm thấy đơn hàng.');
+  if (expectedOrder) assertInvoiceOrderSnapshot(expectedOrder,order,order.payment_link_id);
   if (order.fulfillment_mode === 'SUPPLIER') {
     const error = new Error('Đơn AutoBuy cần thanh toán bằng phương thức đã chọn trong bảng AutoBuy.');
     error.code = 'PAYMENT_METHOD_LOCKED';
@@ -488,6 +554,7 @@ export async function sendVietQRPayment({ guild, orderCode }) {
   });
 
   let ticketChannel = null;
+  let existingVietQR = null;
 
   const attachmentName = `vietqr-${order.order_code}.png`;
 
@@ -555,11 +622,28 @@ export async function sendVietQRPayment({ guild, orderCode }) {
     deliver: async payload => {
       ticketChannel ??= await guild.channels.fetch(order.ticket_channel_id).catch(() => null);
       if (!ticketChannel?.isTextBased()) throw new Error('Ticket của đơn hàng không còn khả dụng.');
+      if (order.payment_message_id && !existingVietQR) {
+        existingVietQR = await ticketChannel.messages.fetch(order.payment_message_id).catch(error => {
+          if (Number(error?.code) === 10008) return null;
+          throw error;
+        });
+        if (existingVietQR?.author?.id !== guild.client?.user?.id) existingVietQR = null;
+      }
+      if (existingVietQR) {
+        try { return await existingVietQR.edit({...payload,attachments:[]}); }
+        catch (error) { if (Number(error?.code)!==10008) throw error; existingVietQR=null; }
+      }
       return ticketChannel.send(payload);
     },
   });
 
   // Lưu VietQR URL vào DB để website hiển thị QR code
+  const freshVietQR = getOrderByCode(order.order_code);
+  if (freshVietQR?.status !== 'PENDING_PAYMENT' || freshVietQR.payment_status !== 'UNPAID'
+    || freshVietQR.total_amount !== order.total_amount || freshVietQR.payos_order_code !== order.payos_order_code) {
+    throw new OrderPaymentError('PAYMENT_RECONCILIATION_REQUIRED', 'Đơn đã thay đổi khi gửi QR. Chưa ghi đè thông tin thanh toán.');
+  }
+  db.prepare("UPDATE orders SET payment_provider='VIETQR' WHERE order_code=?").run(order.order_code);
   savePaymentLinkData(order.order_code, {
     paymentLinkId: null,
     checkoutUrl: null,
@@ -578,13 +662,17 @@ function bookingReceiptData(order, invoice) {
     viewerId: order.customer_id, invoiceId: invoice.id });
 }
 
-export async function sendOrRefreshPaymentQr({ guild, orderCode }) {
+export async function sendOrRefreshPaymentQr({ guild, orderCode, expectedOrder }) {
+  return withOrderPaymentLock(orderCode, () => sendOrRefreshPaymentQrUnlocked({guild,orderCode,expectedOrder}));
+}
+async function sendOrRefreshPaymentQrUnlocked({ guild, orderCode, expectedOrder }) {
   assertPaymentConfig();
 
   const current = getOrderByCode(orderCode);
   if (!current) {
     throw new Error('Không tìm thấy đơn hàng.');
   }
+  if (expectedOrder) assertInvoiceOrderSnapshot(expectedOrder,current,current.payment_link_id);
 
   if (!(Number(current.total_amount) > 0)) {
     throw new Error('Đơn này không có số tiền cần thanh toán.');
@@ -600,7 +688,7 @@ export async function sendOrRefreshPaymentQr({ guild, orderCode }) {
     throw new OrderPaymentError('BOOKING_PRIVATE_TICKET_REQUIRED', 'Cần mở QR trong phiếu Booking riêng.');
   }
 
-  const order = await createOrLoadPayOSLink(current);
+  const order = await createOrLoadPayOSLinkUnlocked(current);
   ticketChannel ??= await guild.channels.fetch(order.ticket_channel_id).catch(() => null);
   if (!ticketChannel?.isTextBased()) {
     throw new Error('Ticket của đơn hàng không còn khả dụng.');
@@ -688,12 +776,15 @@ async function refreshSettledBookingReceipt(client, order, invoice) {
 }
 
 export async function regeneratePaymentQr({ guild, orderCode }) {
+  return withOrderPaymentLock(orderCode, () => regeneratePaymentQrUnlocked({guild,orderCode}));
+}
+async function regeneratePaymentQrUnlocked({ guild, orderCode }) {
   assertPaymentConfig();
 
   const current = getOrderByCode(orderCode);
   if (!current) throw new Error('Không tìm thấy đơn hàng.');
   // Booking invoices freeze the provider order code for signed reconciliation.
-  if (getBookingInvoiceForOrder(db, current)) return sendOrRefreshPaymentQr({ guild, orderCode });
+  if (getBookingInvoiceForOrder(db, current)) return sendOrRefreshPaymentQrUnlocked({ guild, orderCode });
   // An uncertain supplier invoice must retain its existing payment identity.
   // The dedicated checkout can reload it after checking source funds.
   if (current.fulfillment_mode === 'SUPPLIER') {
@@ -714,7 +805,7 @@ export async function regeneratePaymentQr({ guild, orderCode }) {
   const reset = resetPaymentLinkForRegen(orderCode);
   if (!reset) throw new Error('Không reset được hoá đơn cũ.');
 
-  return sendOrRefreshPaymentQr({ guild, orderCode });
+  return sendOrRefreshPaymentQrUnlocked({ guild, orderCode });
 }
 
 function parseWebhookSuccessFlag(value) {
@@ -842,6 +933,14 @@ export async function handlePayOSWebhook({ client, body }) {
 
   const payosOrderCode = Number(payload.data.orderCode);
 
+  // Retired identities are checked before any wallet/boost/description fallback.
+  const incomingResult = String(payload.data.code ?? payload.code ?? '').trim();
+  const incomingSuccess = payload.success === true || (payload.success === null && incomingResult === '00');
+  if (incomingSuccess && incomingResult === '00') {
+    const retired = recordRetiredQrReceipt(payload.data);
+    if (retired) return {ok:true,status:200,body:{ok:true,message:'Replaced QR payment retained for manual reconciliation',order_code:retired.orderCode}};
+  }
+
   // 1. Kiểm tra xem có phải đơn NẠP TIỀN ví không
   if (Number.isFinite(payosOrderCode)) {
     const topup = getTopupByPayOSCode(payosOrderCode);
@@ -922,6 +1021,9 @@ export async function handlePayOSWebhook({ client, body }) {
   if (!isSuccess || resultCode !== '00') {
     return { ok: true, status: 200, body: { ok: true, message: 'Ignored non-success event' } };
   }
+  // A repriced order cannot be credited merely by reusing its human CN_ code.
+  const mismatchedRevision = recordRetiredQrReceipt(payload.data, order);
+  if (mismatchedRevision) return {ok:true,status:200,body:{ok:true,message:'QR payment identity retained for manual reconciliation',order_code:order.order_code}};
   const booking = getBookingInvoiceForOrder(db, order);
   if (booking && !isBookingPayOSReceipt(order, booking, payload.data)) {
     return { ok: true, status: 200, body: { ok: true, message: 'Ignored mismatched booking invoice identity' } };
