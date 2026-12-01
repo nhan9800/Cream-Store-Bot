@@ -278,7 +278,8 @@ async function createOrLoadPayOSLinkUnlocked(order) {
 
   const supplierCode = order.orderCode ?? order.order_code;
   const persisted = typeof supplierCode === 'string' ? getOrderByCode(supplierCode) : null;
-  if (persisted && (Number(order.totalAmount ?? order.total_amount) !== persisted.total_amount
+  if (persisted && persisted.fulfillment_mode !== 'SUPPLIER' && order.fulfillment_mode !== 'SUPPLIER'
+    && (Number(order.totalAmount ?? order.total_amount) !== persisted.total_amount
     || Number(order.payosOrderCode ?? order.payos_order_code) !== persisted.payos_order_code)) {
     throw new OrderPaymentError('PAYMENT_IDENTITY_MISMATCH', 'Số tiền hoặc hóa đơn đã thay đổi. Vui lòng lấy lại đơn trước khi tạo QR.');
   }
