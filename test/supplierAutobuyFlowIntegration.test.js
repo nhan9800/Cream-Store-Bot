@@ -32,7 +32,7 @@ import { buildSupplierPaymentView } from '../src/services/supplierAutobuyPanelSe
 
 const NOW = Date.parse('2026-11-10T16:30:00Z');
 const PRODUCT = 'desc_integration-product';
-const BOT = '1382729296724099132';
+const BOT = '1000000000000000001';
 const CATEGORY = '1514606994256957600';
 const LOG = '1514607026247045121';
 const COST = 36000;
