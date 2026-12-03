@@ -23,6 +23,7 @@ import { syncCtvOrderLog } from './ctvOrderLogService.js';
 import { getOrderByCode, saveCompletionMessageReference, saveCompletionUpdateDmReference } from './orderService.js';
 import { getTicketById, getTicketByChannelId } from './ticketService.js';
 import { normalizeMessagePresentation } from '../utils/discordEmojiBoundary.js';
+import { isDiscordDirectMessagePaused } from './discordSafetyService.js';
 
 const COMPLETION_MESSAGE_SCAN_LIMIT = 500;
 const completionLocks = new Map();
@@ -189,6 +190,7 @@ async function syncCompletedTicketMessage({ guild, order, staffId = null, suppor
 }
 
 async function syncCompletionUpdateDm(guild, order) {
+  if (isDiscordDirectMessagePaused(guild.client)) return { synced: false, status: 'dm_paused' };
   if (!/^\d{15,22}$/.test(String(order.customer_id || ''))) return { synced: false, status: 'unlinked_customer' };
   const customer = await guild.client.users.fetch(order.customer_id);
   const channel = await customer.createDM();
@@ -313,6 +315,7 @@ export async function updateOrderLogMessage(guild, order) {
 
 export async function sendPaymentConfirmedFlow({ guild, order, amount, transactionContent = null }) {
   const ticketChannel = await guild.channels.fetch(order.ticket_channel_id).catch(() => null);
+  const dmPaused = isDiscordDirectMessagePaused(guild.client);
 
   if (ticketChannel?.isTextBased()) {
     await ticketChannel.send(
@@ -320,10 +323,12 @@ export async function sendPaymentConfirmedFlow({ guild, order, amount, transacti
         order,
         formatCurrency(amount ?? order.amount_paid ?? order.total_amount),
         transactionContent,
+        { deliveryNote: dmPaused ? 'Theo dõi tiến độ xử lý trong ticket này.' : undefined },
       )
     ).catch(() => null);
   }
 
+  if (isDiscordDirectMessagePaused(guild.client)) return { dmSent: false };
   const customer = await guild.client.users.fetch(order.customer_id).catch(() => null);
   if (!customer) return { dmSent: false };
 
@@ -360,7 +365,9 @@ export async function sendCompletedTicketFlow({ guild, order, actorId, supportId
 export async function sendCompletedFlow({ guild, order, actorId, supportId }) {
   await sendCompletedTicketFlow({ guild, order, actorId, supportId });
 
-  const customer = await guild.client.users.fetch(order.customer_id).catch(() => null);
+  const customer = isDiscordDirectMessagePaused(guild.client)
+    ? null
+    : await guild.client.users.fetch(order.customer_id).catch(() => null);
   const dmMessage = customer ? await customer.send({ embeds: [buildCompletionDmEmbed(order)] }).catch(() => null) : null;
   await applyCustomerRoles(guild, order.customer_id);
 

@@ -1,7 +1,10 @@
-import { RESTEvents } from 'discord.js';
+import { ChannelType, RESTEvents } from 'discord.js';
 
 const states = new WeakMap();
 let latestClient = null;
+// Discord denied restoration of this existing application on 2026-12-02.
+// Keep the hold even during startup, failed reads, or missing application flags.
+const RESTRICTED_APPLICATION_ID = '1382729296724099132';
 const MAX_CACHE = 1000;
 const PERMISSION_COOLDOWN = 5 * 60_000;
 const DM_COOLDOWN = 24 * 60 * 60_000;
@@ -24,12 +27,38 @@ function blocked(code, message) {
 }
 function codeOf(error) { return Number(error?.code ?? error?.rawError?.code); }
 
+function complianceHold(client, applicationId = states.get(client)?.applicationId) {
+  return [applicationId, client?.application?.id, client?.user?.id].includes(RESTRICTED_APPLICATION_ID);
+}
+
+export function isDiscordDirectMessagePaused(client) {
+  const state = states.get(client);
+  return complianceHold(client) || state?.quarantined === true || (state?.dmBlockedUntil ?? 0) > Date.now();
+}
+
+export function isDiscordMemberRecoveryPaused(client, applicationId) {
+  return complianceHold(client, applicationId) || states.get(client)?.quarantined === true;
+}
+
+export function areDiscordMassMentionsPaused(client) {
+  return complianceHold(client);
+}
+
+function restrictMessageMentions(payload, state) {
+  const mentions = payload.allowed_mentions;
+  if (mentions?.parse?.includes('everyone') || mentions?.parse?.includes('roles') || mentions?.roles?.length) {
+    state.massMentionSuppressions++;
+  }
+  return { ...payload, allowed_mentions: { parse: [], users: mentions?.users ?? [], roles: [],
+    replied_user: mentions?.replied_user ?? false } };
+}
+
 /** Restriction handling, not another rate limiter. discord.js owns 429 queues. */
-export function installDiscordSafetyBoundary(client) {
+export function installDiscordSafetyBoundary(client, { applicationId } = {}) {
   if (states.has(client)) return false;
   if (typeof client?.rest?.request !== 'function') return false;
-  const state = { quarantined: null, checkedAt: null, checkStatus: 'NOT_CHECKED',
-    blockedRequests: 0, dmBlocks: 0, uploadBlocks: 0, permissionBlocks: 0,
+  const state = { applicationId, quarantined: null, checkedAt: null, checkStatus: 'NOT_CHECKED',
+    blockedRequests: 0, dmBlocks: 0, uploadBlocks: 0, permissionBlocks: 0, recoveryBlocks: 0, massMentionSuppressions: 0,
     invalidRequestWarnings: 0, invalidRequestsInWindow: 0, lastErrorCode: null,
     rateLimitEvents: 0, globalRateLimitEvents: 0,
     authInvalid: false, dmBlockedUntil: 0, dmRecipients: new Map(), dmChannels: new Map(),
@@ -52,8 +81,11 @@ export function installDiscordSafetyBoundary(client) {
       throw blocked(code, reason);
     };
     if (state.authInvalid) deny(401, 'Discord authentication failed; stop requests until credentials are corrected.');
-    if (dm && (state.quarantined === true || state.dmBlockedUntil > Date.now())) {
+    if (dm && write && isDiscordDirectMessagePaused(client)) {
       deny(20026, 'Discord has restricted this application. Direct messages are paused.', 'dmBlocks');
+    }
+    if (method === 'PUT' && /^\/guilds\/\d+\/members\/\d+$/.test(route) && isDiscordMemberRecoveryPaused(client)) {
+      deny(20026, 'Discord has restricted this application. Adding members is paused.', 'recoveryBlocks');
     }
     if ((recipientId && active(state.dmRecipients, recipientId)) || (channelId && active(state.dmChannels, channelId))) {
       deny(50007, 'Discord does not permit direct messages to this recipient.', 'dmBlocks');
@@ -66,8 +98,18 @@ export function installDiscordSafetyBoundary(client) {
       deny(400001, 'Discord has limited file uploads for this guild.', 'uploadBlocks');
     }
     try {
+      if (complianceHold(client) && options?.body && (method === 'POST' || method === 'PATCH')) {
+        const body = options.body;
+        if (/^\/interactions\/\d+\/[^/]+\/callback$/.test(route) && [4, 7].includes(body.type) && body.data) {
+          options = { ...options, body: { ...body, data: restrictMessageMentions(body.data, state) } };
+        } else if (/^\/(?:channels\/\d+\/messages(?:\/\d+)?|webhooks\/\d+\/[^/]+(?:\/messages\/[^/]+)?)$/.test(route)) {
+          options = { ...options, body: restrictMessageMentions(body, state) };
+        }
+      }
       const response = await original.call(this, options);
-      if (dmCreate && response?.id) remember(state.knownDmChannels, String(response.id), Date.now() + DM_COOLDOWN);
+      const dmRead = method === 'GET' && route === `/channels/${channelId}`
+        && [ChannelType.DM, ChannelType.GroupDM].includes(response?.type);
+      if ((dmCreate || dmRead) && response?.id) remember(state.knownDmChannels, String(response.id), Date.now() + DM_COOLDOWN);
       return response;
     } catch (error) {
       const code = codeOf(error);
@@ -146,9 +188,11 @@ export function getDiscordSafetyHealth(client = latestClient) {
   const state = states.get(client);
   if (!state) return { status: 'NOT_INSTALLED', applicationQuarantined: null };
   return { status: state.checkStatus, applicationQuarantined: state.quarantined, checkedAt: state.checkedAt,
-    directMessagesPaused: state.quarantined === true || state.dmBlockedUntil > Date.now(),
+    complianceHold: complianceHold(client), directMessagesPaused: isDiscordDirectMessagePaused(client),
+    memberRecoveryPaused: isDiscordMemberRecoveryPaused(client),
     invalidAuthentication: state.authInvalid, blockedRequests: state.blockedRequests, dmBlocks: state.dmBlocks,
-    uploadBlocks: state.uploadBlocks, permissionBlocks: state.permissionBlocks,
+    uploadBlocks: state.uploadBlocks, permissionBlocks: state.permissionBlocks, recoveryBlocks: state.recoveryBlocks,
+    massMentionSuppressions: state.massMentionSuppressions,
     invalidRequestWarnings: state.invalidRequestWarnings, invalidRequestsInWindow: state.invalidRequestsInWindow,
     rateLimitEvents: state.rateLimitEvents, globalRateLimitEvents: state.globalRateLimitEvents,
     lastErrorCode: state.lastErrorCode };

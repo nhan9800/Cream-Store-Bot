@@ -6,6 +6,7 @@ import { encrypt } from '../utils/crypto.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { getOrderByCode, markOrderCompleted, saveDelivery } from '../services/orderService.js';
 import { sendCompletedTicketFlow, updateOrderLogMessage } from '../services/notificationService.js';
+import { isDiscordDirectMessagePaused } from '../services/discordSafetyService.js';
 import { applyCustomerRoles } from '../services/roleService.js';
 import { emitStaffLog } from '../services/staffLogService.js';
 import { assertStaffCapability } from '../utils/permissions.js';
@@ -111,6 +112,13 @@ export async function execute(interaction) {
     return;
   }
 
+  if (isDiscordDirectMessagePaused(interaction.client)) {
+    await interaction.editReply({
+      content: `${E('status_warn')} DM giao hàng của ứng dụng đang tạm dừng. Tiếp tục hỗ trợ khách trong ticket riêng của đơn.`,
+      ephemeral: true, allowedMentions: { parse: [] },
+    });
+    return;
+  }
   const customer = await interaction.client.users.fetch(order.customer_id).catch(() => null);
   if (!customer) {
     await interaction.editReply({ content: `${E('status_warn')} Không fetch được tài khoản khách hàng.`, ephemeral: true });
