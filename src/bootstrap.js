@@ -107,7 +107,7 @@ export async function buildClient() {
   const client = new Client(getClientOptions());
   global.discordClient = client;
   installDiscordEmojiBoundary(client);
-  installDiscordSafetyBoundary(client);
+  installDiscordSafetyBoundary(client, { applicationId: config.clientId });
 
   // Music is intentionally isolated: extractor/FFmpeg failure must never stop
   // commerce, wallet, ticket or warranty services from starting.

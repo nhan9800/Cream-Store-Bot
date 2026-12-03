@@ -55,7 +55,7 @@ beforeEach(() => {
 afterEach(() => { global.discordClient = originalClient; vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 afterAll(() => db.close());
 
-async function publish(productName, reviewedProductName = productName) {
+async function publish(productName, reviewedProductName = productName, { dmPaused = false } = {}) {
   db.prepare(`INSERT INTO orders VALUES(?,?,?,?,?,'SUPPLIER','PROCESSING','PAID','PAYOS',72000,72000,1,?,?,?,?,?,?,?,123456,'synthetic-link')`)
     .run(code, guildId, customerId, 1483, channelId, productName, '2026-11-01T00:00:00Z', paidAt,
       categoryId, null, 'private-bank-description', 'synthetic-tx');
@@ -75,16 +75,22 @@ async function publish(productName, reviewedProductName = productName) {
       [customerId, { allow: new PermissionsBitField(['ViewChannel']) }]]) },
     permissionsFor: () => new PermissionsBitField(['ViewChannel', 'SendMessages', 'ReadMessageHistory']), send: send('ticket') };
   const dm = { id: dmId, type: 1, recipientId: customerId, send: send('dm') };
-  const client = { user: { id: botId }, isReady: () => true };
+  const client = { user: { id: dmPaused ? '1382729296724099132' : botId }, isReady: () => true };
   const guild = { id: guildId, client, channels: { fetch: vi.fn(async () => channel) } };
   client.guilds = { fetch: vi.fn(async () => guild) };
   client.users = { fetch: vi.fn(async () => ({ id: customerId, createDM: async () => dm })) };
   const service = createSupplierPaymentNoticeService({ database: db,
+    ...(dmPaused ? { scopeEnabled: () => true } : {}),
     settings: () => ({ ticket_category_id: categoryId }), fulfill: vi.fn(async () => ({})), syncRoles: vi.fn(async () => ({})) });
   const result = service.start({ client, order: db.prepare('SELECT * FROM orders').get(), freshReceipt: true });
   expect(result?.then).toBeUndefined();
   await vi.waitFor(() => expect(service.get(code).status).toBe('SENT'));
-  expect(channel.send).toHaveBeenCalledOnce(); expect(dm.send).toHaveBeenCalledOnce();
+  expect(channel.send).toHaveBeenCalledOnce();
+  if (dmPaused) {
+    expect(client.users.fetch).not.toHaveBeenCalled();
+    expect(dm.send).not.toHaveBeenCalled();
+    expect(service.get(code).dm_message_id).toBeNull();
+  } else expect(dm.send).toHaveBeenCalledOnce();
   return payloads;
 }
 
@@ -105,6 +111,12 @@ function presentation(payload) {
 }
 
 describe('actual supplier payment notice presentation', () => {
+  it('records a confirmed private ticket notice without looking up or sending a DM during the hold', async () => {
+    const payloads = await publish('Gói thử', 'Gói thử', { dmPaused: true });
+    expect(presentation(payloads.ticket).text).toContain('Nhận hàng riêng');
+    expect(payloads.dm).toBeUndefined();
+  });
+
   it('uses distinct verified custom artwork on both final cards and makes merchant decoration and mentions inert', async () => {
     const duplicate = createEmojiResolver(guildId)('payment_success');
     const payloads = await publish(`Rocket 🚀 ${duplicate} ${duplicate} <@${otherId}> <@&${otherId}> @everyone **sale** क्‍ष`);

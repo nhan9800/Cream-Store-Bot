@@ -1031,7 +1031,7 @@ export function buildPaymentQrV2({ order, attachmentName = null, checkoutUrl = n
   return { container, actionRow, flags: MessageFlags.IsComponentsV2 };
 }
 
-export function buildPaymentSuccessEmbed(order, amountText = null, transactionContent = null) {
+export function buildPaymentSuccessEmbed(order, amountText = null, transactionContent = null, { deliveryNote } = {}) {
   const E = createEmojiResolver(order.guild_id);
   const international = isInternationalGuild(order.guild_id);
 
@@ -1090,7 +1090,9 @@ export function buildPaymentSuccessEmbed(order, amountText = null, transactionCo
 
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      subtext(international ? 'Cenar Global — Delivery updates will appear in your ticket or DM.' : `${brandName()} — Vui lòng chờ staff giao hàng qua DM.`)
+      subtext(deliveryNote || (international
+        ? 'Cenar Global — Delivery updates will appear in your ticket or DM.'
+        : `${brandName()} — Vui lòng chờ staff giao hàng qua DM.`))
     )
   );
 

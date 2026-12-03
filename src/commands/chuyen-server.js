@@ -11,6 +11,7 @@ import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { decrypt, encrypt } from '../utils/crypto.js';
 import { hasConfiguredOwnerRole, isBotDeveloper } from '../utils/permissions.js';
 import { getRecoveryRoleMapping } from '../services/guildRecoveryService.js';
+import { isDiscordMemberRecoveryPaused } from '../services/discordSafetyService.js';
 import { createOAuthRequestGuard, DiscordOAuthRequestError, fetchDiscordOAuthJson } from '../services/oauthRequestGuard.js';
 
 const DISCORD_REQUEST_ATTEMPTS = 5;
@@ -283,6 +284,12 @@ export function createRecoveryCommand({ database = db, configuration = config, e
     return interaction.reply({ content: `${E('status_cross')} Chỉ Owner hoặc quản trị viên cấp cao được chạy khôi phục thành viên.`, ephemeral: true });
   }
 
+  const applicationId = String(configuration.clientId || interaction.client?.user?.id || 'unconfigured');
+  if (isDiscordMemberRecoveryPaused(interaction.client, applicationId)) {
+    return interaction.reply({ content: 'Discord đang hạn chế ứng dụng này. Chức năng chuyển thành viên đang tạm dừng.',
+      flags: MessageFlags.Ephemeral, allowedMentions: noMentions });
+  }
+
   const newGuildId = interaction.options.getString('guild_id', true).trim();
   const sourceGuildId = String(interaction.options.getString('nguon') || interaction.guildId).trim();
 
@@ -291,7 +298,6 @@ export function createRecoveryCommand({ database = db, configuration = config, e
     return interaction.reply({ content: 'ID server không hợp lệ. Phải là chuỗi số 17-20 chữ số.', ephemeral: true });
   }
 
-  const applicationId = String(configuration.clientId || interaction.client?.user?.id || 'unconfigured');
   if (activeRuns.has(applicationId)) {
     return interaction.reply({ content: `${E('status_warn')} Một tác vụ recovery của ứng dụng này đang chạy. Vui lòng chờ kết quả trước khi mở tác vụ khác.`,
       flags: MessageFlags.Ephemeral, allowedMentions: noMentions });

@@ -4,6 +4,7 @@ import { createDopermindClient, DopermindError } from './dopermindClient.js';
 import { createCdkVietnamClient, CdkVietnamError } from './cdkVietnamClient.js';
 import { isSupplierProvider, SUPPLIER_PROVIDERS, supplierProviderForProductKey } from '../utils/supplierProvider.js';
 import { createSupplierDeliveryService, sendSupplierDeliveryDm } from './supplierAutobuyDeliveryService.js';
+import { isDiscordDirectMessagePaused } from './discordSafetyService.js';
 
 const LEASE_MS = 120000;
 const MAX_QUANTITY = 10;
@@ -355,6 +356,10 @@ export function createSupplierAutobuyOrderService({
     const initialOrder = orderByCode(code);
     if (!paid(initialOrder, initial)) return { handled: true, delivered: false, status: 'AWAITING_PAYMENT_OR_REVIEW' };
     if (initial.status === 'DELIVERED') return { handled: true, delivered: true, completedNow: false, reused: true, updated: initialOrder };
+    if (initial.encrypted_payload && ['PURCHASED', 'DELIVERY_PENDING', 'DELIVERING'].includes(initial.status)
+      && isDiscordDirectMessagePaused(client)) {
+      return { handled: true, delivered: false, status: initial.status, reason: 'DISCORD_DM_PAUSED' };
+    }
     if (initialOrder.status === 'COMPLETED' && !initial.encrypted_payload) {
       // Staff may have fulfilled/completed outside this engine. A late payment
       // retry is never permission to buy again without a durable receipt.
@@ -496,6 +501,7 @@ export function createSupplierAutobuyOrderService({
       }
       const intent = intentByCode(code); const order = orderByCode(code);
       if (!paid(order, intent)) return pending('BLOCKED', 'ORDER_NOT_DELIVERABLE');
+      if (isDiscordDirectMessagePaused(client)) return pending('DELIVERY_PENDING', 'DISCORD_DM_PAUSED');
       const items = decoded(intent);
       const identityFields = ['provider', 'guild_id', 'customer_id', 'quote_id', 'product_key', 'quantity', 'sale_amount',
         'max_unit_cost', 'request_id', 'request_json', 'request_hash', 'supplier_order_code', 'encrypted_payload'];
@@ -566,7 +572,9 @@ export function createSupplierAutobuyOrderService({
       WHERE i.status IN (${placeholders}) AND i.retry_at<=? AND (i.lease_until IS NULL OR i.lease_until<=?)
       AND i.provider IN (${sources.map(() => '?').join(',')})
       AND o.guild_id=? AND o.fulfillment_mode='SUPPLIER' AND o.payment_status='PAID' AND o.status='PROCESSING'
-      ORDER BY i.retry_at,i.created_at LIMIT ?`).all(...RETRY_STATES, timestamp(), timestamp(), ...sources, STORE_ONE_GUILD_ID, limit);
+      AND (?=0 OR i.encrypted_payload IS NULL OR i.status NOT IN ('PURCHASED','DELIVERY_PENDING','DELIVERING'))
+      ORDER BY i.retry_at,i.created_at LIMIT ?`).all(...RETRY_STATES, timestamp(), timestamp(), ...sources, STORE_ONE_GUILD_ID,
+      Number(isDiscordDirectMessagePaused(client)), limit);
     health = Object.freeze({ ...health, enabled: active(), busy: true });
     let processed = 0;
     try {

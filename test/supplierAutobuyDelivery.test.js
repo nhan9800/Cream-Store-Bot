@@ -72,6 +72,23 @@ test('does not send private goods after cancellation while Discord user fetch wa
   } finally { t.database.close(); }
 });
 
+test('keeps paid goods available for private retrieval without sending DM on the held application', async () => {
+  const t = fixture();
+  try {
+    t.client.user.id = '1382729296724099132';
+    const order = await t.paid();
+    expect(await t.service.fulfillSupplierOrder(t.client, order.order_code)).toMatchObject({ delivered: false, status: 'DELIVERY_PENDING' });
+    t.advance(60 * 60_000);
+    expect(await t.service.processPendingSupplierOrders(t.client)).toMatchObject({ processed: 0 });
+    expect(t.client.users.fetch).not.toHaveBeenCalled();
+    expect(t.provider.createOrder).toHaveBeenCalledOnce();
+    const context = { guildId: GUILD, customerId: CUSTOMER, orderCode: order.order_code };
+    expect(t.service.getSupplierDeliveryForCustomer(context).items).toEqual(['synthetic-private-goods']);
+    expect(t.service.acknowledgeSupplierDeliveryRetrieval({ ...context, messageId: MESSAGE, channelId: CHANNEL }))
+      .toMatchObject({ delivered: true, completedNow: true });
+  } finally { t.database.close(); }
+});
+
 test('adds a private usage guide to new deliveries while retaining exact goods bytes and saved order terms', async () => {
   const t = fixture();
   try {

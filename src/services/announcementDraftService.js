@@ -3,6 +3,7 @@ import {
   ModalBuilder, PermissionFlagsBits, RoleSelectMenuBuilder, TextInputBuilder, TextInputStyle,
 } from 'discord.js';
 import { normalizeAnnouncementImage, publishAnnouncement } from './announcementService.js';
+import { areDiscordMassMentionsPaused } from './discordSafetyService.js';
 import { withManualAnnouncementWrite } from '../utils/manualAnnouncementWrite.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 
@@ -174,6 +175,11 @@ export async function handleAnnouncementDraftInteraction(interaction) {
     return true;
   }
   if (action === 'confirm' && interaction.isButton()) {
+    if (areDiscordMassMentionsPaused(interaction.guild?.client || interaction.client)
+      && (draft.tagEveryone || draft.tagHere || draft.roles.length)) {
+      await privateNotice(interaction, 'Discord đang hạn chế ứng dụng. Bỏ @everyone, @here và tag vai trò để đăng thông báo.');
+      return true;
+    }
     if ((draft.tagEveryone || draft.tagHere) && !interaction.memberPermissions.has(PermissionFlagsBits.MentionEveryone)) {
       await privateNotice(interaction, 'Quyền Nhắc Đến Mọi Người đã thay đổi. Tắt @everyone/@here trước khi đăng.');
       return true;

@@ -5,7 +5,7 @@ import { installDiscordSafetyBoundary, refreshDiscordSafetyState, getDiscordSafe
 
 const error = (code, status = 403) => Object.assign(new Error('synthetic restriction'), { code, status });
 const dm = recipient => ({ method: 'POST', fullRoute: '/users/@me/channels', body: { recipient_id: recipient } });
-function fixture() {
+function fixture(options) {
   const rest = new EventEmitter();
   const original = vi.fn().mockResolvedValue({ id: '123' });
   rest.request = original;
@@ -14,13 +14,45 @@ function fixture() {
     ['111', { guildId: 'guild', isDMBased: () => false }], ['222', { isDMBased: () => true }],
     ['333', { guildId: 'guild', isDMBased: () => false }],
   ]) } };
-  installDiscordSafetyBoundary(client);
+  installDiscordSafetyBoundary(client, options);
   return { client, original, request: options => rest.request(options) };
 }
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-28T16:00:00Z')); });
 afterEach(() => vi.useRealTimers());
 
 describe('Discord restriction circuit breakers', () => {
+  it('applies the final compliance hold before startup and after incomplete metadata reads', async () => {
+    const f = fixture({ applicationId: '1382729296724099132' });
+    await expect(f.request(dm('new-recipient'))).rejects.toMatchObject({ code: 20026, requestNotSent: true });
+    await expect(f.request({ method: 'PUT', fullRoute: '/guilds/111/members/999' }))
+      .rejects.toMatchObject({ code: 20026, requestNotSent: true });
+    expect(f.original).not.toHaveBeenCalled();
+    f.original.mockResolvedValueOnce({ id: 'fixture-app' });
+    await refreshDiscordSafetyState(f.client);
+    await expect(f.request({ method: 'POST', fullRoute: '/channels/222/messages', body: { content: 'DM' } }))
+      .rejects.toMatchObject({ code: 20026, requestNotSent: true });
+    f.original.mockResolvedValueOnce({ id: '247', type: 1 });
+    await f.request({ method: 'GET', fullRoute: '/channels/247' });
+    await expect(f.request({ method: 'POST', fullRoute: '/channels/247/messages', body: { content: 'uncached DM' } }))
+      .rejects.toMatchObject({ requestNotSent: true });
+    expect(getDiscordSafetyHealth(f.client)).toMatchObject({
+      status: 'UNKNOWN', complianceHold: true, directMessagesPaused: true, memberRecoveryPaused: true,
+      dmBlocks: 3, recoveryBlocks: 1,
+    });
+  });
+
+  it('keeps one explicit ticket recipient on the held app while suppressing audience pings', async () => {
+    const f = fixture({ applicationId: '1382729296724099132' });
+    const body = { content: 'required order update', allowed_mentions: { parse: ['everyone'], roles: ['99'], users: ['123'] } };
+    await f.request({ method: 'POST', fullRoute: '/channels/111/messages', body });
+    await f.request({ method: 'POST', fullRoute: '/interactions/123/synthetic/callback', body: { type: 4, data: body } });
+    const allowed_mentions = { parse: [], roles: [], users: ['123'], replied_user: false };
+    expect(f.original.mock.calls[0][0].body).toEqual({ ...body, allowed_mentions });
+    expect(f.original.mock.calls[1][0].body.data).toEqual({ ...body, allowed_mentions });
+    expect(getDiscordSafetyHealth(f.client).massMentionSuppressions).toBe(2);
+    expect(body.allowed_mentions.parse).toEqual(['everyone']);
+  });
+
   it('does not make requests on install/read and records safe metrics for each store', () => {
     const f = fixture();
     expect(installDiscordSafetyBoundary(f.client)).toBe(false);

@@ -11,7 +11,7 @@ vi.mock('../src/services/guildRecoveryService.js', () => ({ getRecoveryRoleMappi
 import { addMemberToGuild, createRecoveryCommand, createRecoveryMemberCooldownGuard, refreshAccessToken, syncMemberRoles } from '../src/commands/chuyen-server.js';
 import { createOAuthRequestGuard } from '../src/services/oauthRequestGuard.js';
 
-const source = '1234567890123456789', target = '9876543210987654321', app = '1382729296724099132';
+const source = '1234567890123456789', target = '9876543210987654321', app = '1000000000000000001';
 const configuration = { clientId: app, botToken: 'synthetic-bot-token' };
 const env = { ENV_FILE: '.env', CLIENT_SECRET: 'synthetic-client-secret' };
 const scope = { clientId: app, store: 'store1' };
@@ -65,6 +65,16 @@ function fixture(rows = []) {
 }
 
 describe('bounded recovery member requests', () => {
+  it('rejects bulk recovery on the application with a final enforcement result before Discord or OAuth I/O', async () => {
+    const f = fixture();
+    const interaction = f.interaction();
+    const execute = createRecoveryCommand({ ...f.options, configuration: { ...configuration, clientId: '1382729296724099132' } });
+    await execute(interaction);
+    expect(interaction.reply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('tạm dừng') }));
+    expect(interaction.client.guilds.fetch).not.toHaveBeenCalled();
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+
   it.each([[120, 2], [2, 120]])('defers the full larger Retry-After (%s header, %s body) without inline sleep', async (header, body) => {
     const fetchImpl = vi.fn(async () => Response.json({ retry_after: body, message: 'secret-provider-body' },
       { status: 429, headers: { 'Retry-After': String(header) } }));

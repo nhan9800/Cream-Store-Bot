@@ -12,6 +12,7 @@ import { buildPaymentSuccessEmbed, buildPaymentSuccessDmEmbed } from '../utils/e
 import { formatCurrency } from '../utils/formatters.js';
 import { buildLegacyFeatureCard } from '../utils/featureCard.js';
 import { stripPresentationEmoji, withUniqueCustomEmoji } from '../utils/uniqueCustomEmoji.js';
+import { isDiscordDirectMessagePaused } from './discordSafetyService.js';
 
 const snowflake = value => typeof value === 'string' && /^\d{17,20}$/.test(value);
 const positive = value => Number.isSafeInteger(value) && value > 0;
@@ -153,7 +154,9 @@ export function createSupplierPaymentNoticeService({ database = db, now = Date.n
     // Staff message edits are idempotent and independent of private receipts.
     void Promise.resolve().then(() => updateOrderLogMessage(guild, assertCurrent().order)).catch(() => {});
     try {
-      const payload = withUniqueCustomEmoji(buildPaymentSuccessEmbed(presentationOrder(live), formatCurrency(live.order.amount_paid)),
+      const payload = withUniqueCustomEmoji(buildPaymentSuccessEmbed(presentationOrder(live), formatCurrency(live.order.amount_paid), null, {
+        deliveryNote: isDiscordDirectMessagePaused(client) ? 'Mở Đơn của tôi → Nhận hàng riêng khi hàng sẵn sàng.' : undefined,
+      }),
         { guildId: live.order.guild_id, seed: `supplier-payment:${live.order.order_code}:ticket` });
       const receipt = await channel.send({ ...payload,
         allowedMentions: noMentions, nonce: nonceFor('ticket'), enforceNonce: true });
@@ -162,6 +165,7 @@ export function createSupplierPaymentNoticeService({ database = db, now = Date.n
       recordReceipt('ticket', { messageId: receipt?.id, channelId: channel.id });
     } catch (error) { if (error?.code === 'NOTICE_IDENTITY_CHANGED') throw error; }
     live = privateTicket();
+    if (isDiscordDirectMessagePaused(client)) return { ticketOnly: true };
     const customer = await client.users.fetch(live.order.customer_id);
     live = privateTicket();
     if (customer?.id !== live.order.customer_id) throw changed();
@@ -209,11 +213,15 @@ export function createSupplierPaymentNoticeService({ database = db, now = Date.n
       };
       let status = 'UNKNOWN', error = 'NOTICE_OUTCOME_UNKNOWN';
       try {
-        await (sendNotice || defaultSend)({ client, order: value.order, expected: row, assertCurrent, recordReceipt,
+        const notice = await (sendNotice || defaultSend)({ client, order: value.order, expected: row, assertCurrent, recordReceipt,
           nonceFor: kind => createHash('sha256').update(`supplier-payment:${code}:${kind}`).digest('hex').slice(0, 24) });
         assertCurrent();
         const receipt = get(code);
-        if (snowflake(receipt.ticket_message_id) && snowflake(receipt.dm_message_id) && snowflake(receipt.dm_channel_id)) { status = 'SENT'; error = null; }
+        const dmReceived = snowflake(receipt.dm_message_id) && snowflake(receipt.dm_channel_id);
+        if (snowflake(receipt.ticket_message_id) && (notice?.ticketOnly === true || dmReceived)) {
+          status = 'SENT';
+          error = null;
+        }
       } catch (caught) { if (caught?.code === 'NOTICE_IDENTITY_CHANGED') { status = 'REVIEW'; error = 'NOTICE_IDENTITY_CHANGED'; } }
       database.prepare("UPDATE supplier_autobuy_payment_notices SET status=?,last_error=?,updated_at=? WHERE order_code=? AND attempt_id=? AND status IN ('SENDING','UNKNOWN')")
         .run(status, error, stamp(), code, attempt);

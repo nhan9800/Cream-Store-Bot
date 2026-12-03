@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { decrypt, encrypt, isEncrypted } from '../utils/crypto.js';
 import { getOrderByCode, markOrderCompleted, saveDelivery } from './orderService.js';
 import { buildDeliveryCredentialEmbeds, buildDeliveryLoginComponents } from '../utils/embeds.js';
+import { isDiscordDirectMessagePaused } from './discordSafetyService.js';
 
 const LEASE_MS = 5 * 60_000;
 const MAX_AUTO_DELIVERY_QUANTITY = 50;
@@ -111,6 +112,7 @@ export async function deliverPaidOrder(client, orderCode) {
     const { fulfillSupplierOrder } = await import('./supplierAutobuyOrderService.js');
     return fulfillSupplierOrder(client, orderCode);
   }
+  if (isDiscordDirectMessagePaused(client)) return { delivered: false, reason: 'DISCORD_DM_PAUSED' };
   const lease = randomUUID();
   let reservation;
   try {
@@ -213,6 +215,7 @@ export async function deliverPaidOrder(client, orderCode) {
 }
 
 export async function processPendingDeliveries(client, limit = 10) {
+  if (isDiscordDirectMessagePaused(client)) return;
   const now = nowIso();
   const pending = db.prepare(`SELECT f.order_code FROM order_fulfillments f
     JOIN orders o ON o.order_code = f.order_code
