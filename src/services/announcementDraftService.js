@@ -2,13 +2,14 @@ import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags,
   ModalBuilder, PermissionFlagsBits, RoleSelectMenuBuilder, TextInputBuilder, TextInputStyle,
 } from 'discord.js';
+import { db } from '../database/db.js';
 import { normalizeAnnouncementImage, publishAnnouncement } from './announcementService.js';
-import { areDiscordMassMentionsPaused } from './discordSafetyService.js';
 import { withManualAnnouncementWrite } from '../utils/manualAnnouncementWrite.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 
 const drafts = new Map();
 const TTL = 15 * 60_000;
+const ROLE_PING_COOLDOWN = 24 * 60 * 60_000;
 const NO_MENTIONS = { parse: [], users: [], roles: [], repliedUser: false };
 
 function pruneDrafts() {
@@ -21,6 +22,19 @@ function permitted(interaction) {
   return Boolean(interaction.guildId && interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages));
 }
 
+function claimRolePing(draft, now) {
+  if (draft.uncertainAt) return; // Only the existing short same-nonce retry reaches here.
+  const claim = db.prepare(`INSERT INTO announcement_role_cooldowns (guild_id, draft_id, attempted_at)
+    VALUES (?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET draft_id=excluded.draft_id, attempted_at=excluded.attempted_at
+    WHERE announcement_role_cooldowns.attempted_at <= ?`)
+    .run(draft.guildId, draft.id, now, now - ROLE_PING_COOLDOWN);
+  if (claim.changes === 1) return;
+  const row = db.prepare('SELECT attempted_at FROM announcement_role_cooldowns WHERE guild_id=?').get(draft.guildId);
+  throw Object.assign(new Error('Role ping cooldown'), {
+    code: 'ANNOUNCEMENT_ROLE_COOLDOWN', retryAt: (row?.attempted_at ?? now) + ROLE_PING_COOLDOWN,
+  });
+}
+
 export function createAnnouncementDraft(interaction, image = null) {
   if (!permitted(interaction)) throw new Error('Bạn cần quyền Quản Lý Tin Nhắn để dùng /thongbao trong máy chủ.');
   pruneDrafts();
@@ -28,7 +42,7 @@ export function createAnnouncementDraft(interaction, image = null) {
   const draft = {
     id: interaction.id, guildId: interaction.guildId, channelId: interaction.channelId,
     ownerId: interaction.user.id, image: normalizeAnnouncementImage(image),
-    content: '', roles: [], tagEveryone: false, tagHere: false, revision: 0,
+    content: '', roles: [], revision: 0,
     expiresAt: Date.now() + TTL, publishing: false, updating: false, result: null, cancelled: false,
   };
   drafts.set(draft.id, draft);
@@ -48,18 +62,16 @@ export function buildAnnouncementModal(draft) {
 export function buildAnnouncementPreview(draft, notice = '') {
   const E = createEmojiResolver(draft.guildId);
   const disabled = draft.publishing || draft.cancelled || Boolean(draft.result);
-  const tags = [...draft.roles.map(id => `<@&${id}>`),
-    ...(draft.tagEveryone ? ['@everyone'] : []), ...(draft.tagHere ? ['@here'] : [])];
+  const tags = draft.roles.map(id => `<@&${id}>`);
   const embed = new EmbedBuilder().setTitle('Xác nhận thông báo').setColor(0x3498db)
     .setDescription(draft.content || 'Chưa có nội dung. Bấm Sửa nội dung trước khi đăng.')
     .addFields({ name: 'Các role sẽ tag', value: tags.join(', ') || 'Không có' })
-    .setFooter({ text: 'Chọn role rồi bấm Đăng thông báo. Bản nháp hết hạn sau 15 phút.' });
+    .setFooter({ text: 'Tối đa 1 role mỗi bài và 1 lượt tag mỗi máy chủ trong 24 giờ. Bản nháp hết hạn sau 15 phút.' });
   if (draft.image) embed.setImage(draft.image.url).addFields({ name: 'Ảnh đính kèm', value: draft.image.name });
   const select = new RoleSelectMenuBuilder().setCustomId(`announcement:roleselect:${draft.id}:${draft.revision}`)
-    .setPlaceholder('Chọn hoặc tìm role muốn tag').setMinValues(0).setMaxValues(10).setDisabled(disabled);
+    .setPlaceholder('Chọn 1 role hoặc để trống').setMinValues(0).setMaxValues(1).setDisabled(disabled);
   if (draft.roles.length) select.setDefaultRoles(...draft.roles);
-  const buttonSlots = { toggle_everyone: 'icon_group', toggle_here: 'icon_location',
-    confirm: 'icon_announce', edit: 'icon_edit', cancel: 'status_cross' };
+  const buttonSlots = { confirm: 'icon_announce', edit: 'icon_edit', cancel: 'status_cross' };
   const button = (action, label, style) => withButtonEmoji(
     new ButtonBuilder().setCustomId(`announcement:${action}:${draft.id}:${draft.revision}`)
       .setLabel(label).setStyle(style).setDisabled(disabled), E.component(buttonSlots[action]));
@@ -67,9 +79,6 @@ export function buildAnnouncementPreview(draft, notice = '') {
     content: notice, embeds: [embed], allowedMentions: NO_MENTIONS,
     components: [
       new ActionRowBuilder().addComponents(select),
-      new ActionRowBuilder().addComponents(
-        button('toggle_everyone', draft.tagEveryone ? 'Đang tag @everyone' : 'Không tag @everyone', draft.tagEveryone ? ButtonStyle.Success : ButtonStyle.Secondary),
-        button('toggle_here', draft.tagHere ? 'Đang tag @here' : 'Không tag @here', draft.tagHere ? ButtonStyle.Success : ButtonStyle.Secondary)),
       new ActionRowBuilder().addComponents(
         button('confirm', draft.publishing ? 'Đang đăng…' : 'Đăng thông báo', ButtonStyle.Success),
         button('edit', 'Sửa nội dung', ButtonStyle.Primary), button('cancel', 'Hủy', ButtonStyle.Danger)),
@@ -112,6 +121,9 @@ function successPayload(draft) {
 }
 
 function publicationError(error) {
+  if (error?.code === 'ANNOUNCEMENT_ROLE_COOLDOWN') {
+    return `Máy chủ có thể tag lại <t:${Math.ceil(error.retryAt / 1000)}:R>. Bỏ role khỏi bản nháp để đăng ngay.`;
+  }
   if (error?.code === 'ANNOUNCEMENT_EMOJI_NOT_READY') return 'Bộ emoji thông báo đang đồng bộ. Thông báo chưa được gửi; vui lòng thử lại sau ít phút.';
   if (error?.code === 'MARKETING_PAUSED') return 'Kênh đang tạm dừng marketing tự động. Thông báo chưa được gửi; bạn có thể sửa bản nháp hoặc thử đăng lại.';
   if (error?.code === 50013 || error?.code === 50001) return 'Bot thiếu quyền truy cập hoặc gửi tin nhắn tại kênh này.';
@@ -175,14 +187,15 @@ export async function handleAnnouncementDraftInteraction(interaction) {
     return true;
   }
   if (action === 'confirm' && interaction.isButton()) {
-    if (areDiscordMassMentionsPaused(interaction.guild?.client || interaction.client)
-      && (draft.tagEveryone || draft.tagHere || draft.roles.length)) {
-      await privateNotice(interaction, 'Discord đang hạn chế ứng dụng. Bỏ @everyone, @here và tag vai trò để đăng thông báo.');
-      return true;
-    }
-    if ((draft.tagEveryone || draft.tagHere) && !interaction.memberPermissions.has(PermissionFlagsBits.MentionEveryone)) {
-      await privateNotice(interaction, 'Quyền Nhắc Đến Mọi Người đã thay đổi. Tắt @everyone/@here trước khi đăng.');
-      return true;
+    const [roleId] = draft.roles;
+    if (roleId) {
+      const role = interaction.guild?.roles?.cache?.get(roleId);
+      const canMention = role?.mentionable || (interaction.memberPermissions.has(PermissionFlagsBits.MentionEveryone)
+        && interaction.appPermissions?.has(PermissionFlagsBits.MentionEveryone));
+      if (!role || roleId === draft.guildId || draft.roles.length !== 1 || !canMention) {
+        await privateNotice(interaction, 'Không thể tag vai trò này trong kênh hiện tại. Hãy chọn vai trò khác hoặc bỏ tag.');
+        return true;
+      }
     }
     // Reserve synchronously, but release even when the initial ACK fails.
     draft.publishing = true;
@@ -197,20 +210,25 @@ export async function handleAnnouncementDraftInteraction(interaction) {
       }
       if (!draft.content) throw new Error('EMPTY_DRAFT');
       // Publication cannot depend on a second webhook request succeeding.
-      const snapshot = { ...draft, roles: [...draft.roles] };
       const attemptAt = Date.now();
+      if (roleId) claimRolePing(draft, attemptAt);
       try {
         draft.result = await withManualAnnouncementWrite({ rest: interaction.guild?.client?.rest,
-          channelId: snapshot.channelId, nonce: draft.id }, () => publishAnnouncement({ guild: interaction.guild, channelId: snapshot.channelId,
-          content: snapshot.content, roleIds: snapshot.roles, tagEveryone: snapshot.tagEveryone,
-          tagHere: snapshot.tagHere, image: snapshot.image, nonce: draft.id,
+          channelId: draft.channelId, nonce: draft.id, guildId: draft.guildId, roleId },
+        () => publishAnnouncement({ guild: interaction.guild, channelId: draft.channelId,
+          content: draft.content, roleIds: draft.roles, image: draft.image, nonce: draft.id,
           onSend: () => { draft.sendStarted = true; } }));
       } catch (error) {
         // A transport/server failure can hide an accepted message. Reuse this
         // nonce only inside Discord's short dedup window, never blindly later.
+        const status = Number(error?.status);
         if (draft.sendStarted && error?.requestNotSent !== true && error?.code !== 'MARKETING_PAUSED'
-          && !(Number(error?.status) >= 400 && Number(error?.status) < 500)) {
+          && !(status >= 400 && status < 500 && status !== 408)) {
           draft.uncertainAt ||= attemptAt;
+        }
+        if (roleId && !draft.uncertainAt) {
+          db.prepare('DELETE FROM announcement_role_cooldowns WHERE guild_id=? AND draft_id=?')
+            .run(draft.guildId, draft.id);
         }
         throw error;
       }
@@ -232,15 +250,14 @@ export async function handleAnnouncementDraftInteraction(interaction) {
     return true;
   }
   if (action === 'roleselect' && interaction.isRoleSelectMenu()) {
-    const roles = [...new Set(interaction.values)].filter(value => /^\d{17,20}$/.test(value)).slice(0, 10);
-    await updateDraftPreview(interaction, draft, { roles });
-  } else if (['toggle_everyone', 'toggle_here'].includes(action) && interaction.isButton()) {
-    if (!interaction.memberPermissions.has(PermissionFlagsBits.MentionEveryone)) {
-      await privateNotice(interaction, 'Bạn cần quyền Nhắc Đến Mọi Người để bật @everyone hoặc @here.');
+    const roles = interaction.values;
+    if (roles.length > 1 || roles.some(id => id === draft.guildId || !/^\d{17,20}$/.test(id))) {
+      await privateNotice(interaction, 'Chỉ được chọn một vai trò của máy chủ. @everyone và @here đã tắt.');
       return true;
     }
-    const key = action === 'toggle_everyone' ? 'tagEveryone' : 'tagHere';
-    await updateDraftPreview(interaction, draft, { [key]: !draft[key] });
+    await updateDraftPreview(interaction, draft, { roles });
+  } else if (['toggle_everyone', 'toggle_here'].includes(action) && interaction.isButton()) {
+    await privateNotice(interaction, 'Lệnh /thongbao đã tắt tag @everyone và @here.');
   } else { await privateNotice(interaction, 'Thao tác thông báo không hợp lệ.'); return true; }
   return true;
 }

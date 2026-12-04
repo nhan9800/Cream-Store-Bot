@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { RESTEvents } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDiscordSafetyBoundary, refreshDiscordSafetyState, getDiscordSafetyHealth } from '../src/services/discordSafetyService.js';
+import { withManualAnnouncementWrite } from '../src/utils/manualAnnouncementWrite.js';
 
 const error = (code, status = 403) => Object.assign(new Error('synthetic restriction'), { code, status });
 const dm = recipient => ({ method: 'POST', fullRoute: '/users/@me/channels', body: { recipient_id: recipient } });
@@ -51,6 +52,25 @@ describe('Discord restriction circuit breakers', () => {
     expect(f.original.mock.calls[1][0].body.data).toEqual({ ...body, allowed_mentions });
     expect(getDiscordSafetyHealth(f.client).massMentionSuppressions).toBe(2);
     expect(body.allowed_mentions.parse).toEqual(['everyone']);
+  });
+
+  it('preserves one exact role only on the confirmed announcement create route', async () => {
+    const f = fixture({ applicationId: '1382729296724099132' });
+    const roleId = '1282638730812854345';
+    const nonce = '123456789012345678';
+    const request = { method: 'POST', fullRoute: '/channels/111/messages',
+      body: { nonce, enforce_nonce: true, allowed_mentions: { roles: [roleId], parse: ['everyone', 'roles'] } } };
+    const grant = { rest: f.client.rest, channelId: '111', nonce, guildId: 'guild', roleId };
+    await withManualAnnouncementWrite(grant, async () => {
+      await f.request({ ...request, fullRoute: '/channels/333/messages' });
+      await f.request({ ...request, body: { ...request.body, nonce: 'different' } });
+      await f.request(request);
+      await f.request(request);
+    });
+    await f.request(request);
+    expect(f.original.mock.calls.map(([options]) => options.body.allowed_mentions.roles))
+      .toEqual([[], [], [roleId], [], []]);
+    expect(f.original.mock.calls.every(([options]) => options.body.allowed_mentions.parse.length === 0)).toBe(true);
   });
 
   it('does not make requests on install/read and records safe metrics for each store', () => {
