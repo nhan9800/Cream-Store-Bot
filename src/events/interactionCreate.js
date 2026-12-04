@@ -335,6 +335,12 @@ export function registerInteractionHandler(client, commands) {
         if (await handleRefundInteraction(interaction)) return;
       }
 
+      if (interaction.customId?.startsWith('gemini-warranty-survey:')) {
+        const { handleGeminiWarrantySurvey } = await import('./geminiWarrantySurveyHandlers.js');
+        await handleGeminiWarrantySurvey(interaction);
+        return;
+      }
+
       if (interaction.customId?.startsWith('booking:')) {
         const { handleBookingInteraction } = await import('./bookingHandlers.js');
         if (await handleBookingInteraction(interaction)) return;
