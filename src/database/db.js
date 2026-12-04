@@ -59,6 +59,14 @@ function ensureColumn(tableName, columnName, definitionSql) {
 
 export function initDatabase() {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS gemini_warranty_survey_responses (
+      ticket_id INTEGER NOT NULL,
+      order_code TEXT NOT NULL,
+      uses_antigravity INTEGER NOT NULL CHECK (uses_antigravity IN (0, 1)),
+      accepts_warranty INTEGER NOT NULL CHECK (accepts_warranty IN (0, 1)),
+      responded_at INTEGER NOT NULL,
+      PRIMARY KEY (ticket_id, order_code)
+    );
     CREATE TABLE IF NOT EXISTS announcement_role_cooldowns (
       guild_id TEXT PRIMARY KEY,
       draft_id TEXT NOT NULL,
