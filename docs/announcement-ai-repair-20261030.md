@@ -25,10 +25,15 @@ later blind resends; the operator must inspect the channel. Discord's short nonc
 window does not establish durable exactly-once publication. Drafts are in memory;
 restart/expiry requires a fresh command. No startup replay or public test posts.
 
-ManageMessages is checked on command and each action; everyone/here also require
-the operator's MentionEveryone permission. Preview allowed mentions are empty.
-Only the explicit publish payload allows selected roles/mass tags. User content,
-attachments, pricing and the existing custom-emoji boundary are preserved.
+ManageMessages is checked on command and each action. `/thongbao` disables
+everyone/here and allows at most one selected role. Confirmation checks whether
+the role is mentionable or both the operator and bot have MentionEveryone in the
+channel. Preview allowed mentions are empty. A guild-wide, rolling 24-hour claim
+is stored in SQLite before dispatch. Silent posts skip the claim. Known unsent
+attempts release it, and uncertain sends retain it with the existing short nonce
+retry. The held application's REST guard preserves this role only for the exact
+manually confirmed channel, nonce and role. Other send paths retain their existing
+restrictions. Use role pings for relevant notices that recipients have agreed to receive.
 
 ## AI
 

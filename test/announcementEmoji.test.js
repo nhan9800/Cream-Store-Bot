@@ -53,13 +53,15 @@ describe('custom artwork in announcement presentation', () => {
     expect(text).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 
-  it('decorates five preview controls with distinct live custom art and never pings from the preview', () => {
+  it('decorates the three remaining preview buttons with distinct live art and keeps previews silent', () => {
     const result = buildAnnouncementPreview({ id: 'draft', revision: 0, guildId, content: 'Thông báo mới',
       roles: ['1550000000000000001'], tagEveryone: true, tagHere: true });
     const buttons = result.components.flatMap(row => row.toJSON().components).filter(component => component.type === 2);
-    expect(buttons).toHaveLength(5);
+    expect(buttons).toHaveLength(3);
     expect(buttons.every(button => applicationEmojis.has(button.emoji.id))).toBe(true);
-    expect(new Set(buttons.map(button => button.emoji.id)).size).toBe(5);
+    expect(new Set(buttons.map(button => button.emoji.id)).size).toBe(3);
+    expect(result.components[0].toJSON().components[0]).toMatchObject({ min_values: 0, max_values: 1 });
+    expect(JSON.stringify(result)).not.toMatch(/@everyone|@here/);
     expect(result.allowedMentions).toEqual({ parse: [], users: [], roles: [], repliedUser: false });
   });
 

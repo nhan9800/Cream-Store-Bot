@@ -1,4 +1,5 @@
 import { ChannelType, RESTEvents } from 'discord.js';
+import { consumeManualAnnouncementRole } from '../utils/manualAnnouncementWrite.js';
 
 const states = new WeakMap();
 let latestClient = null;
@@ -40,16 +41,12 @@ export function isDiscordMemberRecoveryPaused(client, applicationId) {
   return complianceHold(client, applicationId) || states.get(client)?.quarantined === true;
 }
 
-export function areDiscordMassMentionsPaused(client) {
-  return complianceHold(client);
-}
-
-function restrictMessageMentions(payload, state) {
+function restrictMessageMentions(payload, state, roleId = null) {
   const mentions = payload.allowed_mentions;
-  if (mentions?.parse?.includes('everyone') || mentions?.parse?.includes('roles') || mentions?.roles?.length) {
+  if (mentions?.parse?.includes('everyone') || mentions?.parse?.includes('roles') || (!roleId && mentions?.roles?.length)) {
     state.massMentionSuppressions++;
   }
-  return { ...payload, allowed_mentions: { parse: [], users: mentions?.users ?? [], roles: [],
+  return { ...payload, allowed_mentions: { parse: [], users: mentions?.users ?? [], roles: roleId ? [roleId] : [],
     replied_user: mentions?.replied_user ?? false } };
 }
 
@@ -103,7 +100,8 @@ export function installDiscordSafetyBoundary(client, { applicationId } = {}) {
         if (/^\/interactions\/\d+\/[^/]+\/callback$/.test(route) && [4, 7].includes(body.type) && body.data) {
           options = { ...options, body: { ...body, data: restrictMessageMentions(body.data, state) } };
         } else if (/^\/(?:channels\/\d+\/messages(?:\/\d+)?|webhooks\/\d+\/[^/]+(?:\/messages\/[^/]+)?)$/.test(route)) {
-          options = { ...options, body: restrictMessageMentions(body, state) };
+          const roleId = dm ? null : consumeManualAnnouncementRole(this, options, guildId);
+          options = { ...options, body: restrictMessageMentions(body, state, roleId) };
         }
       }
       const response = await original.call(this, options);

@@ -59,6 +59,11 @@ function ensureColumn(tableName, columnName, definitionSql) {
 
 export function initDatabase() {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS announcement_role_cooldowns (
+      guild_id TEXT PRIMARY KEY,
+      draft_id TEXT NOT NULL,
+      attempted_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS reminder_dm_consents (
       guild_id TEXT NOT NULL,
       customer_id TEXT NOT NULL,
