@@ -86,6 +86,7 @@ import {
 import { listOpenRefundCases } from './refundCaseService.js';
 import { getRefundCase } from './geminiRefundService.js';
 import { buildRefundPayoutData } from './refundPresentation.js';
+import { listGeminiWarrantySurvey } from './geminiWarrantySurveyReport.js';
 
 function catalogKey(value) {
   return String(value || '')
@@ -168,6 +169,17 @@ export function registerAdminRoutes(app) {
     };
     next();
   }
+
+  app.get('/api/bot/admin/gemini-warranty-survey', requireAdminRole, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const rows = listGeminiWarrantySurvey(db, config.guildId, req.app.locals.discordClient);
+      return res.json({ ok: true, data: rows });
+    } catch (error) {
+      console.error('[ADMIN] Gemini warranty survey report', error.name);
+      return errorResponse(res, 500, 'Không thể tải phản hồi khảo sát Gemini.');
+    }
+  });
 
   // ==== YOUTUBE WARRANTY INBOX ====
   app.get('/api/bot/admin/youtube-warranties', requireAdminRole, (req, res) => {
