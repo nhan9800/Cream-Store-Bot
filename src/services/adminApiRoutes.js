@@ -1524,7 +1524,7 @@ const fetchWithTimeout = (promise, ms) => {
   app.get('/api/bot/admin/subscriptions', requireAdminRole, (req, res) => {
     try {
       const { serviceType, status, q } = req.query;
-      let query = 'SELECT * FROM subscription_accounts WHERE 1=1';
+      let query = "SELECT * FROM subscription_accounts WHERE status <> 'ARCHIVED'";
       const params = [];
       
       if (serviceType) {
@@ -1627,7 +1627,7 @@ const fetchWithTimeout = (promise, ms) => {
         timesRenewed
       } = req.body;
 
-      const existing = db.prepare('SELECT * FROM subscription_accounts WHERE id = ?').get(id);
+      const existing = subService.getSubscriptionById(Number(id));
       if (!existing) {
         return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản gia hạn' });
       }
@@ -1782,8 +1782,8 @@ const fetchWithTimeout = (promise, ms) => {
   app.delete('/api/bot/admin/subscriptions/:id', requireAdminRole, (req, res) => {
     try {
       const { id } = req.params;
-      subService.deleteSubscription(Number(id));
-      res.json({ ok: true, message: 'Đã xóa bản ghi gia hạn thành công!' });
+      subService.deleteSubscription(Number(id), { actorId: req.user.id, source: 'ADMIN_API' });
+      res.json({ ok: true, message: 'Đã đưa bản ghi khỏi danh sách gia hạn.' });
     } catch (e) {
       console.error('[ADMIN]', e); res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });
     }

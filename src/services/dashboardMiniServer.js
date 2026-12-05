@@ -725,7 +725,7 @@ export function registerDashboardRoutes(app) {
 
   app.get('/dashboard/api/subscriptions', (req, res) => {
     try {
-      const rows = safeAll("SELECT * FROM subscription_accounts ORDER BY service_type ASC, status ASC, next_renewal_at ASC");
+      const rows = safeAll("SELECT * FROM subscription_accounts WHERE status <> 'ARCHIVED' ORDER BY service_type ASC, status ASC, next_renewal_at ASC");
       const mapped = rows.map(s => ({
         id: s.id,
         serviceType: s.service_type,
@@ -764,6 +764,7 @@ export function registerDashboardRoutes(app) {
       const byType = safeAll(`
         SELECT service_type, status, COUNT(*) AS total
         FROM subscription_accounts
+        WHERE status <> 'ARCHIVED'
         GROUP BY service_type, status
       `);
       const dueIn7 = safeCount(`

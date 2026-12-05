@@ -28,7 +28,7 @@ function insertStmt() {
 }
 
 function getByIdStmt() {
-  return db.prepare('SELECT * FROM subscription_accounts WHERE id = ?');
+  return db.prepare("SELECT * FROM subscription_accounts WHERE id = ? AND status <> 'ARCHIVED'");
 }
 
 function getByOrderCodeStmt() {
@@ -229,12 +229,8 @@ function markCustomerResponseStmt() {
   return db.prepare(`
     UPDATE subscription_accounts
     SET customer_response = ?, status = CASE WHEN ? = 'NO' THEN 'EXPIRED' ELSE status END, updated_at = ?
-    WHERE id = ?
+    WHERE id = ? AND status <> 'ARCHIVED'
   `);
-}
-
-function deleteStmt() {
-  return db.prepare('DELETE FROM subscription_accounts WHERE id = ?');
 }
 
 function countByGuildStmt() {
@@ -490,6 +486,8 @@ export function getSubscriptionByOrderCode(orderCode) {
 export function upsertSubscriptionFromDelivery(data) {
   const existing = getSubscriptionByOrderCode(data.relatedOrderCode);
   if (!existing) return addSubscription({ ...data, source: data.source || 'DELIVERY' });
+  // Keep the order link so neither a backfill nor a delivery retry can recreate it.
+  if (existing.status === 'ARCHIVED') return null;
 
   // /giaohang có thể được gửi lại để sửa Gmail, mật khẩu hoặc profile. Khi hồ
   // sơ đã tồn tại, tuyệt đối không dựng lại vòng đời từ đơn gốc: thao tác đó
@@ -769,7 +767,7 @@ export function applySubscriptionProgressRepairOnce({
   }
 
   const existing = getSubscriptionByOrderCode(safeOrderCode);
-  if (!existing) {
+  if (!existing || existing.status === 'ARCHIVED') {
     return { skipped: true, reason: 'subscription_not_found', orderCode: safeOrderCode };
   }
 
@@ -861,6 +859,7 @@ export function findSubscriptions(guildId, query, limit = 20) {
   return db.prepare(`
     SELECT * FROM subscription_accounts
     WHERE (guild_id = ? OR guild_id = 'WEB')
+      AND status <> 'ARCHIVED'
       AND (gmail_email LIKE ? OR related_order_code LIKE ? OR customer_id LIKE ? OR customer_discord_name LIKE ?)
     ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, datetime(updated_at) DESC, id DESC
     LIMIT ?
@@ -1077,11 +1076,15 @@ export function markExpired(id) {
   return getSubscriptionById(id);
 }
 
-/**
- * Xóa subscription
- */
-export function deleteSubscription(id) {
-  return deleteStmt().run(id);
+/** Archive the renewal without deleting the order link, credentials or event history. */
+export function deleteSubscription(id, { actorId = null, source = 'SYSTEM' } = {}) {
+  return db.transaction(() => {
+    const existing = getSubscriptionById(id);
+    if (!existing) return { changes: 0 };
+    recordSubscriptionEvent(existing.id, 'ARCHIVED', { actorId, source, note: existing.status });
+    return db.prepare("UPDATE subscription_accounts SET status = 'ARCHIVED', updated_at = ? WHERE id = ?")
+      .run(nowIso(), existing.id);
+  }).immediate();
 }
 
 /**
@@ -1138,8 +1141,8 @@ export function isRetailNitro(sub) {
  */
 export function migrateSubscriptionMonthlyCycles({ guildId = null } = {}) {
   const rows = guildId
-    ? db.prepare('SELECT * FROM subscription_accounts WHERE guild_id = ? ORDER BY id ASC').all(guildId)
-    : db.prepare('SELECT * FROM subscription_accounts ORDER BY id ASC').all();
+    ? db.prepare("SELECT * FROM subscription_accounts WHERE guild_id = ? AND status <> 'ARCHIVED' ORDER BY id ASC").all(guildId)
+    : db.prepare("SELECT * FROM subscription_accounts WHERE status <> 'ARCHIVED' ORDER BY id ASC").all();
   let normalized = 0;
   let needsReview = 0;
   let historyCreated = 0;
@@ -1277,6 +1280,7 @@ export function repairNetflixDeliveryStartDates({ now = new Date() } = {}) {
     INNER JOIN orders
       ON orders.order_code = subscription_accounts.related_order_code
     WHERE LOWER(subscription_accounts.service_type) = 'netflix'
+      AND subscription_accounts.status <> 'ARCHIVED'
       AND subscription_accounts.related_order_code IS NOT NULL
       AND orders.delivered_at IS NOT NULL
       AND COALESCE(subscription_accounts.times_renewed, 0) = 0
