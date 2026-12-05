@@ -377,8 +377,8 @@ export async function execute(interaction) {
       if (!existing || existing.guild_id !== interaction.guildId) {
         return interaction.editReply(`${E('status_cross')} Không tìm thấy subscription với ID này.`);
       }
-      deleteSubscription(id);
-      return interaction.editReply(`${E('icon_trash')} Đã xóa subscription **ID ${id}** — \`${existing.gmail_email}\` (${SERVICE_LABEL[existing.service_type]})`);
+      deleteSubscription(id, { actorId: interaction.user.id, source: 'DISCORD_COMMAND' });
+      return interaction.editReply(`${E('icon_trash')} Đã đưa hồ sơ **ID ${id}** ra khỏi danh sách gia hạn (${SERVICE_LABEL[existing.service_type]}).`);
     }
 
     if (sub === 'overview') {

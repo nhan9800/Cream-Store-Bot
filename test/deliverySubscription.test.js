@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, initDatabase } from '../src/database/db.js';
 import { decrypt, encrypt } from '../src/utils/crypto.js';
 import {
+  deleteSubscription, findSubscriptions, getSubscriptionById, getSubscriptionHistory, markCustomerResponse,
+} from '../src/services/subscriptionService.js';
+import {
   backfillRecentDeliverySubscriptions,
   buildDeliverySubscriptionInput,
   syncDeliverySubscription,
@@ -152,7 +155,7 @@ describe('/giaohang subscription synchronization', () => {
     })).toThrow(/Gmail và mật khẩu/);
   });
 
-  it('backfills a recent delivered Netflix order that is missing from the website', () => {
+  it('backfills a missing Netflix renewal but never recreates it after an admin archives it', () => {
     const timestamp = new Date().toISOString();
     const ticket = db.prepare(`
       INSERT INTO tickets (
@@ -211,5 +214,22 @@ describe('/giaohang subscription synchronization', () => {
     expect(row.service_type).toBe('netflix');
     expect(row.note).toBe('Profile: Cenar Backfill');
     expect(decrypt(row.gmail_password)).toBe('backfill-password');
+
+    const original = db.prepare('SELECT * FROM orders WHERE order_code = ?').get(BACKFILL_ORDER_CODE);
+    const history = getSubscriptionHistory(row.id);
+    expect(deleteSubscription(row.id, { actorId: 'test_staff', source: 'ADMIN_API' }).changes).toBe(1);
+    expect(deleteSubscription(row.id, { actorId: 'test_staff', source: 'ADMIN_API' }).changes).toBe(0);
+    expect(getSubscriptionById(row.id)).toBeNull();
+    expect(findSubscriptions(original.guild_id, BACKFILL_ORDER_CODE)).toEqual([]);
+    expect(markCustomerResponse(row.id, 'NO')).toBeNull();
+    const [archive, ...retainedHistory] = getSubscriptionHistory(row.id);
+    expect(archive).toMatchObject({ event_type: 'ARCHIVED', actor_id: 'test_staff', source: 'ADMIN_API', note: row.status });
+    expect(retainedHistory).toEqual(history);
+
+    expect(syncDeliverySubscription({ order: original, gmailEmail: 'retry@example.com', gmailPassword: 'retry-secret' })).toBeNull();
+    expect(backfillRecentDeliverySubscriptions({ lookbackDays: 14 }).created).toBe(0);
+    expect(db.prepare('SELECT * FROM subscription_accounts WHERE related_order_code = ?').all(BACKFILL_ORDER_CODE))
+      .toEqual([expect.objectContaining({ id: row.id, status: 'ARCHIVED', gmail_password: row.gmail_password })]);
+    expect(db.prepare('SELECT * FROM orders WHERE order_code = ?').get(BACKFILL_ORDER_CODE)).toEqual(original);
   });
 });
