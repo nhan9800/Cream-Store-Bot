@@ -107,10 +107,14 @@ export async function buildClient() {
   const client = new Client(getClientOptions());
   global.discordClient = client;
   installDiscordEmojiBoundary(client);
-  const ticketOwner = db.prepare("SELECT customer_id FROM tickets WHERE guild_id = ? AND channel_id = ? AND status = 'OPEN' ORDER BY id DESC LIMIT 1");
+  let ticketOwner;
   installDiscordSafetyBoundary(client, {
     applicationId: config.clientId,
-    findTicketOwner: (guildId, channelId) => ticketOwner.get(guildId, channelId)?.customer_id,
+    findTicketOwner: (guildId, channelId) => {
+      ticketOwner ??= db.prepare(`SELECT customer_id FROM tickets
+        WHERE guild_id = ? AND channel_id = ? AND status = 'OPEN' ORDER BY id DESC LIMIT 1`);
+      return ticketOwner.get(guildId, channelId)?.customer_id;
+    },
   });
 
   // Music is intentionally isolated: extractor/FFmpeg failure must never stop
