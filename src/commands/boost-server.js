@@ -143,7 +143,7 @@ export async function execute(interaction) {
       await channel.send({
         components: [container, btnRow],
         flags: MessageFlags.IsComponentsV2,
-        allowedMentions: { parse: ['everyone'] },
+        allowedMentions: { parse: [] },
       });
 
       return interaction.editReply(

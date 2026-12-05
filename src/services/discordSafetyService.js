@@ -1,5 +1,4 @@
-import { ChannelType, RESTEvents } from 'discord.js';
-import { consumeManualAnnouncementRole } from '../utils/manualAnnouncementWrite.js';
+import { ChannelType, OverwriteType, PermissionFlagsBits, RESTEvents } from 'discord.js';
 
 const states = new WeakMap();
 let latestClient = null;
@@ -10,6 +9,7 @@ const MAX_CACHE = 1000;
 const PERMISSION_COOLDOWN = 5 * 60_000;
 const DM_COOLDOWN = 24 * 60 * 60_000;
 const RESTRICTION_COOLDOWN = 30 * 60_000;
+const TICKET_PING_COOLDOWN = 5 * 60_000;
 
 function remember(cache, key, deadline) {
   if (!key) return;
@@ -41,20 +41,47 @@ export function isDiscordMemberRecoveryPaused(client, applicationId) {
   return complianceHold(client, applicationId) || states.get(client)?.quarantined === true;
 }
 
-function restrictMessageMentions(payload, state, roleId = null) {
+function ticketPingRecipient(channel, mentions, state) {
+  const users = mentions?.users;
+  if (!Array.isArray(users) || users.length !== 1) return null;
+  const [recipient] = users;
+  const guildId = channel?.guildId;
+  if (!guildId || !/^\d{17,20}$/.test(recipient)) return null;
+
+  if (channel.type === ChannelType.GuildText) {
+    const viewer = channel.permissionOverwrites?.cache?.get(recipient);
+    if (viewer?.type !== OverwriteType.Member || !viewer.allow.has(PermissionFlagsBits.ViewChannel)
+      || channel.permissionsFor(channel.guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel) !== false) return null;
+  } else if (channel.type !== ChannelType.PrivateThread || !channel.members?.cache?.has(recipient)) {
+    return null;
+  }
+
+  try {
+    if (state.findTicketOwner?.(guildId, channel.id) !== recipient) return null;
+  } catch {
+    // A lookup failure only suppresses the ping. The ticket update still goes out.
+    return null;
+  }
+  if (active(state.ticketPings, channel.id)) return null;
+  remember(state.ticketPings, channel.id, Date.now() + TICKET_PING_COOLDOWN);
+  return recipient;
+}
+
+function restrictMessageMentions(payload, state, ticketChannel = null) {
   const mentions = payload.allowed_mentions;
-  if (mentions?.parse?.includes('everyone') || mentions?.parse?.includes('roles') || (!roleId && mentions?.roles?.length)) {
+  const recipient = ticketPingRecipient(ticketChannel, mentions, state);
+  if (mentions?.parse?.length || mentions?.roles?.length || mentions?.replied_user
+    || mentions?.users?.length > (recipient ? 1 : 0)) {
     state.massMentionSuppressions++;
   }
-  return { ...payload, allowed_mentions: { parse: [], users: mentions?.users ?? [], roles: roleId ? [roleId] : [],
-    replied_user: mentions?.replied_user ?? false } };
+  return { ...payload, allowed_mentions: { parse: [], users: recipient ? [recipient] : [], roles: [], replied_user: false } };
 }
 
 /** Restriction handling, not another rate limiter. discord.js owns 429 queues. */
-export function installDiscordSafetyBoundary(client, { applicationId } = {}) {
+export function installDiscordSafetyBoundary(client, { applicationId, findTicketOwner } = {}) {
   if (states.has(client)) return false;
   if (typeof client?.rest?.request !== 'function') return false;
-  const state = { applicationId, quarantined: null, checkedAt: null, checkStatus: 'NOT_CHECKED',
+  const state = { applicationId, findTicketOwner, ticketPings: new Map(), quarantined: null, checkedAt: null, checkStatus: 'NOT_CHECKED',
     blockedRequests: 0, dmBlocks: 0, uploadBlocks: 0, permissionBlocks: 0, recoveryBlocks: 0, massMentionSuppressions: 0,
     invalidRequestWarnings: 0, invalidRequestsInWindow: 0, lastErrorCode: null,
     rateLimitEvents: 0, globalRateLimitEvents: 0,
@@ -95,13 +122,13 @@ export function installDiscordSafetyBoundary(client, { applicationId } = {}) {
       deny(400001, 'Discord has limited file uploads for this guild.', 'uploadBlocks');
     }
     try {
-      if (complianceHold(client) && options?.body && (method === 'POST' || method === 'PATCH')) {
+      if (options?.body && (method === 'POST' || method === 'PATCH')) {
         const body = options.body;
         if (/^\/interactions\/\d+\/[^/]+\/callback$/.test(route) && [4, 7].includes(body.type) && body.data) {
           options = { ...options, body: { ...body, data: restrictMessageMentions(body.data, state) } };
         } else if (/^\/(?:channels\/\d+\/messages(?:\/\d+)?|webhooks\/\d+\/[^/]+(?:\/messages\/[^/]+)?)$/.test(route)) {
-          const roleId = dm ? null : consumeManualAnnouncementRole(this, options, guildId);
-          options = { ...options, body: restrictMessageMentions(body, state, roleId) };
+          const ticketChannel = method === 'POST' && route === `/channels/${channelId}/messages` ? channel : null;
+          options = { ...options, body: restrictMessageMentions(body, state, ticketChannel) };
         }
       }
       const response = await original.call(this, options);

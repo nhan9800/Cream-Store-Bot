@@ -1,9 +1,11 @@
 import { EventEmitter } from 'node:events';
-import { RESTEvents } from 'discord.js';
+import { ChannelType, OverwriteType, RESTEvents } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDiscordSafetyBoundary, refreshDiscordSafetyState, getDiscordSafetyHealth } from '../src/services/discordSafetyService.js';
-import { withManualAnnouncementWrite } from '../src/utils/manualAnnouncementWrite.js';
 
+const ownerId = '1578440077367967970';
+const otherId = '1578231809655840848';
+const silent = { parse: [], roles: [], users: [], replied_user: false };
 const error = (code, status = 403) => Object.assign(new Error('synthetic restriction'), { code, status });
 const dm = recipient => ({ method: 'POST', fullRoute: '/users/@me/channels', body: { recipient_id: recipient } });
 function fixture(options) {
@@ -12,10 +14,16 @@ function fixture(options) {
   rest.request = original;
   rest.get = (fullRoute, options) => rest.request({ fullRoute, method: 'GET', ...options });
   const client = { rest, application: { id: 'fixture-app' }, channels: { cache: new Map([
-    ['111', { guildId: 'guild', isDMBased: () => false }], ['222', { isDMBased: () => true }],
+    ['111', { id: '111', guildId: 'guild', type: ChannelType.GuildText, guild: { roles: { everyone: {} } },
+      permissionsFor: () => ({ has: () => false }), permissionOverwrites: { cache: new Map([
+        [ownerId, { type: OverwriteType.Member, allow: { has: () => true } }],
+        [otherId, { type: OverwriteType.Member, allow: { has: () => true } }],
+      ]) } }],
+    ['222', { isDMBased: () => true }],
     ['333', { guildId: 'guild', isDMBased: () => false }],
+    ['444', { id: '444', guildId: 'guild', type: ChannelType.PrivateThread, members: { cache: new Set([ownerId]) } }],
   ]) } };
-  installDiscordSafetyBoundary(client, options);
+  installDiscordSafetyBoundary(client, { findTicketOwner: (_guild, id) => ['111', '444'].includes(id) ? ownerId : null, ...options });
   return { client, original, request: options => rest.request(options) };
 }
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-28T16:00:00Z')); });
@@ -42,35 +50,53 @@ describe('Discord restriction circuit breakers', () => {
     });
   });
 
-  it('keeps one explicit ticket recipient on the held app while suppressing audience pings', async () => {
-    const f = fixture({ applicationId: '1382729296724099132' });
-    const body = { content: 'required order update', allowed_mentions: { parse: ['everyone'], roles: ['99'], users: ['123'] } };
-    await f.request({ method: 'POST', fullRoute: '/channels/111/messages', body });
+  it.each(['1382729296724099132', 'second-store'])('silences public posts, interactions, edits, and webhooks for %s', async applicationId => {
+    const f = fixture({ applicationId });
+    const body = { content: 'order update', allowed_mentions: {
+      parse: ['everyone', 'users', 'roles'], roles: ['99'], users: [ownerId], replied_user: true,
+    } };
+    for (const [method, fullRoute] of [
+      ['POST', '/channels/333/messages'],
+      ['POST', '/channels/999/messages'],
+      ['PATCH', '/channels/111/messages/123'],
+      ['POST', '/webhooks/123/synthetic'],
+      ['PATCH', '/webhooks/123/synthetic/messages/@original'],
+    ]) {
+      await f.request({ method, fullRoute, body });
+      expect(f.original.mock.calls.at(-1)[0].body).toEqual({ ...body, allowed_mentions: silent });
+    }
     await f.request({ method: 'POST', fullRoute: '/interactions/123/synthetic/callback', body: { type: 4, data: body } });
-    const allowed_mentions = { parse: [], roles: [], users: ['123'], replied_user: false };
-    expect(f.original.mock.calls[0][0].body).toEqual({ ...body, allowed_mentions });
-    expect(f.original.mock.calls[1][0].body.data).toEqual({ ...body, allowed_mentions });
-    expect(getDiscordSafetyHealth(f.client).massMentionSuppressions).toBe(2);
-    expect(body.allowed_mentions.parse).toEqual(['everyone']);
+    expect(f.original.mock.calls.at(-1)[0].body.data.allowed_mentions).toEqual(silent);
+    expect(getDiscordSafetyHealth(f.client).massMentionSuppressions).toBe(6);
+    expect(body.allowed_mentions.replied_user).toBe(true);
   });
 
-  it('preserves one exact role only on the confirmed announcement create route', async () => {
-    const f = fixture({ applicationId: '1382729296724099132' });
-    const roleId = '1282638730812854345';
-    const nonce = '123456789012345678';
-    const request = { method: 'POST', fullRoute: '/channels/111/messages',
-      body: { nonce, enforce_nonce: true, allowed_mentions: { roles: [roleId], parse: ['everyone', 'roles'] } } };
-    const grant = { rest: f.client.rest, channelId: '111', nonce, guildId: 'guild', roleId };
-    await withManualAnnouncementWrite(grant, async () => {
-      await f.request({ ...request, fullRoute: '/channels/333/messages' });
-      await f.request({ ...request, body: { ...request.body, nonce: 'different' } });
-      await f.request(request);
-      await f.request(request);
-    });
-    await f.request(request);
-    expect(f.original.mock.calls.map(([options]) => options.body.allowed_mentions.roles))
-      .toEqual([[], [], [roleId], [], []]);
-    expect(f.original.mock.calls.every(([options]) => options.body.allowed_mentions.parse.length === 0)).toBe(true);
+  it('only pings the matching owner of an open private ticket, at most once every five minutes', async () => {
+    const f = fixture();
+    const send = async (users, channel = '111') => {
+      await f.request({ method: 'POST', fullRoute: `/channels/${channel}/messages`,
+        body: { content: 'ticket update', allowed_mentions: { users, roles: ['99'], parse: ['everyone'] } } });
+      return f.original.mock.calls.at(-1)[0].body.allowed_mentions;
+    };
+    expect(await send([ownerId, otherId])).toEqual(silent);
+    expect(await send([otherId])).toEqual(silent);
+    expect(await send([ownerId])).toEqual({ ...silent, users: [ownerId] });
+    expect(await send([ownerId])).toEqual(silent);
+    expect(await send([ownerId], '444')).toEqual({ ...silent, users: [ownerId] });
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(await send([ownerId])).toEqual({ ...silent, users: [ownerId] });
+    expect(f.original.mock.calls.every(([request]) => request.body.content === 'ticket update')).toBe(true);
+  });
+
+  it('still sends the text if a ticket is unavailable or visibility no longer matches', async () => {
+    const f = fixture({ findTicketOwner: () => { throw new Error('database unavailable'); } });
+    const body = { content: 'ticket update', allowed_mentions: { users: [ownerId] } };
+    await f.request({ method: 'POST', fullRoute: '/channels/111/messages', body });
+    expect(f.original.mock.calls[0][0].body).toEqual({ ...body, allowed_mentions: silent });
+    const publicTicket = fixture();
+    publicTicket.client.channels.cache.get('111').permissionsFor = () => ({ has: () => true });
+    await publicTicket.request({ method: 'POST', fullRoute: '/channels/111/messages', body });
+    expect(publicTicket.original.mock.calls[0][0].body.allowed_mentions).toEqual(silent);
   });
 
   it('does not make requests on install/read and records safe metrics for each store', () => {

@@ -8,6 +8,12 @@ Read-only inspection of the latest50 messages in each of five operational/public
 
 ## Concrete changes
 
+### Notification policy from 5 December 2026
+
+- Public bot posts are sent without mention notifications. `/thongbao` still requires a private preview and explicit confirmation. It has no role picker. Partner retains its posting quota, and the Partner, Boost and price notice commands publish without pinging.
+- For new messages sent directly to an open private ticket, a caller can request one explicit mention of the owner recorded in SQLite. The bot checks channel visibility or private thread membership and permits one attempt per ticket every five minutes while the process is running. If the check fails or the ticket is within the cooldown, the message still goes out without a ping.
+- Edits, implicit reply notifications, interaction messages and webhooks cannot ping through either runtime client. Keep external one-off publications silent as well. This release does not relax the held application's existing restrictions or the automatic marketing pause.
+
 - Removed unsolicited promotional join DMs and the extra welcome cross-post to general chat. A new member gets one welcome in the configured welcome channel.
 - Default mention parsing is off; explicit scoped recipient/role/everyone permissions remain deliberate. Replies do not implicitly ping their author.
 - Automated expiry/renewal DMs require the member's own `/nhac-han bat:true` consent. `/nhac-han bat:false` revokes it. Defaults are off; guild/customer consent is separate; WEB orders use Store1's preference. An atomic SQLite claim limits automated attempts to one per24h. Failed/ambiguous sends do not repeat every maintenance tick. Known unsent local rejections can release the claim. Staff reminder routing and transactional order/receipt workflows remain separate.

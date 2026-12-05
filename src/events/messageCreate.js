@@ -326,9 +326,8 @@ export async function execute(message) {
   const isPartnerChannel = Boolean(partnerSettings.partner_channel_id === message.channel.id);
   const isPartner = Boolean(partnerSettings.partner_role_id && message.member?.roles?.cache?.has(partnerSettings.partner_role_id));
 
-  // Mention Partner được bot gửi hộ qua /partner-post để hạn mức được kiểm tra
-  // trước khi Discord phát notification. Tin gõ trực tiếp bị xóa nhằm tránh
-  // bypass quota; link quảng bá hợp lệ vẫn được phép trong kênh này.
+  // Bài Partner được đăng không ping qua /partner-post. Gỡ tag trực tiếp
+  // trong kênh này; link quảng bá hợp lệ vẫn được phép.
   if (isPartnerChannel && isPartner && !isStaff) {
     const directEveryone = /@(everyone|here)\b/i.test(message.content);
     const directPartnerRole = message.mentions.roles.has(partnerSettings.partner_role_id);
@@ -337,8 +336,8 @@ export async function execute(message) {
       const warning = new ContainerBuilder().setAccentColor(accentFor('warning'))
         .addTextDisplayComponents(new TextDisplayBuilder().setContent([
           `## ${E('cenar_cooldown')} Mention trực tiếp đã bị chặn`,
-          `${E('cenar_partner')} <@${message.author.id}>, hãy dùng \`/partner-post send\` để bot kiểm tra hạn mức trước khi ping.`,
-          `${E('cenar_announce')} Role Partner: 2 lần/24h · Everyone: 1 lần/24h.`,
+          `${E('cenar_partner')} <@${message.author.id}>, dùng \`/partner-post send\` để đăng không ping.`,
+          `${E('cenar_announce')} Hạn mức đối tác là 2 bài trong 24 giờ.`,
         ].join('\n')));
       const notice = await message.channel.send({
         components: [warning],

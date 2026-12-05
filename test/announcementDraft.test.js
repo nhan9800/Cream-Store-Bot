@@ -1,6 +1,5 @@
 import fs from 'node:fs';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PermissionFlagsBits } from 'discord.js';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const publish = vi.hoisted(() => vi.fn());
 vi.hoisted(() => Object.assign(process.env, { ENV_FILE: '.env.announcement-test-not-present',
@@ -14,15 +13,14 @@ import { db, initDatabase } from '../src/database/db.js';
 
 let sequence = 100;
 const guildId = '1282637033340403754';
-const roleId = '1282638730812854345';
 const image = { id: '123456789012345680', name: 'sale.png', contentType: 'image/png',
   url: 'https://cdn.discordapp.com/attachments/1/2/sale.png' };
 function interaction(customId, overrides = {}) {
   const value = {
     id: String(123456789012345000n + BigInt(sequence++)), guildId,
-    channelId: '1514598369597587546', guild: { id: guildId, roles: { cache: new Map([[roleId, { mentionable: true }]]) } },
+    channelId: '1514598369597587546', guild: { id: guildId },
     user: { id: 'owner', tag: 'owner' }, memberPermissions: { has: () => true }, customId,
-    values: [], message: { id: 'preview', components: [] },
+    message: { id: 'preview', components: [] },
     isButton: () => true, isModalSubmit: () => false, isRoleSelectMenu: () => false,
     isFromMessage: () => true,
     fields: { getTextInputValue: () => 'Lịch hỗ trợ cuối tuần' },
@@ -44,14 +42,8 @@ function control(draft, action, overrides) {
   return interaction(`announcement:${action}:${draft.id}:${draft.revision}`, overrides);
 }
 function confirm(draft, overrides) { return control(draft, 'confirm', overrides); }
-function chooseRole(draft, values = [roleId]) {
-  return handleAnnouncementDraftInteraction(control(draft, 'roleselect', {
-    isRoleSelectMenu: () => true, isButton: () => false, values,
-  }));
-}
 const published = () => ({ channel: { id: '1514598369597587546' }, message: { id: '123456789012345681' } });
 beforeAll(() => initDatabase());
-beforeEach(() => db.exec('DELETE FROM announcement_role_cooldowns'));
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); publish.mockReset(); });
 afterAll(() => {
   db.close();
@@ -115,12 +107,8 @@ describe('/thongbao interaction lifecycle', () => {
     }
   });
 
-  it('preserves image and role choices through edits, using the same preview and draft', async () => {
+  it('preserves the image through edits, using the same preview and draft', async () => {
     const draft = await draftWithContent(image);
-    const role = '1282638730812854345';
-    await handleAnnouncementDraftInteraction(control(draft, 'roleselect', {
-      isRoleSelectMenu: () => true, isButton: () => false, values: [role],
-    }));
     const edit = control(draft, 'edit');
     await handleAnnouncementDraftInteraction(edit);
     const modalId = edit.showModal.mock.calls[0][0].data.custom_id;
@@ -129,7 +117,6 @@ describe('/thongbao interaction lifecycle', () => {
     await handleAnnouncementDraftInteraction(submit);
     expect(submit.update).toHaveBeenCalled();
     expect(submit.deferReply).not.toHaveBeenCalled();
-    expect(draft.roles).toEqual([role]);
     expect(draft.image.url).toBe(image.url);
     expect(draft.content).toBe('Nội dung đã sửa');
     const stale = interaction(modalId, { isModalSubmit: () => true, isButton: () => false });
@@ -137,18 +124,13 @@ describe('/thongbao interaction lifecycle', () => {
     expect(stale.reply.mock.calls[0][0].content).toContain('cửa sổ khác');
   });
 
-  it('rebuilds a usable preview after a known rejection; selection no longer needs old embeds', async () => {
+  it('rebuilds a usable preview after a known rejection', async () => {
     const draft = await draftWithContent(image);
     publish.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403, code: 50013 }));
     const failed = confirm(draft);
     await handleAnnouncementDraftInteraction(failed);
     expect(failed.editReply.mock.calls.at(-1)[0].embeds).toHaveLength(1);
-    const select = control(draft, 'roleselect', {
-      message: { embeds: [], components: [] }, isRoleSelectMenu: () => true,
-      values: ['1282638730812854345'],
-    });
-    await handleAnnouncementDraftInteraction(select);
-    expect(select.update.mock.calls[0][0].embeds[0].data.image.url).toBe(image.url);
+    expect(failed.editReply.mock.calls.at(-1)[0].embeds[0].data.image.url).toBe(image.url);
     publish.mockResolvedValueOnce(published());
     await handleAnnouncementDraftInteraction(confirm(draft));
     expect(publish).toHaveBeenCalledTimes(2);
@@ -170,12 +152,6 @@ describe('/thongbao interaction lifecycle', () => {
     const edit = control(draft, 'edit');
     await handleAnnouncementDraftInteraction(edit);
     expect(edit.showModal).toHaveBeenCalledTimes(1);
-
-    const role = '1282638730812854345';
-    await handleAnnouncementDraftInteraction(control(draft, 'roleselect', {
-      isRoleSelectMenu: () => true, isButton: () => false, values: [role],
-    }));
-    expect(draft.roles).toEqual([role]);
 
     vi.advanceTimersByTime(91_000);
     publish.mockResolvedValueOnce(published());
@@ -217,47 +193,59 @@ describe('/thongbao interaction lifecycle', () => {
       .toThrow('Quản Lý Tin Nhắn');
   });
 
-  it('blocks stale everyone/here controls and rejects guild-wide or multiple role IDs', async () => {
-    const draft = await draftWithContent();
-    for (const action of ['toggle_everyone', 'toggle_here']) {
+  it('shows only publish, edit and cancel and rejects controls from old ping drafts', async () => {
+    const submit = interaction(undefined, { isButton: () => false, isModalSubmit: () => true,
+      isFromMessage: () => false, fields: { getTextInputValue: () => '@everyone Lịch hỗ trợ' } });
+    const draft = createAnnouncementDraft(submit);
+    submit.customId = buildAnnouncementModal(draft).data.custom_id;
+    await handleAnnouncementDraftInteraction(submit);
+    const preview = submit.reply.mock.calls[0][0];
+    expect(preview.embeds[0].data.footer.text).toContain('không ping');
+    expect(preview.components).toHaveLength(1);
+    expect(preview.components[0].toJSON().components).toHaveLength(3);
+    expect(preview.allowedMentions).toEqual({ parse: [], roles: [], users: [], repliedUser: false });
+    for (const action of ['toggle_everyone', 'toggle_here', 'roleselect']) {
       const press = control(draft, action);
       await handleAnnouncementDraftInteraction(press);
-      expect(press.reply.mock.calls[0][0]).toMatchObject({ content: expect.stringContaining('đã tắt'), allowedMentions: { parse: [] } });
+      expect(press.reply.mock.calls[0][0].content).toContain('đã tắt tất cả tag');
     }
-    await chooseRole(draft, [guildId]);
-    await chooseRole(draft, [roleId, '1282637103045279820']);
-    expect(draft.roles).toEqual([]);
+    expect(publish).not.toHaveBeenCalled();
+    publish.mockResolvedValue(published());
+    await handleAnnouncementDraftInteraction(confirm(draft));
+    const [payload] = publish.mock.calls[0];
+    expect(payload).not.toHaveProperty('roleIds');
+    expect(payload).not.toHaveProperty('tagEveryone');
   });
 
-  it('keeps old recipients after a confirmed rejected Discord update and refreshes ambiguous controls', async () => {
+  it('keeps old content when an updated preview fails and refreshes ambiguous controls', async () => {
     const draft = await draftWithContent();
-    const press = control(draft, 'roleselect', {
-      isRoleSelectMenu: () => true, isButton: () => false, values: [roleId],
+    const press = control(draft, 'modal', {
+      isModalSubmit: () => true, isButton: () => false,
+      fields: { getTextInputValue: () => 'Nội dung mới' },
       update: vi.fn(async () => { throw new Error('preview response lost'); }),
     });
     await handleAnnouncementDraftInteraction(press);
-    expect(draft.roles).toEqual([]);
+    expect(draft.content).toBe('Lịch hỗ trợ cuối tuần');
     expect(draft.updating).toBe(false);
-    const uncommitted = press.update.mock.calls[0][0].components.flatMap(row => row.toJSON().components)
-      .find(component => component.custom_id.includes(':confirm:'));
+    const uncommitted = press.update.mock.calls[0][0].components[0].toJSON().components[0];
     const stale = interaction(uncommitted.custom_id);
     await handleAnnouncementDraftInteraction(stale);
     expect(stale.update.mock.calls[0][0].content).toContain('Đã làm mới');
     expect(publish).not.toHaveBeenCalled();
   });
 
-  it('blocks confirm while a selection is pending, then requires the preview with the committed recipients', async () => {
+  it('blocks confirm during a content edit and requires confirmation of the updated preview', async () => {
     const draft = await draftWithContent();
-    const role = '1282638730812854345';
     let acceptUpdate;
     const updateResponse = new Promise(resolve => { acceptUpdate = resolve; });
-    const select = control(draft, 'roleselect', {
-      isRoleSelectMenu: () => true, isButton: () => false, values: [role],
+    const edit = control(draft, 'modal', {
+      isModalSubmit: () => true, isButton: () => false,
+      fields: { getTextInputValue: () => 'Nội dung mới' },
       update: vi.fn(() => updateResponse),
     });
     const stale = confirm(draft);
     const busy = confirm(draft);
-    const running = handleAnnouncementDraftInteraction(select);
+    const running = handleAnnouncementDraftInteraction(edit);
     try {
       await handleAnnouncementDraftInteraction(busy);
       expect(busy.reply.mock.calls[0][0].content).toContain('đang cập nhật');
@@ -271,59 +259,6 @@ describe('/thongbao interaction lifecycle', () => {
     expect(publish).not.toHaveBeenCalled();
     publish.mockResolvedValue(published());
     await handleAnnouncementDraftInteraction(confirm(draft));
-    expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ roleIds: [role] }));
-  });
-
-  it('shares one role ping per guild across parallel drafts and permits silent posts during the cooldown', async () => {
-    vi.useFakeTimers();
-    const first = await draftWithContent();
-    const second = await draftWithContent();
-    await chooseRole(first);
-    await chooseRole(second);
-    publish.mockResolvedValue(published());
-    const presses = [confirm(first), confirm(second)];
-    await Promise.all(presses.map(handleAnnouncementDraftInteraction));
-    expect(publish).toHaveBeenCalledTimes(1);
-    const blocked = presses.find(press => press.editReply.mock.calls[0][0].content.includes('có thể tag lại'));
-    expect(blocked).toBeDefined();
-    const retry = first.result ? second : first;
-    await chooseRole(retry, []);
-    await handleAnnouncementDraftInteraction(confirm(retry));
-    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ roleIds: [] }));
-    vi.advanceTimersByTime(86_400_000);
-    const later = await draftWithContent();
-    await chooseRole(later);
-    await handleAnnouncementDraftInteraction(confirm(later));
-    expect(publish).toHaveBeenCalledTimes(3);
-  });
-
-  it('shares the quota on uncertain sends, retries only the same nonce and releases a definitive failure', async () => {
-    const first = await draftWithContent();
-    const second = await draftWithContent();
-    await chooseRole(first);
-    await chooseRole(second);
-    publish.mockRejectedValueOnce(Object.assign(new Error('not sent'), { requestNotSent: true }));
-    await handleAnnouncementDraftInteraction(confirm(first));
-    publish.mockImplementationOnce(async options => { options.onSend(); throw new Error('connection lost'); });
-    await handleAnnouncementDraftInteraction(confirm(second));
-    await handleAnnouncementDraftInteraction(confirm(first));
-    expect(publish).toHaveBeenCalledTimes(2);
-    publish.mockResolvedValueOnce(published());
-    await handleAnnouncementDraftInteraction(confirm(second));
-    expect(publish.mock.calls.map(([options]) => options.nonce)).toEqual([first.id, second.id, second.id]);
-  });
-
-  it('rechecks permissions before sending a non-mentionable role', async () => {
-    const draft = await draftWithContent();
-    await chooseRole(draft);
-    const guild = { id: guildId, roles: { cache: new Map([[roleId, { mentionable: false }]]) } };
-    const press = confirm(draft, { guild, appPermissions: { has: () => false } });
-    await handleAnnouncementDraftInteraction(press);
-    expect(press.reply.mock.calls[0][0].content).toContain('Không thể tag');
-    expect(publish).not.toHaveBeenCalled();
-    publish.mockResolvedValueOnce(published());
-    await handleAnnouncementDraftInteraction(confirm(draft, { guild,
-      appPermissions: { has: permission => permission === PermissionFlagsBits.MentionEveryone } }));
-    expect(publish).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: 'Nội dung mới' }));
   });
 });

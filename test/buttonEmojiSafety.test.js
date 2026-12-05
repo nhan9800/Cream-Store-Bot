@@ -175,8 +175,8 @@ describe('safe custom emoji components', () => {
 
     expect(payload.flags & MessageFlags.IsComponentsV2).toBeTruthy();
     expect(payload.allowedMentions).toEqual({
-      parse: ['everyone'],
-      roles: ['123456789012345678'],
+      parse: [],
+      roles: [],
       users: [],
       repliedUser: false,
     });

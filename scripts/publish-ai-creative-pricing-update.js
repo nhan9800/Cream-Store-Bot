@@ -47,7 +47,6 @@ try {
     message = await existing.edit(buildAnnouncementMessageV2({
       guildId: guild.id,
       content,
-      tagEveryone: true,
     }));
     priceBoard = await publishPriceBoard(guild, {
       force: true,
@@ -58,7 +57,6 @@ try {
       guild,
       channelId: channel.id,
       content,
-      tagEveryone: true,
     });
     message = result.message;
     priceBoard = result.priceBoard;
