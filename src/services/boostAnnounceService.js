@@ -69,10 +69,6 @@ export async function sendBoostAnnouncement(client) {
   );
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(footer));
 
-  // @everyone phải nằm trong TextDisplay riêng — không dùng content field với Components V2
-  const everyoneRow = new ContainerBuilder().setAccentColor(0xEB459E);
-  everyoneRow.addTextDisplayComponents(new TextDisplayBuilder().setContent('@everyone'));
-
   const btnRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setLabel('Đặt Boost Ngay')
@@ -82,8 +78,8 @@ export async function sendBoostAnnouncement(client) {
   );
 
   await channel.send({
-    components: [everyoneRow, container, btnRow],
+    components: [container, btnRow],
     flags: MessageFlags.IsComponentsV2,
-    allowedMentions: { parse: ['everyone'] },
+    allowedMentions: { parse: [] },
   });
 }

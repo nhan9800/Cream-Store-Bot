@@ -16,7 +16,6 @@ import { publishPriceBoard } from './autoSetupPriceBoardService.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
 import { CORE_UI_EMOJI_SLOTS } from '../config/coreEmojiPack2026.js';
 
-const SNOWFLAKE_RE = /^\d{17,20}$/;
 const ANNOUNCEMENT_IMAGE_TTL_MS = 10 * 60 * 1000;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -132,16 +131,9 @@ async function refreshPricingAnnouncementBoard(guild, content, announcementMessa
   }
 }
 
-function normalizeRoleIds(roleIds) {
-  return [...new Set((roleIds || []).map(String).filter((id) => SNOWFLAKE_RE.test(id)))];
-}
-
 export function buildAnnouncementMessageV2({
   guildId,
   content,
-  roleIds = [],
-  tagEveryone = false,
-  tagHere = false,
   image = null,
   requireCustomEmoji = false,
 }) {
@@ -152,11 +144,6 @@ export function buildAnnouncementMessageV2({
       code: 'ANNOUNCEMENT_EMOJI_NOT_READY', requestNotSent: true, missing: emojiStatus.missing,
     });
   }
-  const safeRoleIds = normalizeRoleIds(roleIds);
-  const mentionParts = safeRoleIds.map((id) => `<@&${id}>`);
-  if (tagEveryone) mentionParts.push('@everyone');
-  if (tagHere) mentionParts.push('@here');
-
   const announceEmoji = emojiStatus.emojis.announce;
   const adminEmoji = emojiStatus.emojis.signature;
   const header = `${announceEmoji ? `${announceEmoji} ` : ''}THÔNG BÁO TỪ BAN QUẢN TRỊ`;
@@ -166,9 +153,7 @@ export function buildAnnouncementMessageV2({
   const container = new ContainerBuilder()
     .setAccentColor(0x2b2d31)
     .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `${mentionParts.length ? `${mentionParts.join(' ')}\n` : ''}# ${header}`,
-      ),
+      new TextDisplayBuilder().setContent(`# ${header}`),
     )
     .addSeparatorComponents(
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
@@ -221,8 +206,8 @@ export function buildAnnouncementMessageV2({
     ],
     flags: MessageFlags.IsComponentsV2,
     allowedMentions: {
-      parse: tagEveryone || tagHere ? ['everyone'] : [],
-      roles: safeRoleIds,
+      parse: [],
+      roles: [],
       users: [],
       repliedUser: false,
     },

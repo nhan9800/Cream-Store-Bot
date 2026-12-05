@@ -91,7 +91,6 @@ export async function execute(interaction) {
       guild: interaction.guild,
       channelId: targetChannel.id,
       content: buildPriceAnnouncementContent(interaction.guildId, products),
-      tagEveryone: true,
     });
 
     const board = result.priceBoard;

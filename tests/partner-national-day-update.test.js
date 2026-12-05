@@ -24,7 +24,7 @@ describe('partner and National Day announcement', () => {
     expect(content).toContain('Sale Quốc khánh 2/9');
     expect(content).not.toMatch(NATIVE_EMOJI);
     expect(payload.flags & MessageFlags.IsComponentsV2).toBeTruthy();
-    expect(payload.allowedMentions.parse).toContain('everyone');
+    expect(payload.allowedMentions).toEqual({ parse: [], roles: [], users: [], repliedUser: false });
     expect(serialized).toContain(PARTNER_NATIONAL_DAY_UPDATE.marker);
   });
 });

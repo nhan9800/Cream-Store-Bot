@@ -293,7 +293,7 @@ async function postRecruitmentPanel(channel, kind, guildId, references) {
           '',
           `### ${E('cenar_announce')} After approval`,
           `The Partner role is granted automatically. Your media channel is <#${references.partnerBroadcast}>.`,
-          `Mention quota: Partner role twice and @everyone once per rolling 24-hour window.`,
+          `Partner posts go out without pings, up to two posts per partner per 24 hours.`,
         ].join('\n'))
     : isCtv
     ? [
@@ -320,7 +320,7 @@ async function postRecruitmentPanel(channel, kind, guildId, references) {
         '',
         `### ${E('cenar_announce')} Sau khi được duyệt`,
         `Role Partner được cấp tự động. Kênh truyền thông riêng: <#${references.partnerBroadcast}>.`,
-        `Giới hạn tag: role Partner 2 lần/ngày, @everyone 1 lần/ngày cho mỗi thành viên.`,
+        `Bài đăng không ping, tối đa 2 bài mỗi đối tác trong 24 giờ.`,
       ].join('\n');
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(details));
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
@@ -348,9 +348,8 @@ async function postRecruitmentPanel(channel, kind, guildId, references) {
   }
 }
 
-export function buildPartnerBroadcastGuidePayload(guildId, { partnerRoleId } = {}) {
+export function buildPartnerBroadcastGuidePayload(guildId) {
   const E = createEmojiResolver(guildId);
-  const roleLabel = partnerRoleId ? `<@&${partnerRoleId}>` : '**Role Partner**';
   if (isInternationalGuild(guildId)) {
     const guide = new ContainerBuilder().setAccentColor(accentFor('primary'));
     guide.addTextDisplayComponents(new TextDisplayBuilder().setContent([
@@ -359,17 +358,15 @@ export function buildPartnerBroadcastGuidePayload(guildId, { partnerRoleId } = {
       '',
       `### ${E('cenar_partner')} PUBLISHING FLOW`,
       `${E('partner_guide')} Use \`/partner-post send\` inside this server.`,
-      `${E('icon_link')} Select \`Partner Role\` to notify ${roleLabel}.`,
-      `${E('cenar_announce')} Select \`Everyone\` only for a major and relevant announcement.`,
+      `${E('cenar_announce')} Posts never ping members or roles.`,
       `${E('cenar_verified')} Include the server name, a concise offer and a valid invite link.`,
       `-# ${E('cenar_support')} The bot validates permissions, deducts quota and records an audit log.`,
     ].join('\n')));
     const rules = new ContainerBuilder().setAccentColor(accentFor('warning'));
     rules.addTextDisplayComponents(new TextDisplayBuilder().setContent([
       `## ${E('partner_rules')} RULES & ROLLING 24-HOUR QUOTA`,
-      `${E('cenar_partner')} **Partner Role:** \`2 mentions / member / 24 hours\``,
-      `${E('cenar_announce')} **Everyone:** \`1 mention / member / 24 hours\``,
-      `${E('cenar_cooldown')} The rolling window begins with the first mention.`,
+      `${E('cenar_partner')} **Partner posts:** \`2 posts / partner / 24 hours\``,
+      `${E('cenar_cooldown')} The window begins with the first post.`,
       '',
       `${E('status_check')} Keep claims accurate and invite links active.`,
       `${E('status_warn')} Do not repeat posts, bypass limits or directly mention roles outside the command.`,
@@ -388,8 +385,7 @@ export function buildPartnerBroadcastGuidePayload(guildId, { partnerRoleId } = {
   guide.addTextDisplayComponents(new TextDisplayBuilder().setContent([
     `### ${E('cenar_partner')} CÁCH ĐĂNG BÀI`,
     `${E('partner_guide')} Dùng lệnh \`/partner-post send\` ngay trong server.`,
-    `${E('icon_link')} Chọn \`ping: Role Partner\` để thông báo ${roleLabel}.`,
-    `${E('cenar_announce')} Chọn \`ping: Everyone\` khi đây là thông báo quan trọng cho toàn server.`,
+    `${E('cenar_announce')} Bài đăng không ping thành viên hoặc vai trò.`,
     `${E('cenar_verified')} Điền \`noi_dung\` rõ ràng: tên server, nội dung chính, ưu đãi và link mời còn hạn.`,
     `-# ${E('cenar_support')} Bot sẽ đăng hộ, kiểm tra quyền, trừ hạn mức và ghi log tự động.`,
   ].join('\n')));
@@ -397,9 +393,8 @@ export function buildPartnerBroadcastGuidePayload(guildId, { partnerRoleId } = {
   const rules = new ContainerBuilder().setAccentColor(accentFor('warning'));
   rules.addTextDisplayComponents(new TextDisplayBuilder().setContent([
     `## ${E('partner_rules')} QUY ĐỊNH & HẠN MỨC 24 GIỜ`,
-    `${E('cenar_partner')} **Role Partner** · \`2 lượt / người / 24 giờ\``,
-    `${E('cenar_announce')} **Everyone** · \`1 lượt / người / 24 giờ\``,
-    `${E('cenar_cooldown')} Cửa sổ giới hạn tính liên tục 24 giờ từ lần sử dụng đầu tiên.`,
+    `${E('cenar_partner')} **Bài đối tác** · \`2 bài / đối tác / 24 giờ\``,
+    `${E('cenar_cooldown')} Hạn mức tính từ bài đăng đầu tiên.`,
   ].join('\n')));
   rules.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   rules.addTextDisplayComponents(new TextDisplayBuilder().setContent([
@@ -420,9 +415,7 @@ export function buildPartnerBroadcastGuidePayload(guildId, { partnerRoleId } = {
 
 export async function publishPartnerBroadcastGuide(channel, guildId, settings = {}) {
   if (!channel?.isTextBased()) return null;
-  const payload = buildPartnerBroadcastGuidePayload(guildId, {
-    partnerRoleId: settings.partner_role_id,
-  });
+  const payload = buildPartnerBroadcastGuidePayload(guildId);
   const marker = isInternationalGuild(guildId)
     ? 'CENAR PARTNER | MEDIA CENTER'
     : 'CENAR PARTNER | TRUNG TÂM TRUYỀN THÔNG';

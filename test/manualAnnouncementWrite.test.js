@@ -8,6 +8,7 @@ vi.mock('../src/services/emojiService.js', () => ({
 }));
 
 import { installDiscordEmojiBoundary } from '../src/utils/discordEmojiBoundary.js';
+import { installDiscordSafetyBoundary } from '../src/services/discordSafetyService.js';
 import { consumeManualAnnouncementWrite, withManualAnnouncementWrite } from '../src/utils/manualAnnouncementWrite.js';
 
 const channelId = '1515008584549797979';
@@ -31,6 +32,7 @@ function discordChannel() {
   const request = vi.fn(async () => message);
   client.rest.request = request;
   installDiscordEmojiBoundary(client);
+  installDiscordSafetyBoundary(client);
   return { client, channel, request, message };
 }
 
@@ -49,7 +51,7 @@ describe('manual announcement exception to automatic marketing pause', () => {
     expect(request.mock.calls[0][0]).toMatchObject({
       method: 'POST', fullRoute: `/channels/${channelId}/messages`,
       body: { nonce, enforce_nonce: true, content: '@everyone Lịch hỗ trợ mới',
-        allowed_mentions: { parse: ['everyone'], users: [], roles: [] } },
+        allowed_mentions: { parse: [], users: [], roles: [], replied_user: false } },
     });
     await expect(channel.send({ content: 'Automatic campaign', nonce, enforceNonce: true }))
       .rejects.toMatchObject({ code: 'MARKETING_PAUSED', requestNotSent: true });
