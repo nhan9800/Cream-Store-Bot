@@ -17,11 +17,11 @@ import { getOrderByCode } from '../src/services/orderService.js';
 const customerId = '1555555555555555555';
 let server, endpoint, sequence = 0, product;
 const nextId = () => `capcut_checkout_quote_${++sequence}`;
-async function request({ expectedPrice, requestId = nextId(), provider = 'WALLET', quantity = 1 } = {}) {
+async function request({ expectedPrice, requestId = nextId(), provider = 'WALLET', quantity = 1, collectible } = {}) {
   const response = await fetch(endpoint, { method: 'POST', headers: {
     'content-type': 'application/json', 'x-bot-api-key': process.env.BOT_API_KEY,
     'x-discord-id': customerId, 'x-user-id': 'capcut-web-user', 'x-user-role': 'member', 'x-idempotency-key': requestId,
-  }, body: JSON.stringify({ items: [{ id: String(product.id), quantity, expected_price: expectedPrice }],
+  }, body: JSON.stringify({ items: [{ id: String(product.id), quantity, ...collectible, expected_price: expectedPrice }],
     paymentProvider: provider, contact: 'local fixture customer' }) });
   return { status: response.status, body: await response.json() };
 }
@@ -130,5 +130,41 @@ describe('CapCut website quote confirmation and original-invoice retries', () =>
       expect(orderCount()).toBe(0); expect(paymentCount()).toBe(0);
       expect(getWalletBalance(process.env.GUILD_ID, customerId)).toBe(500000);
     } finally { spy.mockRestore(); }
+  });
+});
+
+describe('Discord Decor quote at the payment API', () => {
+  const bundle = {
+    kind: 'DISCORD_COLLECTIBLE',
+    id: '1561806274583068682',
+    label: 'Goi Todos Santos',
+    collectibleType: 'bundles',
+    discordOriginalPrice: 210_000,
+    nitroEligible: false,
+    bundleComponents: [
+      { id: '100000000000000001', discordOriginalPrice: 79_000 },
+      { id: '100000000000000002', discordOriginalPrice: 131_000 },
+    ],
+  };
+  it('requires a confirmed total and charges the sum once on retry', async () => {
+    const rejected = await request({ collectible: bundle, expectedPrice: 120_000 });
+    expect(rejected.status).toBe(409);
+    expect(rejected.body).toMatchObject({ code: 'DECOR_PRICE_CHANGED', current_price: 124_000 });
+    expect(orderCount()).toBe(0);
+    expect(paymentCount()).toBe(0);
+    const requestId = nextId();
+    const params = { collectible: bundle, expectedPrice: 124_000, requestId };
+    const accepted = await request(params);
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.data.total_amount).toBe(124_000);
+    const replay = await request(params);
+    expect(replay.body.data).toMatchObject({ reused: true, order_code: accepted.body.data.order_code });
+    expect(paymentCount()).toBe(1);
+  });
+  it('does not create an order from an incomplete or inconsistent bundle', async () => {
+    const rejected = await request({ collectible: { ...bundle, discordOriginalPrice: 79_000 }, expectedPrice: 35_000 });
+    expect(rejected.status).toBe(409);
+    expect(rejected.body.code).toBe('DECOR_PRICE_UNAVAILABLE');
+    expect(orderCount()).toBe(0);
   });
 });

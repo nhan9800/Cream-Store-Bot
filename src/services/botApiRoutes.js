@@ -25,7 +25,7 @@ import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { safeEqual } from '../utils/crypto.js';
 import { getAccountSecurity, getWebStaffMfaError, isWebAccountBanned, rejectBannedWebAccount } from './accountSecurityService.js';
 import { runtimeCommitSha } from '../utils/revision.js';
-import { discordCollectibleUrl, getDiscordCollectibleShopPrice } from './discordCollectiblePricing.js';
+import { discordCollectibleUrl, getDiscordBundleQuote, getDiscordCollectibleShopPrice } from './discordCollectiblePricing.js';
 import { getCustomerDiscordRoleSnapshot, getCustomerMembershipProgress } from './roleService.js';
 import { getMembershipPresentationStatus } from './membershipPresentationService.js';
 import { bookingStoreSetupStatus } from './bookingStoreSetupService.js';
@@ -1535,7 +1535,12 @@ export function registerBotApiRoutes(app) {
                 const collectibleType = String(requestedItem.collectibleType || '').trim().toLowerCase();
                 const originalPrice = Number(requestedItem.discordOriginalPrice);
                 const nitroEligible = requestedItem.nitroEligible === true;
-                const unitPrice = getDiscordCollectibleShopPrice(originalPrice, nitroEligible);
+                const bundle = collectibleType === 'bundles'
+                    ? getDiscordBundleQuote(requestedItem.bundleComponents, nitroEligible)
+                    : null;
+                const unitPrice = collectibleType === 'bundles'
+                    ? (bundle?.originalPrice === originalPrice ? bundle.shopPrice : null)
+                    : getDiscordCollectibleShopPrice(originalPrice, nitroEligible);
                 if (!/^\d{15,22}$/.test(requestedProductId) || !label || !['decorations', 'effects', 'nameplates', 'frames', 'bundles'].includes(collectibleType)) {
                     return res.status(400).json({ ok: false, error: 'Collectible Discord không hợp lệ.' });
                 }
@@ -1601,13 +1606,14 @@ export function registerBotApiRoutes(app) {
             const paymentProvider = requestedProvider;
             const contact = typeof req.body.contact === 'string' ? req.body.contact.trim().slice(0, 100) : '';
             const customerNote = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 1_000) : '';
+            const collectibleQuotePrice = Number.isSafeInteger(requestedItem.expected_price) ? requestedItem.expected_price : unitPrice;
             const note = collectibleMetadata
                 ? [
                     customerNote,
                     `Discord SKU: ${collectibleMetadata.skuId}`,
                     `Link Discord: ${collectibleMetadata.productUrl}`,
                     `Giá Discord: ${collectibleMetadata.originalPrice.toLocaleString('vi-VN')}đ`,
-                    `Giá Cenar: ${unitPrice.toLocaleString('vi-VN')}đ`,
+                    `Giá Cenar: ${collectibleQuotePrice.toLocaleString('vi-VN')}đ`,
                     `Nitro Boost: ${collectibleMetadata.nitroEligible ? 'Có' : 'Không'}`,
                   ].filter(Boolean).join('\n').slice(0, 1_000)
                 : customerNote;
@@ -1674,6 +1680,13 @@ export function registerBotApiRoutes(app) {
                 // New CapCut orders require the exact price the customer confirmed.
                 // This transaction runs after async imports; retries above retain their
                 // historical order snapshot even when today's catalog price changed.
+                if (collectibleMetadata && requestedItem.expected_price !== unitPrice) {
+                    const error = new Error('Giá Decor đã thay đổi. Vui lòng thêm lại sản phẩm từ Discord Studio.');
+                    error.code = 'DECOR_PRICE_CHANGED';
+                    error.currentPrice = unitPrice;
+                    throw error;
+                }
+
                 if (isCapcutProduct(catalogProduct)) {
                     unitPrice = getCapcutWebCheckoutPrice(catalogProduct.id, requestedItem.expected_price);
                     totalAmount = unitPrice * quantity;
@@ -1958,6 +1971,9 @@ export function registerBotApiRoutes(app) {
             if (['PAYMENT_RECONCILIATION_REQUIRED', 'PAYMENT_IDENTITY_MISMATCH'].includes(e?.code)) {
                 return res.status(409).json({ ok: false, code: e.code,
                     error: 'Hóa đơn cần được kiểm tra lại. Vui lòng kiểm tra trạng thái đơn trước khi thanh toán tiếp.' });
+            }
+            if (e?.code === 'DECOR_PRICE_CHANGED') {
+                return res.status(409).json({ ok: false, code: e.code, current_price: e.currentPrice, error: e.message });
             }
             if (e?.code === 'CAPCUT_PRICE_CHANGED') {
                 return res.status(409).json({ ok: false, code: e.code, current_price: e.current_price,
