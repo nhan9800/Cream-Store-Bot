@@ -18,7 +18,7 @@ function createTicket({ code, channelId, orderCode = null, status = 'OPEN', keep
     INSERT INTO tickets (
       ticket_code, guild_id, channel_id, customer_id, opened_by_id,
       ticket_type, related_order_code, keep_open_requested, status, created_at
-    ) VALUES (?, 'FEEDBACK_GUILD', ?, 'CUSTOMER', 'CUSTOMER', 'ORDER', ?, ?, ?, ?)
+    ) VALUES (?, 'FEEDBACK_GUILD', ?, '900000000000000041', '900000000000000041', 'ORDER', ?, ?, ?, ?)
   `).run(code, channelId, orderCode, keepOpen, status, new Date().toISOString()).lastInsertRowid);
 }
 
@@ -27,7 +27,7 @@ function createCompletedOrder({
   ticketId,
   channelId,
   feedbackSubmitted = true,
-  customerId = 'CUSTOMER',
+  customerId = '900000000000000041',
   guildId = 'FEEDBACK_GUILD',
   status = 'COMPLETED',
 }) {
@@ -97,7 +97,7 @@ function createGuild({ staffMember, ticketChannelId = 'command-channel' }) {
     },
   };
   const member = {
-    id: 'CUSTOMER',
+    id: '900000000000000041',
     roles: { cache: { has: () => false }, remove: async () => null },
   };
   const guild = {
@@ -106,7 +106,7 @@ function createGuild({ staffMember, ticketChannelId = 'command-channel' }) {
       fetch: async (id) => (id === 'FEEDBACK_CHANNEL' ? feedbackChannel : ticketChannel),
     },
     members: {
-      fetch: async (id) => (id === 'CUSTOMER' ? member : staffMember),
+      fetch: async (id) => (id === '900000000000000041' ? member : staffMember),
     },
   };
   return { guild, feedbackChannelSends, ticketChannelSends };
@@ -140,7 +140,7 @@ describe('feedback ticket auto-close scheduling', () => {
       send: async () => ({ id: 'TICKET_MESSAGE' }),
     };
     const member = {
-      id: 'CUSTOMER',
+      id: '900000000000000041',
       roles: {
         cache: { has: () => false },
         remove: async () => null,
@@ -156,7 +156,7 @@ describe('feedback ticket auto-close scheduling', () => {
 
     const result = await feedbackService.publishFeedback({
       guild,
-      userId: 'CUSTOMER',
+      userId: '900000000000000041',
       orderCode: 'CN_FEEDBACK_COMMAND',
       stars: 5,
       content: 'Dịch vụ tốt',
@@ -190,7 +190,7 @@ describe('feedback ticket auto-close scheduling', () => {
 
     const result = await feedbackService.publishFeedback({
       guild,
-      userId: 'CUSTOMER',
+      userId: '900000000000000041',
       orderCode: 'CN_MULTI_DONE',
       stars: 5,
       content: 'Đơn đầu tiên xử lý tốt',
@@ -248,7 +248,7 @@ describe('feedback ticket auto-close scheduling', () => {
       guildId: 'FEEDBACK_GUILD',
       ticketId,
       ticketChannelId: 'new-order-channel',
-      customerId: 'CUSTOMER',
+      customerId: '900000000000000041',
       productName: 'Second Product',
       serviceType: 'other',
       quantity: 1,
@@ -320,7 +320,7 @@ describe('feedback ticket auto-close scheduling', () => {
 
     const result = await feedbackService.publishFeedback({
       guild,
-      userId: 'CUSTOMER',
+      userId: '900000000000000041',
       orderCode: 'CN_ONBEHALF_OK',
       stars: 5,
       content: 'Khách khen dịch vụ tốt (admin ghi hộ)',
@@ -330,17 +330,17 @@ describe('feedback ticket auto-close scheduling', () => {
     // Attribution vẫn thuộc về khách hàng
     expect(result.onBehalf).toBe(true);
     expect(result.actorId).toBe('ADMIN');
-    expect(result.order.customer_id).toBe('CUSTOMER');
+    expect(result.order.customer_id).toBe('900000000000000041');
     expect(result.order.feedback_submitted_at).toBeTruthy();
     expect(result.ticket.id).toBe(ticketId);
     expect(result.ticket.auto_close_at).toBeTruthy();
 
     const feedbackRow = db.prepare('SELECT * FROM feedbacks WHERE order_code = ?').get('CN_ONBEHALF_OK');
-    expect(feedbackRow.customer_id).toBe('CUSTOMER');
+    expect(feedbackRow.customer_id).toBe('900000000000000041');
     expect(feedbackRow.stars).toBe(5);
 
     // Thông báo trong ticket ghi rõ admin ghi hộ khách
-    expect(ticketChannelSends.some((content) => content.includes('ADMIN') && content.includes('CUSTOMER'))).toBe(true);
+    expect(ticketChannelSends.some((content) => content.includes('ADMIN') && content.includes('900000000000000041'))).toBe(true);
     expect(feedbackChannelSends.length).toBe(1);
   });
 
@@ -356,7 +356,7 @@ describe('feedback ticket auto-close scheduling', () => {
 
     await expect(feedbackService.publishFeedback({
       guild,
-      userId: 'CUSTOMER',
+      userId: '900000000000000041',
       orderCode: 'CN_ONBEHALF_DENY',
       stars: 4,
       content: 'không được phép',

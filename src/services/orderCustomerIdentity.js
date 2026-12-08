@@ -5,10 +5,12 @@ export function isDiscordCustomerId(id) {
   return /^\d{15,22}$/.test(String(id || ''));
 }
 
-export async function resolveOrderCustomer(guild, customerId) {
+export async function resolveOrderCustomer(guild, customerId, knownMember) {
   if (!isDiscordCustomerId(customerId)) return { member: null, label: 'Khách vãng lai (web)' };
 
-  const member = await guild.members?.fetch?.(customerId).catch(() => null);
+  const member = knownMember === undefined
+    ? await guild.members?.fetch?.(customerId).catch(() => null)
+    : knownMember;
   if (member?.id === customerId) return { member, label: `<@${customerId}>` };
 
   const profile = db.prepare('SELECT display_name, discord_username FROM web_users WHERE discord_id = ? LIMIT 1')

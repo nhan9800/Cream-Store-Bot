@@ -197,8 +197,8 @@ export async function publishFeedback({ guild, userId, orderCode, stars, content
   const ticketChannel = await guild.channels.fetch(updatedOrder.ticket_channel_id).catch(() => null);
   if (ticketChannel?.isTextBased()) {
     const ticketMessage = onBehalf
-      ? `<@${actorId}> (admin) đã ghi nhận feedback cho đơn ${updatedOrder.order_code} thay cho khách <@${userId}>.`
-      : `<@${userId}> đã gửi feedback cho đơn ${updatedOrder.order_code}. Cảm ơn bạn nhé!`;
+      ? `<@${actorId}> (admin) đã ghi nhận feedback cho đơn ${updatedOrder.order_code} thay cho khách ${label}.`
+      : `${label} đã gửi feedback cho đơn ${updatedOrder.order_code}. Cảm ơn bạn nhé!`;
     const closureMessage = autoClose.scheduled
       ? ` Ticket sẽ tự đóng sau ${config.autoCloseCompletedTicketMinutes} phút nếu không chọn giữ mở.`
       : (autoClose.state.blockingOrders?.length

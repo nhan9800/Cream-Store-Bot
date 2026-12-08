@@ -67,7 +67,7 @@ import {
 import { getPriceBoardProducts, PRICE_BOARD_VERSION } from './autoSetupPriceBoardService.js';
 import { scheduleFeedbackTicketAutoClose } from './feedbackService.js';
 import { getOrderByCode, hasSubmittedFeedback, submitFeedback } from './orderService.js';
-import { isDiscordCustomerId } from './orderCustomerIdentity.js';
+import { isDiscordCustomerId, resolveOrderCustomer } from './orderCustomerIdentity.js';
 import { buildCustomerOrderView } from './orderCustomerView.js';
 import { getOrderProgress } from './orderProgressService.js';
 import { readLatestTicketTranscript, readTranscriptArchive } from './transcriptService.js';
@@ -1695,6 +1695,7 @@ export function registerBotApiRoutes(app) {
             let channelId = null;
             let ticketId = 0;
             let discordChannel = null;
+            let customerLabel = null;
             let order = null;
             let reusedRequest = false;
 
@@ -1917,6 +1918,7 @@ export function registerBotApiRoutes(app) {
                             overwrites.push({ id: guildConfig.support_role_id, allow: TICKET_MEMBER_PERMISSIONS });
                         }
                         const member = await guild.members.fetch(customerId).catch(() => null);
+                        customerLabel = (await resolveOrderCustomer(guild, customerId, member)).label;
                         if (member) {
                             overwrites.push({ id: customerId, allow: TICKET_MEMBER_PERMISSIONS });
                         }
@@ -1949,7 +1951,7 @@ export function registerBotApiRoutes(app) {
                 try {
                     const { buildTicketWelcomeV2, buildTicketControlComponents } = await import('../utils/embeds.js');
                     const { container: welcomeV2, flags: welcomeV2Flags } = buildTicketWelcomeV2(
-                        orderCode, customerId, 'ORDER', null, null, guildId
+                        orderCode, customerId, 'ORDER', null, null, guildId, { customerLabel },
                     );
                     await discordChannel.send({
                         components: [welcomeV2, ...buildTicketControlComponents(ticketId, customerId)],
@@ -1958,7 +1960,7 @@ export function registerBotApiRoutes(app) {
                     
                     if (isDiscordCustomerId(customerId)) {
                         await discordChannel.send({
-                            content: `<@${customerId}> — Đơn hàng từ Web của bạn đã tạo ticket này!`,
+                            content: `${customerLabel} — Đơn hàng từ Web của bạn đã tạo ticket này!`,
                             allowedMentions: { parse: [] },
                         }).catch(() => null);
                     } else {

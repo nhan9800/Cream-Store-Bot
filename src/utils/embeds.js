@@ -362,7 +362,7 @@ const TICKET_V2_STEPS_EN = Object.freeze({
   ],
 });
 
-export function buildTicketWelcomeV2(ticketCode, customerId, ticketType = 'ORDER', relatedOrderCode = null, productName = null, guildId = null, { purchaseRequest } = {}) {
+export function buildTicketWelcomeV2(ticketCode, customerId, ticketType = 'ORDER', relatedOrderCode = null, productName = null, guildId = null, { purchaseRequest, customerLabel } = {}) {
   const international = isInternationalGuild(guildId);
   const baseMeta = TICKET_TYPE_META[ticketType] ?? TICKET_TYPE_META.ORDER;
   const meta = international ? { ...baseMeta, ...(TICKET_TYPE_META_EN[ticketType] || TICKET_TYPE_META_EN.ORDER) } : baseMeta;
@@ -376,7 +376,7 @@ export function buildTicketWelcomeV2(ticketCode, customerId, ticketType = 'ORDER
   // Header — title h2, info dạng quoted fields
   container.addTextDisplayComponents(textDisplay(joinLines(
     `## ${E(meta.titleSlot)} ${meta.title}`,
-    `> ${E('ticket_user')} ${international ? 'Welcome' : 'Xin chào'} ${/^\d+$/.test(customerId) ? fmt.user(customerId) : (international ? 'Web Customer' : 'Khách Vãng Lai (Web)')}!`,
+    `> ${E('ticket_user')} ${international ? 'Welcome' : 'Xin chào'} ${customerLabel || (/^\d+$/.test(customerId) ? fmt.user(customerId) : (international ? 'Web Customer' : 'Khách Vãng Lai (Web)'))}!`,
   )));
   container.addSeparatorComponents(
     new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large)
