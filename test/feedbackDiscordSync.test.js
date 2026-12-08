@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const buildFeedbackV2 = vi.fn();
 const getOrderByCode = vi.fn();
+const customerId = '900000000000000041';
 
 vi.mock('../src/services/guildConfigService.js', () => ({ getGuildConfig: vi.fn() }));
 vi.mock('../src/services/customerService.js', () => ({ syncCustomerStats: vi.fn() }));
@@ -25,7 +26,7 @@ describe('feedback Discord synchronization', () => {
       isTextBased: () => true,
       messages: { fetch: messageFetch },
     });
-    const memberFetch = vi.fn().mockResolvedValue({ id: 'customer-1' });
+    const memberFetch = vi.fn().mockResolvedValue({ id: customerId });
     const guild = {
       id: 'guild-1',
       channels: { fetch: channelFetch },
@@ -40,7 +41,7 @@ describe('feedback Discord synchronization', () => {
     };
     const feedback = {
       guild_id: 'guild-1',
-      customer_id: 'customer-1',
+      customer_id: customerId,
       order_code: 'CN_123456',
       product_name: 'YouTube Premium',
       stars: 4,
@@ -49,7 +50,7 @@ describe('feedback Discord synchronization', () => {
       feedback_message_id: 'message-1',
     };
     const storedOrder = { order_code: feedback.order_code, guild_id: 'guild-1', product_name: 'Discord Nitro', quantity: 1 };
-    const renderedOrder = { ...storedOrder, customer_id: 'customer-1', product_name: 'YouTube Premium' };
+    const renderedOrder = { ...storedOrder, customer_id: customerId, product_name: 'YouTube Premium' };
     const container = { type: 'feedback-card' };
     getOrderByCode.mockReturnValue(storedOrder);
     buildFeedbackV2.mockReturnValue({ container, flags: 32768 });
@@ -58,7 +59,7 @@ describe('feedback Discord synchronization', () => {
 
     expect(result).toEqual({ synced: true, channelId: 'channel-1', messageId: 'message-1' });
     expect(buildFeedbackV2).toHaveBeenCalledWith({
-      member: { id: 'customer-1' },
+      customerLabel: `<@${customerId}>`,
       order: renderedOrder,
       stars: 4,
       content: 'Nội dung đã chỉnh sửa',

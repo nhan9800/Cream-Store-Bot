@@ -20,7 +20,8 @@ import {
 import { formatCurrency, buildOrderLogContent } from '../utils/formatters.js';
 import { recordTranscriptDiscordMirror } from './transcriptService.js';
 import { syncCtvOrderLog } from './ctvOrderLogService.js';
-import { getOrderByCode, saveCompletionMessageReference, saveCompletionUpdateDmReference } from './orderService.js';
+import { getOrderByCode, hasSubmittedFeedback, saveCompletionMessageReference, saveCompletionUpdateDmReference } from './orderService.js';
+import { resolveOrderCustomer } from './orderCustomerIdentity.js';
 import { getTicketById, getTicketByChannelId } from './ticketService.js';
 import { normalizeMessagePresentation } from '../utils/discordEmojiBoundary.js';
 import { isDiscordDirectMessagePaused } from './discordSafetyService.js';
@@ -44,15 +45,19 @@ async function fetchOrMissing(fetcher, missingCode) {
   }
 }
 
-function buildCompletedTicketPayload(guildId, order, staffId, supportId) {
+function buildCompletedTicketPayload(guildId, order, staffId, supportId, customerLabel) {
   const guildConfig = getGuildConfig(guildId);
-  const { container, flags } = buildOrderCompletedV2(order, staffId, supportId);
+  const reviewed = hasSubmittedFeedback(order);
+  const { container, flags } = buildOrderCompletedV2(
+    { ...order, feedback_submitted_at: reviewed }, staffId, supportId, customerLabel,
+  );
   return {
     components: [
       container,
-      ...(order.feedback_submitted_at ? [] : buildQuickFeedbackComponents(order.order_code)),
+      ...(reviewed ? [] : buildQuickFeedbackComponents(order.order_code)),
       ...buildWarrantyActionComponents(order.order_code),
-      ...buildFeedbackLinkComponents(guildId, guildConfig?.feedback_channel_id),
+      ...buildFeedbackLinkComponents(guildId, guildConfig?.feedback_channel_id,
+        order.status === 'COMPLETED' && !reviewed ? order.order_code : null),
     ],
     flags,
     allowedMentions: { parse: [] },
@@ -153,7 +158,9 @@ async function syncCompletedTicketMessage({ guild, order, staffId = null, suppor
   const actors = completionActors(order, staffId, supportId);
   if (!actors.staffId) return { synced: false, status: 'missing_staff' };
   const resolved = await resolveCompletionMessage(guild, order);
-  const payload = buildCompletedTicketPayload(guild.id, order, actors.staffId, actors.supportId);
+  if (!resolved.channel) return { synced: false, status: resolved.source };
+  const { label } = await resolveOrderCustomer(guild, order.customer_id);
+  const payload = buildCompletedTicketPayload(guild.id, order, actors.staffId, actors.supportId, label);
   let message = resolved.message;
   let status = resolved.source;
 

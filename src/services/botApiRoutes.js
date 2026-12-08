@@ -66,6 +66,8 @@ import {
 } from './questService.js';
 import { getPriceBoardProducts, PRICE_BOARD_VERSION } from './autoSetupPriceBoardService.js';
 import { scheduleFeedbackTicketAutoClose } from './feedbackService.js';
+import { getOrderByCode, hasSubmittedFeedback, submitFeedback } from './orderService.js';
+import { isDiscordCustomerId, resolveOrderCustomer } from './orderCustomerIdentity.js';
 import { buildCustomerOrderView } from './orderCustomerView.js';
 import { getOrderProgress } from './orderProgressService.js';
 import { readLatestTicketTranscript, readTranscriptArchive } from './transcriptService.js';
@@ -495,6 +497,47 @@ function normalizeProductName(value) {
     return String(value || '').trim().toLocaleLowerCase('vi');
 }
 
+function webReviewInput(req, res) {
+    const customerId = String(req.header('x-discord-id') || '').trim();
+    const webUserId = String(req.header('x-user-id') || '').trim();
+    if (!isDiscordCustomerId(customerId)) {
+        res.status(401).json({ ok: false, error: 'Vui lòng đăng nhập và liên kết Discord để đánh giá.' });
+        return null;
+    }
+    if (!db.prepare('SELECT 1 FROM web_users WHERE id = ? AND discord_id = ?').get(webUserId, customerId)) {
+        res.status(403).json({ ok: false, error: 'Danh tính Discord không còn khớp tài khoản.' });
+        return null;
+    }
+    const stars = Number(req.body?.stars);
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+        res.status(400).json({ ok: false, error: 'Số sao phải từ 1 đến 5.' });
+        return null;
+    }
+    if (content.length < 10 || content.length > 1000) {
+        res.status(400).json({ ok: false, error: 'Nội dung đánh giá cần từ 10 đến 1000 ký tự.' });
+        return null;
+    }
+    return { customerId, stars, content };
+}
+
+function recordWebReview(order, input, req, res, productId = null) {
+    const updatedOrder = submitFeedback({
+        orderCode: order.order_code, ...input, feedbackChannelId: 'WEB', productId,
+    });
+    scheduleFeedbackTicketAutoClose(updatedOrder);
+    const review = db.prepare('SELECT * FROM feedbacks WHERE order_id = ?').get(order.id);
+    return res.status(201).json({ ok: true, data: buildPublicFeedbackView(enrichFeedbackAuthor(review, req)) });
+}
+
+function webReviewError(error, res) {
+    if (error.code === 'FEEDBACK_ALREADY_SUBMITTED') {
+        return res.status(409).json({ ok: false, code: error.code, error: error.message });
+    }
+    console.error('[BOT_API] Review submit error:', error);
+    return res.status(500).json({ ok: false, error: 'Không thể lưu đánh giá lúc này.' });
+}
+
 function enrichFeedbackAuthor(feedback, req) {
     const client = req.app.locals.discordClient;
     const member = client?.guilds?.cache?.get(config.guildId)?.members?.cache?.get(feedback.customer_id) || null;
@@ -912,9 +955,27 @@ export function registerBotApiRoutes(app) {
             data: buildCustomerOrderView(order, {
                 includeDelivery: canAccess,
                 includeOwnership: canAccess,
-                ...(canAccess ? { progress: getOrderProgress(order) } : {}),
+                ...(canAccess ? { progress: getOrderProgress(order), reviewSubmitted: hasSubmittedFeedback(order) } : {}),
             }),
         });
+    });
+
+    app.post('/api/bot/orders/:code/review', (req, res) => {
+        try {
+            const input = webReviewInput(req, res);
+            if (!input) return;
+            const code = String(req.params.code || '').trim().toUpperCase();
+            const order = getOrderByCode(code);
+            if (!order || order.customer_id !== input.customerId) {
+                return res.status(404).json({ ok: false, error: 'Không tìm thấy đơn hàng của bạn.' });
+            }
+            if (order.status !== 'COMPLETED') {
+                return res.status(400).json({ ok: false, error: 'Chỉ đánh giá được đơn đã hoàn thành.' });
+            }
+            return recordWebReview(order, input, req, res);
+        } catch (error) {
+            return webReviewError(error, res);
+        }
     });
 
     // ── CUSTOMER PROFILE — info + spending stats ──────────────
@@ -1283,57 +1344,32 @@ export function registerBotApiRoutes(app) {
 
     app.post('/api/bot/products/:slugOrId/reviews', (req, res) => {
         try {
-            const customerId = String(req.header('x-discord-id') || '').trim();
-            if (!/^\d{15,22}$/.test(customerId)) {
-                return res.status(401).json({ ok: false, error: 'Vui lòng đăng nhập và liên kết Discord để đánh giá.' });
-            }
-            const webUserId = String(req.header('x-user-id') || '').trim();
-            if (!db.prepare('SELECT 1 FROM web_users WHERE id = ? AND discord_id = ?').get(webUserId, customerId)) {
-                return res.status(403).json({ ok: false, error: 'Danh tính Discord không còn khớp tài khoản.' });
-            }
+            const input = webReviewInput(req, res);
+            if (!input) return;
             const product = findPublicProduct(req.params.slugOrId);
             if (!product) return res.status(404).json({ ok: false, error: 'Sản phẩm không tồn tại' });
 
-            const stars = Number(req.body?.stars);
-            const content = String(req.body?.content || '').trim();
             const requestedOrderCode = String(req.body?.order_code || '').trim().toUpperCase();
-            if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
-                return res.status(400).json({ ok: false, error: 'Số sao phải từ 1 đến 5.' });
-            }
-            if (content.length < 10 || content.length > 1000) {
-                return res.status(400).json({ ok: false, error: 'Nội dung đánh giá cần từ 10 đến 1000 ký tự.' });
-            }
 
             const order = requestedOrderCode
-                ? db.prepare(`SELECT * FROM orders WHERE order_code = ? AND customer_id = ? AND status = 'COMPLETED' LIMIT 1`).get(requestedOrderCode, customerId)
+                ? db.prepare(`SELECT * FROM orders WHERE order_code = ? AND customer_id = ? AND status = 'COMPLETED' LIMIT 1`).get(requestedOrderCode, input.customerId)
                 : db.prepare(`
                     SELECT o.* FROM orders o
                     WHERE o.customer_id = ? AND o.status = 'COMPLETED'
                       AND LOWER(TRIM(o.product_name)) = LOWER(TRIM(?))
-                      AND NOT EXISTS (SELECT 1 FROM feedbacks f WHERE f.order_id = o.id)
+                      AND o.feedback_submitted_at IS NULL
+                      AND NOT EXISTS (
+                        SELECT 1 FROM feedbacks f
+                        WHERE f.order_id = o.id OR (f.guild_id = o.guild_id AND f.order_code = o.order_code)
+                      )
                     ORDER BY COALESCE(o.completed_at, o.created_at) DESC LIMIT 1
-                  `).get(customerId, product.name);
+                  `).get(input.customerId, product.name);
             if (!order || normalizeProductName(order.product_name) !== normalizeProductName(product.name)) {
                 return res.status(403).json({ ok: false, error: 'Bạn cần một đơn hoàn thành của sản phẩm này để gửi đánh giá.' });
             }
-            if (db.prepare('SELECT 1 FROM feedbacks WHERE order_id = ? LIMIT 1').get(order.id)) {
-                return res.status(409).json({ ok: false, error: 'Đơn hàng này đã được đánh giá.' });
-            }
-
-            const timestamp = nowIso();
-            const result = db.prepare(`
-                INSERT INTO feedbacks (
-                  guild_id, order_id, order_code, ticket_id, ticket_code, customer_id,
-                  stars, content, feedback_channel_id, product_id, product_name, is_visible, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 'WEB', ?, ?, 1, ?, ?)
-            `).run(order.guild_id, order.id, order.order_code, order.ticket_id, customerId, stars, content, product.id, product.name, timestamp, timestamp);
-            db.prepare('UPDATE orders SET feedback_submitted_at = ?, updated_at = ? WHERE id = ?').run(timestamp, timestamp, order.id);
-            scheduleFeedbackTicketAutoClose({ ...order, feedback_submitted_at: timestamp });
-            const review = db.prepare('SELECT * FROM feedbacks WHERE id = ?').get(result.lastInsertRowid);
-            return res.status(201).json({ ok: true, data: buildPublicFeedbackView(enrichFeedbackAuthor(review, req)) });
+            return recordWebReview(order, input, req, res, product.id);
         } catch (error) {
-            console.error('[BOT_API] Product review submit error:', error);
-            return res.status(500).json({ ok: false, error: 'Không thể lưu đánh giá lúc này.' });
+            return webReviewError(error, res);
         }
     });
 
@@ -1659,6 +1695,7 @@ export function registerBotApiRoutes(app) {
             let channelId = null;
             let ticketId = 0;
             let discordChannel = null;
+            let customerLabel = null;
             let order = null;
             let reusedRequest = false;
 
@@ -1881,6 +1918,7 @@ export function registerBotApiRoutes(app) {
                             overwrites.push({ id: guildConfig.support_role_id, allow: TICKET_MEMBER_PERMISSIONS });
                         }
                         const member = await guild.members.fetch(customerId).catch(() => null);
+                        customerLabel = (await resolveOrderCustomer(guild, customerId, member)).label;
                         if (member) {
                             overwrites.push({ id: customerId, allow: TICKET_MEMBER_PERMISSIONS });
                         }
@@ -1913,15 +1951,18 @@ export function registerBotApiRoutes(app) {
                 try {
                     const { buildTicketWelcomeV2, buildTicketControlComponents } = await import('../utils/embeds.js');
                     const { container: welcomeV2, flags: welcomeV2Flags } = buildTicketWelcomeV2(
-                        orderCode, customerId, 'ORDER', null, null, guildId
+                        orderCode, customerId, 'ORDER', null, null, guildId, { customerLabel },
                     );
                     await discordChannel.send({
                         components: [welcomeV2, ...buildTicketControlComponents(ticketId, customerId)],
                         flags: welcomeV2Flags,
                     }).catch(() => null);
                     
-                    if (customerId && /^\\d+$/.test(customerId)) {
-                        await discordChannel.send({ content: `<@${customerId}> — Đơn hàng từ Web của bạn đã tạo ticket này!` }).catch(() => null);
+                    if (isDiscordCustomerId(customerId)) {
+                        await discordChannel.send({
+                            content: `${customerLabel} — Đơn hàng từ Web của bạn đã tạo ticket này!`,
+                            allowedMentions: { parse: [] },
+                        }).catch(() => null);
                     } else {
                         await discordChannel.send({ content: `Có đơn hàng mới từ Web (Khách Vãng Lai)! Đơn hàng: **${orderCode}**.` }).catch(() => null);
                     }
