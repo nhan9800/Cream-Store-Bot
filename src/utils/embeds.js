@@ -1188,7 +1188,7 @@ export function buildCompletionDmEmbed(order) {
 }
 
 // ═══ Order Completed V2 (gộp completion + info + nhắc feedback vào 1 container) ═══
-export function buildOrderCompletedV2(order, staffId, supportId = null) {
+export function buildOrderCompletedV2(order, staffId, supportId = null, customerLabel = null) {
   const em = order.guild_id ? getEmojiMap(order.guild_id) : {};
   const E = createEmojiResolver(order.guild_id);
   const store = brandName('store');
@@ -1200,7 +1200,7 @@ export function buildOrderCompletedV2(order, staffId, supportId = null) {
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(joinLines(
       h2(`${E('order_complete')} ${international ? 'ORDER COMPLETED' : 'ĐƠN HÀNG HOÀN THÀNH'}`),
-      `> ${E('icon_heart')} ${fmt.user(order.customer_id)} — ${international ? 'thank you for choosing **Cenar Global**!' : `cảm ơn bạn đã ủng hộ **${store}**!`}`,
+      `> ${E('icon_heart')} ${customerLabel || fmt.user(order.customer_id)} — ${international ? 'thank you for choosing **Cenar Global**!' : `cảm ơn bạn đã ủng hộ **${store}**!`}`,
     ))
   );
 
@@ -1375,16 +1375,22 @@ export function buildWarrantyActionComponents(orderCode) {
   ];
 }
 
-export function buildFeedbackLinkComponents(guildId, feedbackChannelId) {
-  if (!feedbackChannelId) return [];
-  return [
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setLabel('Xem Kênh Feedback')
-        .setStyle(ButtonStyle.Link)
-        .setURL(`https://discord.com/channels/${guildId}/${feedbackChannelId}`),
-    ),
-  ];
+export function buildFeedbackLinkComponents(guildId, feedbackChannelId, orderCode = null) {
+  const buttons = [];
+  if (orderCode) {
+    const base = config.storeWebsiteUrl.replace(/\/$/, '');
+    buttons.push(new ButtonBuilder()
+      .setLabel('Đánh giá trên web')
+      .setStyle(ButtonStyle.Link)
+      .setURL(`${base}/orders/${encodeURIComponent(orderCode)}#danh-gia`));
+  }
+  if (feedbackChannelId) {
+    buttons.push(new ButtonBuilder()
+      .setLabel('Xem Kênh Feedback')
+      .setStyle(ButtonStyle.Link)
+      .setURL(`https://discord.com/channels/${guildId}/${feedbackChannelId}`));
+  }
+  return buttons.length ? [new ActionRowBuilder().addComponents(buttons)] : [];
 }
 
 export function buildFeedbackEmbed({ member, order, stars, content }) {
@@ -1451,7 +1457,7 @@ export function buildQuickFeedbackAckV2(order, stars, { onBehalf = false, actorI
   return { container, flags: MessageFlags.IsComponentsV2 };
 }
 
-export function buildFeedbackV2({ member, order, stars, content }) {
+export function buildFeedbackV2({ member, order, stars, content, customerLabel = null }) {
   const safeContent = content?.trim() || 'Không có ý kiến';
   const safeOrderCode = String(order?.order_code ?? order?.payment_code ?? '').trim() || 'KHONG_RO_MA_DON';
   const guildId = order?.guild_id ?? null;
@@ -1472,7 +1478,7 @@ export function buildFeedbackV2({ member, order, stars, content }) {
   );
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(joinLines(
-      `${E('review_customer', E('ticket_user'))} ${fmt.b('Khách hàng:')} ${fmt.user(member.id)}`,
+      `${E('review_customer', E('ticket_user'))} ${fmt.b('Khách hàng:')} ${customerLabel || fmt.user(member.id)}`,
       `${E('review_order', E('order_id'))} ${fmt.b('Mã đơn:')} ${fmt.code(safeOrderCode)}`,
       `${E('review_product', E('order_product'))} ${fmt.b('Sản phẩm:')} ${formatOrderProduct(order?.quantity ?? 1, order?.product_name ?? 'Không xác định')}`,
     ))

@@ -47,7 +47,7 @@ function deliveryFor(order) {
  * metadata and encrypted credentials, so they must never be spread into an API
  * response.
  */
-export function buildCustomerOrderView(order, { includeDelivery = false, includeOwnership = false, progress } = {}) {
+export function buildCustomerOrderView(order, { includeDelivery = false, includeOwnership = false, progress, reviewSubmitted } = {}) {
   const view = {
     order_code: clean(order?.order_code, 48),
     ...(includeOwnership ? {
@@ -77,6 +77,7 @@ export function buildCustomerOrderView(order, { includeDelivery = false, include
     discord_nitro_eligible: Number(order?.discord_nitro_eligible) === 1,
     ...(includeDelivery ? { delivered_account: deliveryFor(order) } : {}),
     ...(includeOwnership && progress ? { order_progress: progress } : {}),
+    ...(includeOwnership && typeof reviewSubmitted === 'boolean' ? { review_submitted: reviewSubmitted } : {}),
   };
   return view;
 }

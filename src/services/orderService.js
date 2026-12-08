@@ -316,25 +316,38 @@ export function updatePaidOrderRefund(options) {
 }
 export function saveDelivery(orderCode,deliveredById,credentialEmail,credentialPassword,credentialProfile,credentialPin,deliveryLoginUrl,claimNotes,dmChannelId,dmMessageId){const timestamp=nowIso(); saveDeliveryStmt().run(deliveredById,timestamp,credentialEmail!=null?encrypt(credentialEmail):null,credentialPassword!=null?encrypt(credentialPassword):null,credentialProfile!=null?encrypt(credentialProfile):null,credentialPin!=null?encrypt(credentialPin):null,deliveryLoginUrl ?? null,claimNotes ?? null,dmChannelId ?? null,dmMessageId ?? null,timestamp,orderCode); return getOrderByCode(orderCode);}
 
-export function submitFeedback({ orderCode, customerId, stars, content, feedbackChannelId, feedbackMessageId }) {
-  const order = getOrderByCode(orderCode); if (!order) throw new Error('Không tìm thấy đơn hàng để liên kết feedback.');
-  if (order.customer_id !== customerId) throw new Error('Bạn không phải chủ đơn hàng này.');
-  if (order.status !== 'COMPLETED') throw new Error('Chỉ có thể feedback cho đơn đã hoàn thành.');
-  if (order.feedback_submitted_at) throw new Error('Đơn này đã feedback rồi.');
-  const timestamp = nowIso();
-  const product = db.prepare(`
-    SELECT id, name FROM product_catalog
-    WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))
-    ORDER BY CASE WHEN guild_id = ? THEN 0 WHEN guild_id = 'WEB' THEN 1 ELSE 2 END, id
-    LIMIT 1
-  `).get(order.product_name, order.guild_id);
-  insertFeedbackStmt().run(
-    order.guild_id, order.id, order.order_code, order.ticket_id, null, customerId,
-    stars, content, feedbackChannelId, feedbackMessageId,
-    product?.id || null, product?.name || order.product_name, timestamp, timestamp
-  );
-  markFeedbackSubmittedStmt().run(timestamp, timestamp, orderCode); clearNonLegitAssignedStmt().run(timestamp, orderCode);
-  syncCustomerStats(order.guild_id, order.customer_id); return getOrderByCode(orderCode);
+export function hasSubmittedFeedback(order) {
+  return Boolean(order.feedback_submitted_at || db.prepare(
+    'SELECT 1 FROM feedbacks WHERE order_id = ? OR (guild_id = ? AND order_code = ?) LIMIT 1',
+  ).get(order.id, order.guild_id, order.order_code));
+}
+
+export function submitFeedback({ orderCode, customerId, stars, content, feedbackChannelId, feedbackMessageId = null, productId = null }) {
+  return db.transaction(() => {
+    const order = getOrderByCode(orderCode);
+    if (!order) throw new Error('Không tìm thấy đơn hàng để liên kết feedback.');
+    if (order.customer_id !== customerId) throw new Error('Bạn không phải chủ đơn hàng này.');
+    if (order.status !== 'COMPLETED') throw new Error('Chỉ có thể feedback cho đơn đã hoàn thành.');
+    if (hasSubmittedFeedback(order)) {
+      throw Object.assign(new Error('Đơn này đã được đánh giá.'), { code: 'FEEDBACK_ALREADY_SUBMITTED' });
+    }
+    const timestamp = nowIso();
+    const product = productId ? null : db.prepare(`
+      SELECT id, name FROM product_catalog
+      WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))
+      ORDER BY CASE WHEN guild_id = ? THEN 0 WHEN guild_id = 'WEB' THEN 1 ELSE 2 END, id
+      LIMIT 1
+    `).get(order.product_name, order.guild_id);
+    insertFeedbackStmt().run(
+      order.guild_id, order.id, order.order_code, order.ticket_id, null, customerId,
+      stars, content, feedbackChannelId, feedbackMessageId,
+      productId ?? product?.id ?? null, product?.name || order.product_name, timestamp, timestamp,
+    );
+    markFeedbackSubmittedStmt().run(timestamp, timestamp, orderCode);
+    clearNonLegitAssignedStmt().run(timestamp, orderCode);
+    syncCustomerStats(order.guild_id, order.customer_id);
+    return getOrderByCode(orderCode);
+  }).immediate();
 }
 export const findLatestPendingFeedbackOrder = (guildId, customerId) => findLatestPendingFeedbackOrderStmt().get(guildId, customerId) ?? null;
 export const getOverdueFeedbackOrders = (limit = 20) => getOverdueOrdersStmt().all(nowIso(), limit);

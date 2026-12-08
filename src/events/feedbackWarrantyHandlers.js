@@ -13,7 +13,7 @@ import {
 } from 'discord.js';
 import { config } from '../config.js';
 import { emitStaffLog } from '../services/staffLogService.js';
-import { getOrderByCode } from '../services/orderService.js';
+import { getOrderByCode, hasSubmittedFeedback } from '../services/orderService.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { publishFeedback } from '../services/feedbackService.js';
 import { isManager } from '../utils/permissions.js';
@@ -54,7 +54,7 @@ export async function handleFeedbackButton(interaction, orderCode, starsRaw) {
     return;
   }
 
-  if (order.feedback_submitted_at) {
+  if (hasSubmittedFeedback(order)) {
     await safeReply(interaction, { content: `${E('status_info')} Đơn này đã feedback rồi.`, ephemeral: true });
     return;
   }

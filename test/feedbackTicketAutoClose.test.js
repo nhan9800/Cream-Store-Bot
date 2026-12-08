@@ -23,6 +23,7 @@ import { config } from '../src/config.js';
 import { createTicket, getTicketById, scheduleTicketAutoClose, keepTicketOpen, closeTicket,
   getFeedbackAutoCloseState, scheduleMissingFeedbackTicketAutoCloses, touchTicket } from '../src/services/ticketService.js';
 import { publishFeedback } from '../src/services/feedbackService.js';
+import { submitFeedback } from '../src/services/orderService.js';
 import { startScheduler, stopScheduler } from '../src/services/schedulerService.js';
 import { processFeedbackTicketAutoCloses, startFeedbackTicketAutoClose, stopFeedbackTicketAutoClose,
   getFeedbackTicketAutoCloseStatus } from '../src/services/feedbackTicketAutoCloseService.js';
@@ -79,6 +80,42 @@ afterAll(() => {
 });
 
 describe('feedback closure deadlines and safety', () => {
+  it('stores feedback when the customer has no guild member and blocks a website retry before Discord sends', async () => {
+    const { order, channel } = ticketFixture({ reviewed: false, due: false });
+    let startSend;
+    let finishSend;
+    const sent = new Promise(resolve => { startSend = resolve; });
+    const send = vi.fn(() => new Promise(resolve => {
+      finishSend = resolve;
+      startSend();
+    }));
+    const guild = {
+      id: config.guildId,
+      members: { fetch: vi.fn().mockRejectedValue(Object.assign(new Error('Unknown Member'), { code: 10007 })) },
+      channels: { fetch: async id => id === 'FEEDBACK' ? { id, isTextBased: () => true, send } : channel },
+    };
+    const submission = publishFeedback({ guild, userId: customer, orderCode: order.order_code, stars: 5, content: 'Đánh giá kiểm thử.' });
+    await Promise.race([sent, submission]);
+    expect(send).toHaveBeenCalledOnce();
+    expect(JSON.stringify(send.mock.calls[0][0].components)).toContain('Khách hàng Cenar');
+    expect(() => submitFeedback({
+      orderCode: order.order_code, customerId: customer, stars: 4, content: 'Gửi lại trên web.', feedbackChannelId: 'WEB',
+    })).toThrow('Đơn này đã được đánh giá.');
+    finishSend({ id: 'review-1' });
+    await expect(submission).resolves.toMatchObject({ order: { order_code: order.order_code } });
+    expect(db.prepare('SELECT feedback_message_id FROM feedbacks WHERE order_id=?').all(order.id))
+      .toEqual([{ feedback_message_id: 'review-1' }]);
+  });
+
+  it('blocks legacy feedback linked by guild and order code when its timestamp and ID are absent', () => {
+    const { order } = ticketFixture({ reviewed: false, due: false });
+    db.prepare("INSERT INTO feedbacks(guild_id,order_code,customer_id,stars,content,feedback_channel_id) VALUES(?,?,?,5,'Đánh giá cũ','WEB')")
+      .run(config.guildId, order.order_code, customer);
+    expect(() => submitFeedback({
+      orderCode: order.order_code, customerId: customer, stars: 5, content: 'Đánh giá lần nữa.', feedbackChannelId: 'WEB',
+    })).toThrow('Đơn này đã được đánh giá.');
+  });
+
   it.each([true, false])('keeps an unpaid provider-expired sibling for24h despite older completed feedback (existingDeadline=%s)', async due => {
     const { ticket, channel } = ticketFixture({ due, feedbackAt:new Date(Date.now()-3600_000).toISOString() });
     const expired = orderFor(ticket, { status:'CANCELLED', reviewed:false });

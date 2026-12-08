@@ -1,6 +1,6 @@
 import { getGuildConfig } from './guildConfigService.js';
-import { getOrderByCode, submitFeedback } from './orderService.js';
-import { syncCustomerStats } from './customerService.js';
+import { getOrderByCode, hasSubmittedFeedback, submitFeedback } from './orderService.js';
+import { isDiscordCustomerId, resolveOrderCustomer } from './orderCustomerIdentity.js';
 import { buildFeedbackV2 } from '../utils/embeds.js';
 import { isManager } from '../utils/permissions.js';
 import { config } from '../config.js';
@@ -51,9 +51,9 @@ export async function syncPublishedFeedbackMessage({ client, feedback, guild: pr
     product_name: feedback.product_name || storedOrder.product_name,
     quantity: storedOrder.quantity || 1,
   };
-  const member = await guild.members.fetch(feedback.customer_id).catch(() => null);
+  const { label } = await resolveOrderCustomer(guild, feedback.customer_id);
   const { container, flags } = buildFeedbackV2({
-    member: member || { id: feedback.customer_id },
+    customerLabel: label,
     order,
     stars: feedback.stars,
     content: feedback.content,
@@ -110,7 +110,8 @@ export async function inspectOrderFeedbackMessages({ guild, order }) {
       const channel = await guild.channels.fetch(channelId);
       const message = await channel?.messages?.fetch(messageId);
       if (!message || message.author?.id !== guild.client.user?.id) continue;
-      const { container } = buildFeedbackV2({ member: { id: feedback.customer_id },
+      const { label } = await resolveOrderCustomer(guild, feedback.customer_id);
+      const { container } = buildFeedbackV2({ customerLabel: label,
         order: { ...order, product_name: feedback.product_name || order.product_name },
         stars: feedback.stars, content: feedback.content });
       const components = withRestoredFeedbackAttribution([container], { guildId: guild.id, channelId, messageId });
@@ -157,8 +158,11 @@ export async function publishFeedback({ guild, userId, orderCode, stars, content
     throw new Error('Chỉ có thể feedback cho đơn đã hoàn thành.');
   }
 
-  if (order.feedback_submitted_at) {
+  if (hasSubmittedFeedback(order)) {
     throw new Error('Đơn này đã feedback rồi.');
+  }
+  if (!isDiscordCustomerId(userId)) {
+    throw new Error('Đơn này chưa liên kết với tài khoản Discord của khách.');
   }
 
   const feedbackChannel = await guild.channels.fetch(guildConfig.feedback_channel_id).catch(() => null);
@@ -166,31 +170,27 @@ export async function publishFeedback({ guild, userId, orderCode, stars, content
     throw new Error('Kênh feedback đang không khả dụng.');
   }
 
-  const member = await guild.members.fetch(userId).catch(() => null);
-  if (!member) {
-    throw new Error('Không lấy được thông tin thành viên.');
-  }
-
-  const { container, flags } = buildFeedbackV2({ member, order, stars, content });
-  const feedbackMessage = await feedbackChannel.send({
-    components: [container],
-    flags,
-  });
-
+  const { member, label } = await resolveOrderCustomer(guild, userId);
+  const { container, flags } = buildFeedbackV2({ customerLabel: label, order, stars, content });
   const updatedOrder = submitFeedback({
     orderCode: order.order_code,
     customerId: userId,
     stars,
     content,
     feedbackChannelId: feedbackChannel.id,
-    feedbackMessageId: feedbackMessage.id,
   });
+
+  try {
+    const feedbackMessage = await feedbackChannel.send({ components: [container], flags, allowedMentions: { parse: [] } });
+    db.prepare('UPDATE feedbacks SET feedback_message_id = ? WHERE order_id = ? AND feedback_message_id IS NULL')
+      .run(feedbackMessage.id, updatedOrder.id);
+  } catch (error) {
+    console.warn('[FEEDBACK] Saved review without a Discord message:', error.code || 'SEND_FAILED');
+  }
   const autoClose = scheduleFeedbackTicketAutoClose(updatedOrder);
   const ticket = autoClose.ticket;
 
-  syncCustomerStats(updatedOrder.guild_id, updatedOrder.customer_id);
-
-  if (guildConfig.non_legit_role_id && member.roles.cache.has(guildConfig.non_legit_role_id)) {
+  if (guildConfig.non_legit_role_id && member?.roles?.cache?.has(guildConfig.non_legit_role_id)) {
     await member.roles.remove(guildConfig.non_legit_role_id, `Đã feedback đơn ${updatedOrder.order_code}`).catch(() => null);
   }
 
