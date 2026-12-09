@@ -388,9 +388,12 @@ export async function buildClient() {
       // Promotion and terms channels are Store 1 campaigns. Store 2 has its
       // own international price board and does not belong to these guild IDs.
       if (String(config.guildId) === STORE_ONE_GUILD_ID) {
-        const { publishTermsBoard } = await import('./campaigns/termsBoard2026.js');
+        const { publishTermsBoard, publishGeminiTermsAddendum } = await import('./campaigns/termsBoard2026.js');
         const termsBoard = await publishTermsBoard(readyClient);
         console.log(`[TERMS-BOARD] status=${termsBoard.status} message=${termsBoard.messageId} removed=${termsBoard.removed}`);
+        await publishGeminiTermsAddendum(readyClient)
+          .then(messageId => console.log(`[GEMINI-TERMS] message=${messageId}`))
+          .catch(error => console.error('[GEMINI-TERMS]', error.code || error.message));
       } else {
         console.log(`[PROMOTION-BOARD] status=skipped guild=${config.guildId} reason=store2-international`);
         console.log(`[TERMS-BOARD] status=skipped guild=${config.guildId} reason=store2-international`);

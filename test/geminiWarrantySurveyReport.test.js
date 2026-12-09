@@ -16,7 +16,7 @@ beforeEach(() => {
       status, ticket_type, related_order_code, created_at);
     CREATE TABLE orders (order_code, guild_id, customer_id, customer_name, product_name, payment_status, status);
     CREATE TABLE web_users (discord_id, display_name, discord_username);
-    CREATE TABLE gemini_warranty_survey_responses (ticket_id, order_code, uses_antigravity, accepts_warranty, responded_at);
+    CREATE TABLE gemini_warranty_survey_responses (ticket_id, order_code, uses_antigravity, accepts_warranty, responded_at, resolution_choice);
   `);
 });
 afterEach(() => db.close());
@@ -34,7 +34,7 @@ describe('Gemini survey dashboard', () => {
   it('keeps a false answer and closed ticket history while treating active unanswered tickets as pending', () => {
     const answered = seed(1, { status: 'REFUND_PENDING', ticketStatus: 'CLOSED' });
     const pending = seed(2);
-    db.prepare('INSERT INTO gemini_warranty_survey_responses VALUES (?,?,?,?,?)').run(1, answered, 0, 1, 1700000000000);
+    db.prepare('INSERT INTO gemini_warranty_survey_responses VALUES (?,?,?,?,?,?)').run(1, answered, 0, 1, 1700000000000, null);
     db.prepare('INSERT INTO web_users VALUES (?,?,?)').run(owner, 'Tên khách', 'discord_name');
     const list = listGeminiWarrantySurvey(db, guild);
     expect(list).toEqual([
@@ -51,9 +51,9 @@ describe('Gemini survey dashboard', () => {
     seed(3, { payment: 'UNPAID' });
     seed(4, { ticketStatus: 'CLOSED' });
     seed(5, { ticketType: 'ORDER' });
-    db.prepare('INSERT INTO gemini_warranty_survey_responses VALUES (?,?,?,?,?)').run(1, other, 1, 0, 1700000000000);
+    db.prepare('INSERT INTO gemini_warranty_survey_responses VALUES (?,?,?,?,?,?)').run(1, other, 1, 0, 1700000000000, 'refund');
     expect(listGeminiWarrantySurvey(db, guild)).toEqual([]);
-    expect(listGeminiWarrantySurvey(db, otherGuild)).toHaveLength(1);
+    expect(listGeminiWarrantySurvey(db, otherGuild)).toMatchObject([{ response: { acceptsWarranty: false, resolutionChoice: 'refund' } }]);
     expect(requiresSystemAdmin('/api/bot/admin/gemini-warranty-survey')).toBe(true);
   });
 });

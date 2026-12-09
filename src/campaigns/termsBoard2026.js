@@ -10,6 +10,7 @@ import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 import { normalizeV2Text } from '../utils/uiKit.js';
 
 const TERMS_MARKER_PREFIX = 'CENAR-TERMS-BOARD-';
+const GEMINI_TERMS_MARKER = 'CENAR-GEMINI-TERMS-20261209';
 const LEGACY_TERMS_TEXT_MARKERS = Object.freeze([
   'ĐIỀU KHOẢN DỊCH VỤ & CHÍNH SÁCH BẢO HÀNH',
   'CHÍNH SÁCH BẢO HÀNH CHUNG',
@@ -68,7 +69,7 @@ export function buildTermsBoardPayload() {
     `## ${E('payment_money')} 02 · HỦY ĐƠN & HOÀN TIỀN`,
     `**Số hoàn = Đã trả − Thời gian đã dùng − Phí xử lý (0–${policy.maxRefundFeePercent}%) − Chi phí khác có tên**`,
     `• Đổi ý khi **đang xử lý**: hoàn tối đa **${policy.processingOrderRefundPercent}%** sau đối soát chi phí. Đã giao đúng mà đổi ý: shop không bắt buộc hoàn.`,
-    `• Nhà cung cấp đổi chính sách / ngừng dịch vụ: hoàn phần còn lại, phí thường **${policy.providerChangeFeePercent}%**.`,
+    `• Hãng ngừng/đổi gói: hoàn phần còn lại, phí thường **${policy.providerChangeFeePercent}%** theo thỏa thuận lúc mua.`,
     `${E('payment_qr')} Bạn **xem trước** bảng tính, STK, tên, số tiền và QR trong ticket riêng rồi mới xác nhận.`,
     `${E('icon_cycle')} Trước khi chuyển, shop có thể gửi bảng mới kèm lý do; bạn xác nhận lại.`,
     `${E('status_warn')} Chuyển khoản dự kiến **2–3 tuần**. Shop không hỏi mật khẩu, số thẻ, OTP. Vi phạm quy định làm mất gói: không hoàn.`,
@@ -152,6 +153,50 @@ export function buildTermsBoardPayload() {
     flags: policy.flags,
     allowedMentions: { parse: [], roles: [], users: [], repliedUser: false },
   };
+}
+
+export function buildGeminiTermsAddendum() {
+  const E = createEmojiResolver(TERMS_BOARD.guildId);
+  return {
+    components: [section(0x5575EA, [
+      `## ${E('icon_brain')} BỔ SUNG ĐIỀU KHOẢN GEMINI PRO`,
+      '-# Cập nhật 09/12/2026',
+      `${E('icon_doc')} **Trước khi đặt**`,
+      'Shop xác nhận cách kích hoạt, dung lượng và thời hạn bảo hành theo gói. Nếu bạn mua để dùng Antigravity, gửi shop nhu cầu trước để kiểm tra tính năng và hạn mức. Gói có dùng Google Family cần đáp ứng điều kiện chia sẻ của Google.',
+      '',
+      `${E('panel_support')} **Khi gói bị gián đoạn**`,
+      'Gửi mã đơn, thời điểm và ảnh lỗi đã che thông tin nhạy cảm trong ticket riêng. Shop đối chiếu quyền lợi lúc mua để khôi phục, thay thế hoặc xử lý bảo hành theo cam kết trên đơn.',
+      '',
+      `${E('icon_chart')} **Các phương án hỗ trợ khi cần**`,
+      'Tùy đơn, shop có thể đề xuất bảo hành bổ sung 3–4 tháng hoặc hoàn theo bảng tính riêng, bắt đầu từ 50% số đã trả rồi trừ phần đã sử dụng và chi phí thực tế có căn cứ. Bạn xem thời hạn hoặc từng khoản tính và xác nhận trước. Những mức hoàn đã chốt với bạn vẫn có hiệu lực.',
+      '',
+      `[Đọc đầy đủ điều khoản Gemini Pro](${TERMS_BOARD.websiteTermsUrl}#gemini-pro)`,
+      `-# ${GEMINI_TERMS_MARKER}`,
+    ])],
+    flags: TERMS_BOARD.flags,
+    allowedMentions: { parse: [], roles: [], users: [], repliedUser: false },
+  };
+}
+
+export async function publishGeminiTermsAddendum(client) {
+  const channel = await client.channels.fetch(TERMS_BOARD.channelId);
+  if (!channel?.isTextBased?.() || channel.guildId !== TERMS_BOARD.guildId) {
+    throw new Error('Kênh điều khoản Gemini không khả dụng');
+  }
+  const [recent, pinned] = await Promise.all([
+    channel.messages.fetch({ limit: 100 }),
+    channel.messages.fetchPins(),
+  ]);
+  const existing = [...pinned.items.map(item => item.message), ...recent.values()].find(message =>
+    message.author.id === client.user.id && messageContains(message, line => line.includes(GEMINI_TERMS_MARKER)));
+  if (existing?.pinned) return existing.id;
+  const message = existing ?? await channel.send({
+    ...buildGeminiTermsAddendum(),
+    nonce: 'cenar-gemini-terms-1209',
+    enforceNonce: true,
+  });
+  await message.pin();
+  return message.id;
 }
 
 function containsText(component, predicate) {
