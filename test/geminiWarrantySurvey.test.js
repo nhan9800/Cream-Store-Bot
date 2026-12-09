@@ -46,11 +46,18 @@ describe('Gemini warranty ticket survey', () => {
   it('serializes the exact tentative terms, two mandatory questions, and only the opted ticket mention', () => {
     const card = buildGeminiWarrantySurvey({ orderCode, customerId, ping: true });
     expect(card.allowedMentions).toMatchObject({ parse: [], roles: [], users: [customerId] });
-    expect(JSON.stringify(card.components)).toContain('50% giá mua gốc − giá trị phần đã sử dụng');
-    const modal = buildGeminiWarrantySurveyModal(orderCode).toJSON();
+    expect(JSON.stringify(card.components)).toContain('50% số tiền thực trả');
+    const modal = buildGeminiWarrantySurveyModal(orderCode, {
+      yes: { id: '1558200000000000001', name: 'yes' },
+      warranty: '<:shopshield:1558200000000000002>',
+      refund: '<:shoprefund:1558200000000000003>',
+      tour: '<:shopreview:1558200000000000004>',
+    }).toJSON();
     expect(modal.components).toHaveLength(2);
     expect(modal.components.map(label => label.component.options.map(o => o.label)))
-      .toEqual([['Có', 'Không'], ['Đồng ý', 'Từ chối']]);
+      .toEqual([['Có', 'Không'], ['Tiếp tục dùng và nhận đề xuất bảo hành', 'Xem đề xuất hoàn tiền', 'Nhờ shop kiểm tra trước']]);
+    expect(modal.components[1].component.options.map(o => o.emoji.id))
+      .toEqual(['1558200000000000002', '1558200000000000003', '1558200000000000004']);
     expect(modal.components.every(label => label.component.required)).toBe(true);
   });
 
@@ -83,5 +90,18 @@ describe('Gemini warranty ticket survey', () => {
     await handleGeminiWarrantySurvey(closed);
     expect(closed.reply).toHaveBeenCalledOnce();
     expect(db.prepare('SELECT * FROM gemini_warranty_survey_responses').all()).toEqual([]);
+  });
+
+  it.each(['warranty', 'refund', 'review'])('records the exact new option %s once', async choice => {
+    const answer = { ...interaction('submit', ['yes', choice]),
+      customId: `gemini-warranty-survey:respond:${orderCode}` };
+    answer.message.components[0].components[0].customId = `gemini-warranty-survey:choose:${orderCode}`;
+    const unpaidAttempt = { ...answer, message: interaction('submit').message };
+    await handleGeminiWarrantySurvey(unpaidAttempt);
+    expect(answer.update).not.toHaveBeenCalled();
+    await handleGeminiWarrantySurvey(answer);
+    await handleGeminiWarrantySurvey({ ...answer, fields: { getStringSelectValues: () => ['review'] } });
+    expect(db.prepare('SELECT resolution_choice, accepts_warranty FROM gemini_warranty_survey_responses').all())
+      .toEqual([{ resolution_choice: choice, accepts_warranty: +(choice === 'warranty') }]);
   });
 });

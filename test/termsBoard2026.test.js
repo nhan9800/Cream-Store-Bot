@@ -3,9 +3,11 @@ import { Collection, MessageFlags } from 'discord.js';
 import { CORE_UI_EMOJI_ASSETS } from '../src/config/coreEmojiPack2026.js';
 import {
   TERMS_BOARD,
+  buildGeminiTermsAddendum,
   buildTermsBoardPayload,
   isTermsBoardMessage,
   publishTermsBoard,
+  publishGeminiTermsAddendum,
 } from '../src/campaigns/termsBoard2026.js';
 
 const previousDiscordClient = global.discordClient;
@@ -71,6 +73,25 @@ describe('Cenar terms board V2 (owner-approved 2026-11-28)', () => {
     for (const retired of ['2 tháng/lần', 'Gửi feedback sau khi hoàn tất đơn để ghi nhận quyền lợi bảo hành',
       'có thể bị từ chối bảo hành', 'Điều khoản có thể đổi theo nhà cung cấp']) expect(copy).not.toContain(retired);
     expect(copy).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+
+  it('pins the approved Gemini addendum once with a link to the full terms', async () => {
+    const copy = texts(buildGeminiTermsAddendum()).join('\n');
+    expect(copy.length).toBeLessThan(4000);
+    expect(copy).toContain('50% số đã trả');
+    expect(copy).toContain('3–4 tháng');
+    expect(copy).toContain('https://cenarstore.xyz/terms#gemini-pro');
+    const message = { id: 'gemini-addon', author: { id: 'bot' }, components: toJSON(buildGeminiTermsAddendum()),
+      pin: vi.fn(function () { this.pinned = true; }) };
+    const recent = new Collection();
+    const channel = { guildId: TERMS_BOARD.guildId, isTextBased: () => true, messages: {
+      fetch: () => recent, fetchPins: () => ({ items: [] }),
+    }, send: vi.fn(async () => { recent.set(message.id, message); return message; }) };
+    const client = { user: { id: 'bot' }, channels: { fetch: () => channel } };
+    expect(await publishGeminiTermsAddendum(client)).toBe(message.id);
+    expect(await publishGeminiTermsAddendum(client)).toBe(message.id);
+    expect(channel.send).toHaveBeenCalledOnce();
+    expect(message.pin).toHaveBeenCalledOnce();
   });
 
   it('never repeats a decoration in the message, buttons included', () => {

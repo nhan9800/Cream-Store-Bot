@@ -14,7 +14,7 @@ export function listGeminiWarrantySurvey(db, guildId, client) {
     SELECT t.id AS ticket_id, t.channel_id, t.ticket_code, t.customer_id, t.status AS ticket_status, o.order_code, o.product_name,
       COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(u.discord_username), ''),
         NULLIF(TRIM(o.customer_name), '')) AS customer_name,
-      s.uses_antigravity, s.accepts_warranty, s.responded_at
+      s.uses_antigravity, s.accepts_warranty, s.responded_at, s.resolution_choice
     FROM tracked k
     JOIN tickets t ON t.id=k.ticket_id
     JOIN orders o ON o.order_code=k.order_code AND o.guild_id=t.guild_id AND o.customer_id=t.customer_id
@@ -39,6 +39,7 @@ export function listGeminiWarrantySurvey(db, guildId, client) {
       response: row.responded_at === null ? null : {
         usesAntigravity: row.uses_antigravity === 1,
         acceptsWarranty: row.accepts_warranty === 1,
+        ...(row.resolution_choice && { resolutionChoice: row.resolution_choice }),
         respondedAt: row.responded_at,
       },
     };

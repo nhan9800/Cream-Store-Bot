@@ -1046,6 +1046,8 @@ export function initDatabase() {
     ensureColumn('youtube_warranty_claims', columnName, definitionSql);
   }
   ensureColumn('quest_service_requests', 'updated_at', 'TEXT');
+  ensureColumn('gemini_warranty_survey_responses', 'resolution_choice',
+    "TEXT CHECK (resolution_choice IN ('warranty', 'refund', 'review'))");
   db.exec(`
     UPDATE youtube_warranty_claims
     SET updated_at = COALESCE(NULLIF(updated_at, ''), created_at, CURRENT_TIMESTAMP)
