@@ -1103,6 +1103,7 @@ export function initDatabase() {
   ensureColumn('spotify_family_members', 'customer_name', 'TEXT');
   ensureColumn('spotify_family_members', 'discord_id', 'TEXT');
   ensureColumn('spotify_family_members', 'related_order_code', 'TEXT');
+  ensureColumn('youtube_memberships', 'related_order_code', 'TEXT');
   ensureColumn('spotify_family_members', 'joined_at', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('spotify_family_members', 'purchased_months', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('spotify_family_members', 'member_expiry_at', 'TEXT');

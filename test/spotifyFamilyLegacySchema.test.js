@@ -47,7 +47,8 @@ describe('Spotify Family legacy schema migration', () => {
         const memberColumns = db.prepare('PRAGMA table_info(spotify_family_members)').all().map((row) => row.name);
         const indexes = db.prepare(\"SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_spotify_%' ORDER BY name\").all().map((row) => row.name);
         const family = db.prepare('SELECT guild_id, name, cycle_started_at, next_renewal_at FROM spotify_families WHERE id = 1').get();
-        console.log('__SPOTIFY_MIGRATION__' + JSON.stringify({ familyColumns, memberColumns, indexes, family }));
+        const member = db.prepare('SELECT spotify_username, family_id, related_order_code FROM spotify_family_members WHERE id = 1').get();
+        console.log('__SPOTIFY_MIGRATION__' + JSON.stringify({ familyColumns, memberColumns, indexes, family, member }));
         db.close();
       `;
       const output = execFileSync(process.execPath, ['--input-type=module', '-e', probe], {
@@ -65,6 +66,7 @@ describe('Spotify Family legacy schema migration', () => {
         'snoozed_until',
       ]));
       expect(result.memberColumns).toEqual(expect.arrayContaining([
+        'related_order_code',
         'joined_at',
         'purchased_months',
         'member_expiry_at',
@@ -73,7 +75,9 @@ describe('Spotify Family legacy schema migration', () => {
       expect(result.indexes).toEqual([
         'idx_spotify_families_due',
         'idx_spotify_family_members_family',
+        'idx_spotify_link_code',
       ]);
+      expect(result.member).toEqual({ spotify_username: 'legacy.profile', family_id: 1, related_order_code: null });
       expect(result.family.guild_id).toBe('legacy-guild');
       expect(result.family.name).toBe('Fam dữ liệu cũ');
       expect(result.family.cycle_started_at).toBeTruthy();
