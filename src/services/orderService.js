@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { randomDigits } from '../utils/id.js';
 import { syncCustomerStats, getCustomerProfile } from './customerService.js';
 import { addOrderDuration, normalizeOrderDurationStorage, normalizeQueueGroup } from '../utils/formatters.js';
-import { isSpotifyProductName, normalizeServiceSearch } from '../utils/serviceDetection.js';
+import { classifyProduct } from '../utils/serviceDetection.js';
 import { broadcastDashboardEvent } from './dashboardMiniServer.js';
 import { encrypt } from '../utils/crypto.js';
 import { awardOrderPoints, refundOrderPoints } from './loyaltyService.js';
@@ -96,34 +96,8 @@ function computePriority(guildId, customerId, productName) {
   return rank + (/vip/i.test(productName || '') ? 20 : 0);
 }
 
-function normalizeCatalogServiceType(value) {
-  const normalized = normalizeServiceSearch(value);
-  if (!normalized || normalized === 'other') return null;
-  if (normalized === 'spotify') return 'spotify';
-  if (normalized === 'youtube') return 'youtube';
-  if (normalized === 'netflix') return 'netflix';
-  if (['discord', 'nitro', 'boost', 'game'].includes(normalized)) return 'discord';
-  if (normalized === 'service') return 'service';
-  if (normalized === 'ai') return 'ai';
-  if (normalized === 'gearup' || normalized === 'gear') return 'gearup';
-  if (normalized === 'decor') return 'decor';
-  return null;
-}
-
 export function detectServiceType(name, explicitServiceType = null) {
-  const explicit = normalizeCatalogServiceType(explicitServiceType);
-  if (explicit) return explicit;
-  if (!name) return 'netflix';
-  const l = normalizeServiceSearch(name);
-  if (l.includes('setup') || l.includes('bot custom') || l.includes('website custom') || l.includes('duy trì bot')) return 'service';
-  if (isSpotifyProductName(name) || l.includes('spot')) return 'spotify';
-  if (l.includes('discord') || l.includes('nitro') || l.includes('boost')) return 'discord';
-  if (l.includes('youtube') || l.includes('yt') || l.includes('yout') || l.includes('pre')) return 'youtube';
-  if (l.includes('netflix') || l.includes('net')) return 'netflix';
-  if (l.includes('chatgpt') || l.includes('gemini') || l.includes('claude') || l.includes('capcut') || l.includes('adobe') || l.includes('office')) return 'ai';
-  if (l.includes('gearup') || l.includes('gear')) return 'gearup';
-  if (l.includes('decor')) return 'decor';
-  return 'other';
+  return classifyProduct(name, explicitServiceType).serviceType;
 }
 
 function scheduleCtvOrderLogSync(order) {
@@ -151,7 +125,6 @@ export function createOrder({ guildId, ticketId, ticketChannelId, customerId, pr
   );
   const safeDurationDays = normalizedDuration.durationDays;
   const safeDurationMonths = normalizedDuration.durationMonths;
-  const normalizedServiceType = detectServiceType(productName, serviceType);
   // Prefer the explicitly selected catalog row. For legacy/manual commands,
   // recover the WEB catalog row from the immutable name + duration snapshot.
   // Discord collectibles use discord_sku_id and intentionally have no catalog
@@ -174,12 +147,13 @@ export function createOrder({ guildId, ticketId, ticketChannelId, customerId, pr
   }
 
   // Backstop for every creation path: the returning-customer Nitro price needs a prior Nitro order.
-  if (linkedProductId) {
-    const linked = db.prepare('SELECT product_key FROM product_catalog WHERE id = ?').get(linkedProductId);
-    if (isNitroRenewalProduct(linked) && !hasPriorNitroPurchase(db, customerId)) {
-      throw new OrderPaymentError('NOT_ELIGIBLE', NITRO_RENEWAL_NOT_ELIGIBLE);
-    }
+  const linked = linkedProductId
+    ? db.prepare('SELECT product_key, service_type FROM product_catalog WHERE id = ?').get(linkedProductId)
+    : null;
+  if (linked && isNitroRenewalProduct(linked) && !hasPriorNitroPurchase(db, customerId)) {
+    throw new OrderPaymentError('NOT_ELIGIBLE', NITRO_RENEWAL_NOT_ELIGIBLE);
   }
+  const normalizedServiceType = detectServiceType(productName, serviceType || linked?.service_type);
 
   let resultId;
   const transaction = db.transaction(() => {

@@ -1,6 +1,6 @@
 import { db } from '../database/db.js';
 import { decrypt } from '../utils/crypto.js';
-import { isSpotifyProductName, normalizeServiceSearch } from '../utils/serviceDetection.js';
+import { classifyProduct, normalizeServiceSearch } from '../utils/serviceDetection.js';
 
 const SUPPORTED_SERVICES = new Set(['NITRO', 'SPOTIFY', 'YOUTUBE', 'NETFLIX', 'OTHER']);
 
@@ -22,22 +22,7 @@ export function normalizeLinkedOrderCode(value) {
 }
 
 export function detectLinkedOrderService(productName, serviceType = '') {
-  const productText = normalizeServiceSearch(productName);
-  const metadataText = normalizeServiceSearch(serviceType);
-
-  // Prefer a clear product label over stale/legacy metadata.  This is what
-  // lets old orders such as "Sờ Pót Ti Fy 12 Tháng" link to Spotify even
-  // though their stored service_type is "other".
-  if (isSpotifyProductName(productName)) return 'SPOTIFY';
-  if (productText.includes('youtube') || productText.includes('you tube')) return 'YOUTUBE';
-  if (productText.includes('netflix')) return 'NETFLIX';
-  if (productText.includes('nitro')) return 'NITRO';
-
-  if (isSpotifyProductName(serviceType)) return 'SPOTIFY';
-  if (metadataText.includes('youtube')) return 'YOUTUBE';
-  if (metadataText.includes('netflix')) return 'NETFLIX';
-  if (metadataText.includes('nitro') || metadataText === 'discord' || metadataText === 'game') return 'NITRO';
-  return 'OTHER';
+  return classifyProduct(productName, serviceType).serviceFamily;
 }
 
 function detectYoutubePlan(productName) {

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+let discordReady = false;
 let root, db, server, base, security, adminHandlers = [];
 const original = { ...process.env };
 const owner = '123456789012345678', other = '987654321098765432';
@@ -19,7 +20,7 @@ beforeAll(async () => {
       db.prepare('UPDATE web_account_security SET mfa_secret = ? WHERE user_id = ?').run('test-mfa-present', id);
     }
   }
-  const app = express(); app.use(express.json());
+  const app = express(); app.locals.discordClient = { isReady: () => discordReady }; app.use(express.json());
   const { registerBotApiRoutes } = await import('../src/services/botApiRoutes.js'); registerBotApiRoutes(app);
   const { registerAuthRoutes } = await import('../src/services/authApiRoutes.js'); registerAuthRoutes(app);
   const { registerAdminRoutes } = await import('../src/services/adminApiRoutes.js');
@@ -48,6 +49,36 @@ async function call(route, { method = 'GET', body, userId = 'owner', discordId =
   return fetch(`${base}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
 }
 describe('web API authorization', () => {
+  it('requires authentication, a ready Discord connection and readable settings for the lightweight probe', async () => {
+    expect((await call('/ready', { key: 'wrong' })).status).toBe(401);
+    expect((await call('/ready')).status).toBe(503);
+    discordReady = true;
+    try {
+      const result = await fetch(base + '/ready', { headers: { 'X-Bot-Api-Key': process.env.BOT_API_KEY } });
+      expect(result.status).toBe(200);
+      expect(result.headers.get('cache-control')).toBe('no-store');
+      expect(await result.json()).toEqual({ ok: true, databaseReady: true, discordReady: true, uptime: expect.any(Number) });
+    } finally {
+      discordReady = false;
+    }
+  });
+
+  it('keeps the historical Netflix totals and indexes the catalog aggregates', async () => {
+    const { PUBLIC_PRODUCT_COLUMNS } = await import('../src/services/botApiRoutes.js');
+    const query = 'SELECT ' + PUBLIC_PRODUCT_COLUMNS + " FROM product_catalog pc WHERE pc.guild_id='WEB' AND pc.is_active=1";
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + query).all().map(row => row.detail).join(' ');
+    expect(plan).toContain('idx_public_orders_name');
+    expect(plan).toContain('idx_public_feedback_name');
+    expect(plan).toContain('idx_public_stock_type');
+    db.transaction(() => {
+      const oldName = ' Netflix Extra Premium 1 Tháng (Cá Nhân) ';
+      db.prepare("UPDATE orders SET product_name=?, quantity=2, payment_status='PAID' WHERE order_code='CN_OTHER'").run(oldName);
+      const row = db.prepare(query).all().find(item => item.product_key === 'netflix-extra-1-month-renewable');
+      expect(row).toMatchObject({ purchase_count: 2, completed_purchase_count: 2 });
+      db.prepare("UPDATE orders SET product_name='Private product', quantity=1, payment_status='UNPAID' WHERE order_code='CN_OTHER'").run();
+    })();
+  });
+
   it('rejects wrong API keys before customer access', async () => { expect((await call(`/wallet/${owner}`, { key: 'wrong' })).status).toBe(401); });
   it('binds wallet reads and topups to the current DB Discord link', async () => {
     expect((await call(`/wallet/${owner}`)).status).toBe(200);
