@@ -22,12 +22,12 @@ const policy = file => JSON.parse(readFileSync(new URL(`../src/data/${file}`, im
 const policies = { cdkvietnam: policy('cdkVietnamAutobuyPricingPolicy.json'), dopermind: policy('supplierAutobuyPricingPolicy.json') };
 const product = provider => policies[provider].products.find(row => row.enabled);
 beforeEach(() => {
-  vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-14T00:00:00Z'));
+  vi.useFakeTimers(); vi.setSystemTime(new Date(Math.max(...Object.values(policies).map(p => Date.parse(p.checkedAt))) + 60_000));
   for (const [key, value] of Object.entries({ ENV_FILE: '.env', SUPPLIER_AUTOBUY_ENABLED: 'true', SUPPLIER_AUTOBUY_PROVIDER: 'cdkvietnam',
     CDKVIETNAM_API_KEY: 'synthetic-cdk-only', DOPERMIND_API_KEY: 'synthetic-doper-only' })) vi.stubEnv(key, value);
   for (const provider of ['cdkvietnam', 'dopermind']) {
     const entry = product(provider);
-    state.rows[provider] = [{ productKey: entry.productKey, name: entry.expectedName, priceVnd: 100000,
+    state.rows[provider] = [{ productKey: entry.productKey, name: entry.expectedName, priceVnd: 5000,
       delivery: entry.deliveryMode || 'automatic', stock: 20, locked: false }];
   }
 });
@@ -53,7 +53,7 @@ describe('provider-keyed catalog registry', () => {
       expect(getSupplierCatalogReviewSnapshot(provider).products[0].productKey).toBe(product(provider).productKey);
     }
     expect(JSON.stringify([cdk, doper, getSupplierCatalogHealth('cdkvietnam'), getSupplierCatalogHealth('dopermind')]))
-      .not.toMatch(/synthetic-|unitCost|balanceVnd|netProfit|priceVnd":100000/);
+      .not.toMatch(/synthetic-|unitCost|balanceVnd|netProfit|priceVnd":5000/);
   });
   it('rejects quote/admin source mismatches before creating a client or fetching permissions', async () => {
     const before = state.factories.length;

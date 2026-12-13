@@ -1,6 +1,6 @@
 {
-  "version": "cdkvietnam-2026-11-14-v3",
-  "checkedAt": "2026-11-13T17:00:45.000Z",
+  "version": "cdkvietnam-2026-12-14-v1",
+  "checkedAt": "2026-12-13T19:01:00.000Z",
   "referenceMaxAgeDays": 30,
   "pricingDefaults": {
     "feeReserveBps": 100,
@@ -8,98 +8,116 @@
     "roundToVnd": 1000
   },
   "references": {
-    "chatgpt_plus_month_vn": {
-      "url": "https://learn.chatgpt.com/docs/pricing",
-      "title": "ChatGPT Plus monthly official pricing",
+    "chatgpt_plus_month": {
+      "url": "https://apps.apple.com/vn/app/chatgpt/id6448311069",
+      "title": "ChatGPT Plus · App Store VN",
       "kind": "BENCHMARK",
-      "currency": "USD",
-      "price": 20,
-      "region": "Official USD list price; local taxes/payment conversion may differ",
-      "checkedAt": "2026-11-13T16:54:00.000Z",
-      "referenceCapVnd": 600000,
-      "notes": "Giá bán tự động giữ dưới trần tham chiếu có dự phòng cho thuế và quy đổi; quyền lợi CDK/nguồn có thể khác đăng ký trực tiếp.",
-      "periodMonths": 1
+      "currency": "VND",
+      "price": 499000,
+      "unit": "tháng",
+      "quantity": 1,
+      "divisor": 1,
+      "checkedAt": "2026-12-13T19:01:00.000Z",
+      "referenceCapVnd": 499000,
+      "notes": "ChatGPT Plus · App Store VN · 499.000 VND/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
     },
     "claude_pro_month_vn": {
-      "url": "https://www.anthropic.com/claude/pro",
-      "title": "Claude Pro monthly official pricing",
+      "url": "https://apps.apple.com/vn/app/claude-by-anthropic/id6473753684",
+      "title": "Claude Pro · App Store VN",
       "kind": "BENCHMARK",
-      "currency": "USD",
-      "price": 20,
-      "region": "Official USD list price; local taxes/payment conversion may differ",
-      "checkedAt": "2026-11-11T00:00:00.000Z",
-      "referenceCapVnd": 650000,
-      "notes": "Giá CDK được giữ dưới trần tham chiếu có dự phòng thuế/quy đổi; điều kiện KYC, Team và bảo hành theo mô tả nguồn.",
-      "periodMonths": 1
+      "currency": "VND",
+      "price": 599000,
+      "unit": "tháng",
+      "quantity": 1,
+      "divisor": 1,
+      "checkedAt": "2026-12-13T19:01:00.000Z",
+      "referenceCapVnd": 599000,
+      "notes": "Claude Pro · App Store VN · 599.000 VND/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
     },
-    "chatgpt_pro100_month_vn": {
-      "url": "https://openai.com/chatgpt/pricing/",
-      "title": "ChatGPT Pro 100 monthly official pricing",
+    "chatgpt_pro100_month": {
+      "url": "https://learn.chatgpt.com/docs/pricing",
+      "title": "ChatGPT Pro 100",
       "kind": "BENCHMARK",
       "currency": "USD",
       "price": 100,
-      "region": "Official USD list price; local taxes/payment conversion may differ",
-      "checkedAt": "2026-11-11T00:00:00.000Z",
-      "referenceCapVnd": 3000000,
-      "notes": "Gói nguồn có thể khác hình thức sở hữu/điều kiện mua trực tiếp; không quảng cáo là cùng loại tài khoản.",
-      "periodMonths": 1
+      "unit": "tháng",
+      "quantity": 1,
+      "divisor": 1,
+      "checkedAt": "2026-12-13T19:01:00.000Z",
+      "referenceCapVnd": 2625000,
+      "notes": "Trần thấp hơn giữa giá OpenAI 100 USD/tháng quy đổi và App Store VN 2.849.000đ. Hình thức cấp và bảo hành theo từng sản phẩm.",
+      "localUrl": "https://apps.apple.com/vn/app/chatgpt/id6448311069",
+      "localVnd": 2849000
     },
-    "chatgpt_plus_twelve_month_benchmark": {
+    "chatgpt_pro200_month": {
       "url": "https://learn.chatgpt.com/docs/pricing",
-      "title": "Twelve monthly ChatGPT Plus payments comparison only",
-      "kind": "BENCHMARK",
-      "currency": "USD",
-      "price": 240,
-      "periodMonths": 12,
-      "checkedAt": "2026-11-13T16:54:00.000Z",
-      "referenceCapVnd": 7200000,
-      "calculation": "12 payments x USD20 monthly; VND planning ceiling = 12 x existing 600000 monthly ceiling",
-      "notes": "Mốc so sánh là tổng 12 lần trả gói Plus 20 USD/tháng, không phải giá một gói năm chính thức. CDK iOS 1 năm có hình thức, điều kiện và bảo hành khác; không trình bày đây là cùng SKU hoặc giá gốc gạch ngang."
-    },
-    "grok_premium_month_benchmark": {
-      "url": "https://x.ai/pricing",
-      "title": "Current X Subscription Premium monthly benchmark",
-      "kind": "BENCHMARK",
-      "currency": "USD",
-      "price": 30,
-      "periodMonths": 1,
-      "checkedAt": "2026-11-13T16:54:00.000Z",
-      "referenceCapVnd": 900000,
-      "notes": "Mốc tham chiếu Premium 30 USD/tháng của x.ai. Tên CDK Grok Premium từ nguồn không xác nhận là cùng gói X Subscription hoặc SuperGrok; không cam kết quyền lợi bundle, quota hoặc sở hữu tương đương."
-    },
-    "chatgpt_pro200_month_vn": {
-      "url": "https://learn.chatgpt.com/docs/pricing",
-      "title": "ChatGPT Pro 200 official monthly benchmark",
+      "title": "ChatGPT Pro 200",
       "kind": "BENCHMARK",
       "currency": "USD",
       "price": 200,
-      "periodMonths": 1,
-      "checkedAt": "2026-11-13T17:00:45.000Z",
-      "referenceCapVnd": 6000000,
-      "notes": "Mốc giá tháng chính hãng, dùng cùng trần quy đổi dự phòng của chính sách CDK; không khẳng định CDK có điều kiện sở hữu/kích hoạt tương đương đăng ký trực tiếp."
+      "unit": "tháng",
+      "quantity": 1,
+      "divisor": 1,
+      "checkedAt": "2026-12-13T19:01:00.000Z",
+      "referenceCapVnd": 4999000,
+      "notes": "Trần thấp hơn giữa giá OpenAI 200 USD/tháng quy đổi và App Store VN 4.999.000đ. Hình thức cấp và bảo hành theo từng sản phẩm.",
+      "localUrl": "https://apps.apple.com/vn/app/chatgpt/id6448311069",
+      "localVnd": 4999000
     },
-    "chatgpt_pro500_month_vn": {
+    "chatgpt_plus_12m": {
+      "url": "https://apps.apple.com/vn/app/chatgpt/id6448311069",
+      "title": "ChatGPT Plus · App Store VN",
+      "kind": "BENCHMARK",
+      "currency": "VND",
+      "price": 499000,
+      "unit": "tháng",
+      "quantity": 12,
+      "divisor": 1,
+      "checkedAt": "2026-12-13T19:01:00.000Z",
+      "referenceCapVnd": 5988000,
+      "notes": "So sánh 12 lần trả 499.000đ/tháng theo App Store VN, không phải gói năm chính thức của OpenAI. Hình thức kích hoạt và bảo hành theo điều kiện ghi trên đơn.",
+      "billingSource": "https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus"
+    },
+    "chatgpt_pro500_month": {
       "url": "https://learn.chatgpt.com/docs/pricing",
-      "title": "ChatGPT Pro 500 official monthly benchmark",
+      "title": "ChatGPT Pro 500",
       "kind": "BENCHMARK",
       "currency": "USD",
       "price": 500,
-      "periodMonths": 1,
-      "checkedAt": "2026-11-13T17:00:45.000Z",
-      "referenceCapVnd": 15000000,
-      "notes": "Mốc giá tháng chính hãng, dùng cùng trần quy đổi dự phòng của chính sách CDK; không khẳng định CDK có điều kiện sở hữu/kích hoạt tương đương đăng ký trực tiếp."
+      "unit": "tháng",
+      "quantity": 1,
+      "divisor": 1,
+      "checkedAt": "2026-12-13T19:01:00.000Z",
+      "referenceCapVnd": 13125000,
+      "notes": "Trần thấp hơn giữa giá OpenAI 500 USD/tháng quy đổi và App Store VN 14.199.000đ. Hình thức cấp và bảo hành theo từng sản phẩm.",
+      "localUrl": "https://apps.apple.com/vn/app/chatgpt/id6448311069",
+      "localVnd": 14199000
     },
-    "gemini_ultra20_month_benchmark": {
-      "url": "https://gemini.google/cm/subscriptions/?hl=en-GB",
-      "title": "Google AI Ultra 20x official monthly USD benchmark",
+    "gemini_ultra20_month": {
+      "url": "https://blog.google/products-and-platforms/products/google-one/google-ai-subscriptions/",
+      "title": "Google AI Ultra 20x",
       "kind": "BENCHMARK",
       "currency": "USD",
-      "price": 249.99,
-      "periodMonths": 1,
-      "checkedAt": "2026-11-13T17:00:45.000Z",
-      "referenceCapVnd": 6447242,
-      "calculation": "249.99 USD x dated bank planning rate 25790 VND/USD (existing 2026-11-10 policy rate), rounded down",
-      "notes": "Giá Ultra 20x 249,99 USD/tháng trên trang Google. 20x là cấp quota. Không cam kết bundle, dung lượng, vùng hoặc điều kiện kích hoạt của nguồn tương đương đăng ký trực tiếp."
+      "price": 200,
+      "unit": "tháng",
+      "quantity": 1,
+      "divisor": 1,
+      "checkedAt": "2026-12-13T19:01:00.000Z",
+      "referenceCapVnd": 5250000,
+      "notes": "Google AI Ultra 20x · 200 USD/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
+    },
+    "grok_premium_month": {
+      "url": "https://x.ai/pricing",
+      "title": "Grok Premium",
+      "kind": "BENCHMARK",
+      "currency": "USD",
+      "price": 30,
+      "unit": "tháng",
+      "quantity": 1,
+      "divisor": 1,
+      "checkedAt": "2026-12-13T19:01:00.000Z",
+      "referenceCapVnd": 787500,
+      "notes": "Grok Premium · 30 USD/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực. Đây là mức so sánh thận trọng, không cam kết gói nguồn trùng hạng chính hãng."
     }
   },
   "products": [
@@ -111,14 +129,14 @@
       "enabled": true,
       "markupVnd": 30000,
       "reserveVnd": 0,
-      "referenceId": "chatgpt_plus_month_vn",
-      "referenceCapVnd": 600000,
+      "referenceId": "chatgpt_plus_month",
+      "referenceCapVnd": 499000,
       "termLabel": "1 tháng",
       "durationMonths": 1,
       "warrantyLabel": "Bảo hành theo gói nguồn (BHF). Kiểm tra và kích hoạt CDK ngay sau khi nhận.",
       "accountForm": "CDK + hướng dẫn kích hoạt; khách tự thao tác trên tài khoản đủ điều kiện.",
       "reason": null,
-      "comparisonDisclosure": "Giá bán đã cộng biên lợi nhuận tối thiểu và phí dự phòng, vẫn giữ dưới trần tham chiếu chính hãng."
+      "comparisonDisclosure": "ChatGPT Plus · App Store VN · 499.000 VND/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
     },
     {
       "productKey": "cdkvietnam:3",
@@ -126,16 +144,16 @@
       "deliveryMode": "automatic",
       "category": "AI",
       "enabled": true,
-      "markupVnd": 50000,
+      "markupVnd": 49000,
       "reserveVnd": 0,
-      "referenceId": "chatgpt_plus_month_vn",
-      "referenceCapVnd": 600000,
+      "referenceId": "chatgpt_plus_month",
+      "referenceCapVnd": 499000,
       "termLabel": "1 tháng",
       "durationMonths": 1,
       "warrantyLabel": "Bảo hành theo gói nguồn.",
       "accountForm": "Tài khoản từ kho nguồn; không phải tài khoản chính chủ của khách.",
       "reason": null,
-      "comparisonDisclosure": "Nguồn cấp tài khoản có thể khác đăng ký trực tiếp; giá vẫn thấp hơn trần tham chiếu."
+      "comparisonDisclosure": "ChatGPT Plus · App Store VN · 499.000 VND/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
     },
     {
       "productKey": "cdkvietnam:4",
@@ -145,31 +163,32 @@
       "enabled": true,
       "markupVnd": 30000,
       "reserveVnd": 0,
-      "referenceId": "chatgpt_plus_month_vn",
-      "referenceCapVnd": 600000,
+      "referenceId": "chatgpt_plus_month",
+      "referenceCapVnd": 499000,
       "termLabel": "1 tháng",
       "durationMonths": 1,
       "warrantyLabel": "Bảo hành theo gói nguồn (BHF). Kiểm tra CDK trước khi sử dụng.",
       "accountForm": "CDK iOS + hướng dẫn kích hoạt trên tài khoản đủ điều kiện.",
       "reason": null,
-      "comparisonDisclosure": "Giá bán đã cộng biên lợi nhuận và phí dự phòng, vẫn thấp hơn trần tham chiếu chính hãng."
+      "comparisonDisclosure": "ChatGPT Plus · App Store VN · 499.000 VND/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
     },
     {
       "productKey": "cdkvietnam:6",
       "expectedName": "CDK Claude PRO 1M (IOS) - BH Gói",
       "deliveryMode": "automatic",
       "category": "AI",
-      "enabled": true,
+      "enabled": false,
       "markupVnd": 29000,
       "reserveVnd": 0,
       "referenceId": "claude_pro_month_vn",
-      "referenceCapVnd": 650000,
+      "referenceCapVnd": 599000,
       "termLabel": "1 tháng",
       "durationMonths": 1,
       "warrantyLabel": "Bảo hành theo điều kiện CDK iOS của nguồn; không bảo đảm kích hoạt 100%.",
       "accountForm": "CDK iOS + hướng dẫn Organization ID; khách phải đáp ứng KYC/Team/tuổi tài khoản.",
-      "reason": null,
-      "comparisonDisclosure": "Giá niêm yết mục tiêu 560.000đ; điều kiện KYC, Team và rủi ro Apple phải đọc trước khi mua."
+      "reason": "SUPPLIER_DURATION_UNCONFIRMED",
+      "comparisonDisclosure": "Claude Pro · App Store VN · 599.000 VND/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực.",
+      "reviewNote": "Mã iOS trước đây đã chuyển sang Android. Chờ xác nhận thời hạn và điều kiện kích hoạt mới trước khi bán lại."
     },
     {
       "productKey": "cdkvietnam:8",
@@ -179,14 +198,14 @@
       "enabled": true,
       "markupVnd": 40000,
       "reserveVnd": 0,
-      "referenceId": "chatgpt_plus_month_vn",
-      "referenceCapVnd": 600000,
+      "referenceId": "chatgpt_plus_month",
+      "referenceCapVnd": 499000,
       "termLabel": "1 tháng",
       "durationMonths": 1,
       "warrantyLabel": "Bảo hành theo gói nguồn.",
       "accountForm": "CDK + hướng dẫn kích hoạt; khách tự kiểm tra điều kiện tài khoản.",
       "reason": null,
-      "comparisonDisclosure": "Giá bán đã cộng biên lợi nhuận theo SKU và vẫn dưới trần tham chiếu chính hãng."
+      "comparisonDisclosure": "ChatGPT Plus · App Store VN · 499.000 VND/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
     },
     {
       "productKey": "cdkvietnam:10",
@@ -196,14 +215,14 @@
       "enabled": true,
       "markupVnd": 100000,
       "reserveVnd": 0,
-      "referenceId": "chatgpt_pro100_month_vn",
-      "referenceCapVnd": 3000000,
+      "referenceId": "chatgpt_pro100_month",
+      "referenceCapVnd": 2625000,
       "termLabel": "1 tháng",
       "durationMonths": 1,
       "warrantyLabel": "Bảo hành theo gói nguồn; kiểm tra CDK ngay sau khi nhận.",
       "accountForm": "CDK iOS + hướng dẫn kích hoạt trên tài khoản đủ điều kiện.",
       "reason": null,
-      "comparisonDisclosure": "Giá giữ dưới trần tham chiếu chính hãng sau dự phòng thuế/quy đổi; quyền lợi nguồn có thể khác."
+      "comparisonDisclosure": "Trần thấp hơn giữa giá OpenAI 100 USD/tháng quy đổi và App Store VN 2.849.000đ. Hình thức cấp và bảo hành theo từng sản phẩm."
     },
     {
       "productKey": "cdkvietnam:5",
@@ -213,9 +232,9 @@
       "enabled": true,
       "reason": null,
       "reviewNote": "API nguồn không có description. Chỉ bổ sung thời hạn và hình thức đã được chủ shop xác nhận; không tự suy ra ngoại lệ bảo hành hoặc điều kiện tài khoản.",
-      "markupVnd": 150000,
-      "referenceId": "chatgpt_pro200_month_vn",
-      "referenceCapVnd": 6000000,
+      "markupVnd": 300000,
+      "referenceId": "chatgpt_pro200_month",
+      "referenceCapVnd": 4999000,
       "warrantyLabel": "Bảo hành theo nhãn BH Gói của nguồn; phạm vi và ngoại lệ cần kiểm tra với shop.",
       "accountForm": "CDK Pay Thẻ theo nhãn nguồn; nhận mã và hướng dẫn kích hoạt, kiểm tra điều kiện tài khoản với shop.",
       "reserveVnd": 0,
@@ -223,7 +242,7 @@
       "durationMonths": 1,
       "ownerTermsConfirmedAt": "2026-11-13T17:00:45.000Z",
       "ownerTermsConfirmation": "Chủ shop xác nhận trong yêu cầu: thời hạn 1 tháng cho SKU này.",
-      "comparisonDisclosure": "Mốc giá tháng chính hãng, dùng cùng trần quy đổi dự phòng của chính sách CDK; không khẳng định CDK có điều kiện sở hữu/kích hoạt tương đương đăng ký trực tiếp."
+      "comparisonDisclosure": "Trần thấp hơn giữa giá OpenAI 200 USD/tháng quy đổi và App Store VN 4.999.000đ. Hình thức cấp và bảo hành theo từng sản phẩm."
     },
     {
       "productKey": "cdkvietnam:12",
@@ -231,16 +250,16 @@
       "deliveryMode": "manual",
       "category": "AI",
       "enabled": true,
-      "markupVnd": 50000,
+      "markupVnd": 250000,
       "reserveVnd": 0,
-      "referenceId": "chatgpt_plus_twelve_month_benchmark",
-      "referenceCapVnd": 7200000,
+      "referenceId": "chatgpt_plus_12m",
+      "referenceCapVnd": 5988000,
       "termLabel": "1 năm theo tên gói nguồn",
       "durationMonths": 12,
       "warrantyLabel": "BHF theo nhãn nguồn. API chưa nêu phạm vi/ngoại lệ chi tiết; không tự suy ra bảo hành đủ 12 tháng.",
       "accountForm": "CDK iOS, nguồn giao thủ công. Kiểm tra hướng dẫn và điều kiện tài khoản với shop trước khi đặt.",
       "reason": null,
-      "comparisonDisclosure": "Mốc so sánh là tổng 12 lần trả Plus 20 USD/tháng, không phải gói năm chính thức hay cùng hình thức CDK. Đơn chờ nguồn giao thủ công; BHF giữ nguyên nhãn nguồn, không cam kết phạm vi chưa được cung cấp."
+      "comparisonDisclosure": "So sánh 12 lần trả 499.000đ/tháng theo App Store VN, không phải gói năm chính thức của OpenAI. Hình thức kích hoạt và bảo hành theo điều kiện ghi trên đơn."
     },
     {
       "productKey": "cdkvietnam:14",
@@ -250,9 +269,9 @@
       "enabled": true,
       "reason": null,
       "reviewNote": "API nguồn không có description. Chỉ bổ sung thời hạn và hình thức đã được chủ shop xác nhận; không tự suy ra ngoại lệ bảo hành hoặc điều kiện tài khoản.",
-      "markupVnd": 250000,
-      "referenceId": "chatgpt_pro500_month_vn",
-      "referenceCapVnd": 15000000,
+      "markupVnd": 500000,
+      "referenceId": "chatgpt_pro500_month",
+      "referenceCapVnd": 13125000,
       "warrantyLabel": "Bảo hành theo nhãn BH Gói của nguồn; phạm vi và ngoại lệ cần kiểm tra với shop.",
       "accountForm": "CDK iOS, nguồn giao thủ công; kiểm tra hướng dẫn và điều kiện tài khoản với shop.",
       "reserveVnd": 0,
@@ -260,20 +279,20 @@
       "durationMonths": 1,
       "ownerTermsConfirmedAt": "2026-11-13T17:00:45.000Z",
       "ownerTermsConfirmation": "Chủ shop xác nhận trong yêu cầu: thời hạn 1 tháng cho SKU này.",
-      "comparisonDisclosure": "Mốc giá tháng chính hãng, dùng cùng trần quy đổi dự phòng của chính sách CDK; không khẳng định CDK có điều kiện sở hữu/kích hoạt tương đương đăng ký trực tiếp."
+      "comparisonDisclosure": "Trần thấp hơn giữa giá OpenAI 500 USD/tháng quy đổi và App Store VN 14.199.000đ. Hình thức cấp và bảo hành theo từng sản phẩm."
     },
     {
       "productKey": "cdkvietnam:15",
-      "expectedName": "Nâng cấp Gemini Ultra (20x) BH Gói",
+      "expectedName": "Nâng cấp Gemini Ultra (20x) 1 tháng BH Gói",
       "deliveryMode": "manual",
       "category": "AI",
       "enabled": true,
       "reason": null,
-      "reviewNote": "API nguồn không có description. Chỉ bổ sung thời hạn và hình thức đã được chủ shop xác nhận; không tự suy ra ngoại lệ bảo hành hoặc điều kiện tài khoản.",
+      "reviewNote": "Nguồn đã ghi rõ 1 tháng, giữ nguyên 20x, bảo hành theo gói và xử lý thủ công trên tài khoản khách.",
       "reviewSourceUrl": "https://support.google.com/googleone/answer/16286513?hl=en",
-      "markupVnd": 100000,
-      "referenceId": "gemini_ultra20_month_benchmark",
-      "referenceCapVnd": 6447242,
+      "markupVnd": 250000,
+      "referenceId": "gemini_ultra20_month",
+      "referenceCapVnd": 5250000,
       "warrantyLabel": "Bảo hành theo nhãn BH Gói của nguồn; phạm vi và ngoại lệ cần kiểm tra với shop.",
       "accountForm": "Nâng cấp trên tài khoản chính chủ của khách, shop xác nhận. Nguồn xử lý thủ công; phối hợp riêng trong ticket, không gửi mật khẩu trong kênh công khai.",
       "reserveVnd": 0,
@@ -281,7 +300,7 @@
       "durationMonths": 1,
       "ownerTermsConfirmedAt": "2026-11-13T17:00:45.000Z",
       "ownerTermsConfirmation": "Chủ shop xác nhận trong yêu cầu: thời hạn 1 tháng cho SKU này. Nâng cấp tài khoản chính chủ của khách.",
-      "comparisonDisclosure": "Giá Ultra 20x 249,99 USD/tháng trên trang Google. 20x là cấp quota. Không cam kết bundle, dung lượng, vùng hoặc điều kiện kích hoạt của nguồn tương đương đăng ký trực tiếp."
+      "comparisonDisclosure": "Google AI Ultra 20x · 200 USD/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
     },
     {
       "productKey": "cdkvietnam:16",
@@ -293,15 +312,15 @@
       "warrantyLabel": "KBH (không bảo hành) theo nhãn nguồn.",
       "reviewNote": "API nguồn không có description. Chỉ bổ sung thời hạn và hình thức đã được chủ shop xác nhận; không tự suy ra ngoại lệ bảo hành hoặc điều kiện tài khoản.",
       "markupVnd": 30000,
-      "referenceId": "chatgpt_plus_month_vn",
-      "referenceCapVnd": 600000,
+      "referenceId": "chatgpt_plus_month",
+      "referenceCapVnd": 499000,
       "accountForm": "CDK Android theo nhãn nguồn; nhận mã và hướng dẫn, kiểm tra điều kiện kích hoạt với shop.",
       "reserveVnd": 0,
       "termLabel": "1 tháng",
       "durationMonths": 1,
       "ownerTermsConfirmedAt": "2026-11-13T17:00:45.000Z",
       "ownerTermsConfirmation": "Chủ shop xác nhận trong yêu cầu: thời hạn 1 tháng cho SKU này.",
-      "comparisonDisclosure": "Giá bán tự động giữ dưới trần tham chiếu có dự phòng cho thuế và quy đổi; quyền lợi CDK/nguồn có thể khác đăng ký trực tiếp."
+      "comparisonDisclosure": "ChatGPT Plus · App Store VN · 499.000 VND/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực."
     },
     {
       "productKey": "cdkvietnam:18",
@@ -311,14 +330,23 @@
       "enabled": true,
       "markupVnd": 30000,
       "reserveVnd": 0,
-      "referenceId": "grok_premium_month_benchmark",
-      "referenceCapVnd": 900000,
+      "referenceId": "grok_premium_month",
+      "referenceCapVnd": 787500,
       "termLabel": "1 tháng theo tên gói nguồn",
       "durationMonths": 1,
       "warrantyLabel": "BHF theo nhãn nguồn; API chưa cung cấp phạm vi/ngoại lệ bảo hành chi tiết.",
       "accountForm": "CDK Grok Premium theo nhãn nguồn. Kiểm tra hình thức kích hoạt và điều kiện tài khoản với shop trước khi đặt.",
       "reason": null,
-      "comparisonDisclosure": "Mốc x.ai Premium 30 USD/tháng chỉ là benchmark. CDK nguồn chưa xác nhận cùng gói X Subscription/SuperGrok, quota hay quyền lợi bundle; không cam kết tương đương."
+      "comparisonDisclosure": "Grok Premium · 30 USD/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực. Đây là mức so sánh thận trọng, không cam kết gói nguồn trùng hạng chính hãng."
     }
-  ]
+  ],
+  "reviewRevision": "reference-check-20261214-v1",
+  "fx": {
+    "kind": "DATED_BANK_SELL_RATE",
+    "bank": "Vietcombank",
+    "rateDateLocal": "2026-12-14 01:50:50 Asia/Ho_Chi_Minh",
+    "url": "https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx",
+    "vndPerUsd": 26250,
+    "vndPerEur": 28934.72
+  }
 }

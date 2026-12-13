@@ -49,7 +49,7 @@ vi.mock('../src/services/supplierAutobuyRuntime.js', () => ({ supplierAutobuyRun
   start: state.supplierStart, forProvider: provider => state.supplierRuntimes.get(provider),
 } }));
 vi.mock('../src/services/supplierAutobuyCatalogService.js', () => ({
-  supplierSalesConfigured: state.supplierConfigured, getSupplierOffers: state.supplierOffers,
+  supplierSalesConfigured: state.supplierConfigured, getSupplierOffers: state.supplierOffers, watchSupplierPricing: vi.fn(),
 }));
 vi.mock('../src/services/supplierAutobuyOrderService.js', () => ({ startSupplierAutobuyWorker: state.supplierWorker }));
 vi.mock('../src/services/shopRelaunchReleaseService.js', () => ({ runShopRelaunchRelease: vi.fn() }));

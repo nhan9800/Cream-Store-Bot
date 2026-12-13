@@ -8,7 +8,7 @@ vi.mock('../src/config.js', () => ({ config: {} }));
 import { createSupplierAutobuyCatalog, priceSupplierProduct } from '../src/services/supplierAutobuyCatalogService.js';
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
-const policy = read('../src/data/supplierAutobuyPricingPolicy.json');
+const policy = read('./fixtures/pricing-dopermind-20261115.json');
 const previous = read('./fixtures/dopermind-approved-20261114.json');
 const audit = read('./fixtures/dopermind-new-metadata-20261115.json');
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
