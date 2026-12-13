@@ -102,6 +102,14 @@ beforeAll(async () => {
     months: 12,
     amount: 320_000,
   });
+  insertOrder({
+    code: 'CN_SPOTIFY_SHORT_01',
+    channel: 'spotify-short',
+    product: '<:S_:1208731645339762738> spo3m',
+    customerId: '123456789012345678',
+    months: 3,
+    amount: 100_000,
+  });
 });
 
 afterAll(() => {
@@ -161,7 +169,14 @@ describe('Order link service', () => {
     }).serviceFamily).toBe('SPOTIFY');
   });
 
-  test('autofills Spotify member fields from the linked order', () => {
+  test('recognizes Spotify SKU labels with custom emojis and autofills the matching Family member', () => {
+    expect(orderLinks.resolveOrderLink('CN_SPOTIFY_SHORT_01', {
+      expectedService: 'SPOTIFY',
+      guildId: 'TEST_GUILD',
+    })).toMatchObject({ serviceFamily: 'SPOTIFY', serviceType: 'other', durationMonths: 3 });
+    expect(orderService.detectServiceType('<a:music:123456789012345678> SPO12M')).toBe('spotify');
+    expect(orderLinks.detectLinkedOrderService('CapCut Pro spo3m')).toBe('OTHER');
+    expect(orderLinks.detectLinkedOrderService('<:spo3m:1208731645339762738>')).toBe('OTHER');
     const family = spotify.createSpotifyFamily({
       guildId: 'TEST_GUILD',
       name: 'Spotify Test Family',
@@ -172,10 +187,10 @@ describe('Order link service', () => {
     });
     const member = spotify.createSpotifyFamilyMember(family.id, {
       spotifyUsername: 'student-profile',
-      relatedOrderCode: 'cn_spotify_01',
+      relatedOrderCode: 'cn_spotify_short_01',
     });
     expect(member).toMatchObject({
-      relatedOrderCode: 'CN_SPOTIFY_01',
+      relatedOrderCode: 'CN_SPOTIFY_SHORT_01',
       spotifyEmail: 'spotify@gmail.com',
       customerName: 'discord.customer',
       discordId: '123456789012345678',
