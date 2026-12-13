@@ -37,7 +37,7 @@ import { startCoreEmojiMaintenance, getCoreEmojiPackStatus } from './services/co
 import { refreshBotInterfaces } from './services/botInterfaceRefreshService.js';
 import { pauseAutomaticMarketing } from './services/marketingPauseService.js';
 import { supplierAutobuyRuntime } from './services/supplierAutobuyRuntime.js';
-import { getSupplierOffers, supplierSalesConfigured } from './services/supplierAutobuyCatalogService.js';
+import { getSupplierOffers, supplierSalesConfigured, watchSupplierPricing } from './services/supplierAutobuyCatalogService.js';
 import { startSupplierAutobuyWorker } from './services/supplierAutobuyOrderService.js';
 import { ensureSupplierAutobuyChannel } from './services/supplierAutobuyPanelService.js';
 import { repairSupplierTicketOrderNotices, startSupplierTicketNoticeMaintenance } from './services/supplierAutobuyTicketNoticeService.js';
@@ -173,6 +173,7 @@ export async function buildClient() {
       try {
         if (supplierSalesConfigured(process.env, config.guildId, provider)) {
           const catalog = await getSupplierOffers({ provider });
+          watchSupplierPricing(provider);
           if (provider === 'dopermind') runDopermindCatalogReview(readyClient, {
             guildId: config.guildId, envFile: process.env.ENV_FILE,
           });

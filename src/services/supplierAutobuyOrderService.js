@@ -401,7 +401,7 @@ export function createSupplierAutobuyOrderService({
         || !Number.isFinite(Date.parse(current.lease_until)) || Date.parse(current.lease_until) <= Date.parse(at)) {
         return { handled: true, delivered: false, status: 'LEASE_LOST' };
       }
-      const immutable = ['provider', 'guild_id', 'customer_id', 'quote_id', 'product_key', 'quantity',
+      const immutable = ['provider', 'guild_id', 'customer_id', 'quote_id', 'product_key', 'product_name', 'quantity',
         'sale_amount', 'max_unit_cost', 'request_id', 'request_json', 'request_hash', 'supplier_order_code'];
       if (current.encrypted_payload || immutable.some(field => current[field] !== initial[field])) return pending('REVIEW', 'REQUEST_INTEGRITY_FAILED');
       try { assertSource(current, initial.provider); }
@@ -459,6 +459,9 @@ export function createSupplierAutobuyOrderService({
           // same-ID replay can therefore be the first actual purchase; retain the
           // cost ceiling even when this delays an older receipt's reconciliation.
           if (!product) return pending(reconcile ? 'REVIEW' : 'WAITING_STOCK', 'PRODUCT_UNAVAILABLE', 5);
+          // Supplier IDs can be reused for a different activation platform while
+          // a paid order waits for stock or funding. Never substitute that SKU.
+          if (product.name !== initial.product_name) return pending('REVIEW', 'SOURCE_CHANGED');
           if (product.locked === true) return pending('REVIEW', 'PRODUCT_LOCKED');
           if (product.priceVnd > initial.max_unit_cost || !integer(product.priceVnd, 1)) return pending('REVIEW', 'PRICE_CHANGED');
           if (!reconcile) {

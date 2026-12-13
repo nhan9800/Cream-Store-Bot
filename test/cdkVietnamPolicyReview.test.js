@@ -5,7 +5,7 @@ vi.mock('../src/database/db.js', () => ({ db: {} }));
 vi.mock('../src/config.js', () => ({ config: {} }));
 import { priceSupplierProduct } from '../src/services/supplierAutobuyCatalogService.js';
 
-const policy = JSON.parse(readFileSync(new URL('../src/data/cdkVietnamAutobuyPricingPolicy.json', import.meta.url), 'utf8'));
+const policy = JSON.parse(readFileSync(new URL('./fixtures/pricing-cdk-20261114.json', import.meta.url), 'utf8'));
 const nowMs = Date.parse(policy.checkedAt) + 60_000;
 const entry = id => policy.products.find(product => product.productKey === `cdkvietnam:${id}`);
 const source = (id, cost) => ({ productKey: entry(id).productKey, name: entry(id).expectedName,

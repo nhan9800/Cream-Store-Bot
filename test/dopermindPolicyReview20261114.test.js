@@ -6,7 +6,7 @@ vi.mock('../src/database/db.js', () => ({ db: {} }));
 vi.mock('../src/config.js', () => ({ config: {} }));
 import { createSupplierAutobuyCatalog, priceSupplierProduct } from '../src/services/supplierAutobuyCatalogService.js';
 
-const policy = JSON.parse(readFileSync(new URL('../src/data/supplierAutobuyPricingPolicy.json', import.meta.url), 'utf8'));
+const policy = JSON.parse(readFileSync(new URL('./fixtures/pricing-dopermind-20261115.json', import.meta.url), 'utf8'));
 // Frozen approved baseline from the pre-expansion manifest. Do not generate it
 // from the current policy: pending orders can outlive a quote's display TTL.
 const previous = JSON.parse(readFileSync(new URL('./fixtures/dopermind-approved-20261110.json', import.meta.url), 'utf8'));

@@ -74,7 +74,10 @@ export function priceSupplierProduct(product, policy, manifest, { nowMs = Date.n
   const maxAge = Number(manifest.referenceMaxAgeDays || 30) * 86400000;
   if (!Number.isFinite(checked) || checked > nowMs + 300000 || !Number.isFinite(maxAge)
     || maxAge < 86400000 || maxAge > 90 * 86400000 || nowMs - checked >= maxAge) return reject('REFERENCE_STALE');
+  // A SKU may tighten the verified ceiling, never raise it.
   const cap = policy.referenceCapVnd ?? reference.referenceCapVnd;
+  if (reference.referenceCapVnd != null
+    && (!integer(reference.referenceCapVnd, 1) || cap > reference.referenceCapVnd)) return reject('INVALID_PRICING_POLICY');
   const defaults = manifest.pricingDefaults || {};
   const bps = defaults.feeReserveBps;
   const minimum = defaults.minProfitVnd;
@@ -199,7 +202,14 @@ export function createSupplierAutobuyCatalog({
       lockedCount: products.filter(product => product.locked === true).length,
       manualDeliveryCount: products.filter(product => product.delivery === 'manual').length,
       policyCount: policies.size, blockedReasons };
-    readModel = { sourceRevision, overrideSignature: overrides.signature, builtAt: nowMs,
+    const maxAge = Number(policy.referenceMaxAgeDays || 30) * 86400000;
+    let nextExpiry = Infinity;
+    for (const offer of offers) {
+      if (!offer.available) continue;
+      const ref = policy.references[policies.get(offer.productKey).referenceId];
+      nextExpiry = Math.min(nextExpiry, dateMs(ref.checkedAt) + maxAge);
+    }
+    readModel = { sourceRevision, overrideSignature: overrides.signature, builtAt: nowMs, overrides, nextExpiry,
       validUntil: nextReferenceBoundary(nowMs), offers: offers.map(offer => Object.freeze(offer)) };
     return readModel;
   }
@@ -252,10 +262,20 @@ export function createSupplierAutobuyCatalog({
     readModel = null;
     return { productKey, priceVnd, revision };
   }
-  function getHealth() { return Object.freeze({ enabled: Boolean(enabled()), status, reviewedCount, availableCount,
-    checkedAt: checkedAtMs ? new Date(checkedAtMs).toISOString() : null, pricingVersion: policy.version,
-    reviewRevision: typeof policy.reviewRevision === 'string' ? policy.reviewRevision : null,
-    ...coverage, blockedReasons: Object.freeze({ ...coverage.blockedReasons }) }); }
+  function getHealth() {
+    // Age the last snapshot even when no customer has opened the catalog.
+    // Never contact a provider or read the database from a health request.
+    const model = readModel && currentReadModel(readModel.overrides);
+    const expiry = model?.nextExpiry;
+    const pricingStatus = status !== 'READY' || !model ? 'NOT_READY'
+      : availableCount === 0 ? 'NO_OFFERS'
+        : expiry <= now() + 7 * 86400000 ? 'EXPIRING' : 'READY';
+    return Object.freeze({ enabled: Boolean(enabled()), status, reviewedCount, availableCount,
+      pricingStatus, nextReferenceExpiry: Number.isFinite(expiry) ? new Date(expiry).toISOString() : null,
+      checkedAt: checkedAtMs ? new Date(checkedAtMs).toISOString() : null, pricingVersion: policy.version,
+      reviewRevision: typeof policy.reviewRevision === 'string' ? policy.reviewRevision : null,
+      ...coverage, blockedReasons: Object.freeze({ ...coverage.blockedReasons }) });
+  }
   // Operator-only cached source metadata. Never include this in public health.
   // Suggestions do not approve products, expose raw costs or mutate pricing.
   // This read does not refresh the supplier, read credentials or mutate DB.
@@ -301,6 +321,22 @@ export function getSupplierCatalogHealth(provider = activeProvider()) {
   if (!catalogs.has(provider)) return { provider, enabled: supplierSalesConfigured(process.env, config.guildId, provider), status: 'NOT_STARTED', reviewedCount: 0, availableCount: 0, checkedAt: null };
   return { ...catalogs.get(provider).getHealth(), provider };
 }
+// Once per state change in the hosting console, never a Discord message.
+export function watchSupplierPricing(provider, read = getSupplierCatalogHealth, warn = console.warn) {
+  let previous = '';
+  const inspect = () => {
+    const { pricingStatus, nextReferenceExpiry, availableCount } = read(provider);
+    if (pricingStatus !== previous && ['EXPIRING', 'NO_OFFERS'].includes(pricingStatus)) {
+      warn('[SUPPLIER-PRICING]', { provider, pricingStatus, nextReferenceExpiry, availableCount });
+    }
+    previous = pricingStatus;
+  };
+  inspect();
+  const timer = setInterval(inspect, 60 * 60 * 1000);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 export function getSupplierCatalogReviewSnapshot(provider = activeProvider()) {
   if (!isSupplierProvider(provider)) fail('INVALID_PROVIDER');
   return { provider, ...(catalogs.has(provider) ? catalogs.get(provider).getReviewSnapshot() : { status: 'NOT_STARTED', products: [] }) };

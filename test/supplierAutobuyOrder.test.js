@@ -258,6 +258,7 @@ describe('durable supplier checkout and ownership', () => {
     const t = setup();
     const sourceName = '**@everyone** <@&123456789012345678> [Offer](https://supplier.invalid) `secret`\n# notice';
     t.getQuote.mockImplementation(async (key, quantity) => ({ ...t.quote(key, quantity), productName: sourceName }));
+    t.provider.getStock.mockResolvedValue([{ productKey: PRODUCT, name: sourceName, priceVnd: 42000, stock: 1 }]);
     const o = await t.create();
     expect(o.product_name).toBe('\\[AutoBuy\\] \\*\\*＠everyone\\*\\* ‹＠&123456789012345678› \\[Offer\\]\\(https:\u200b//supplier.invalid\\) \\`secret\\` \\# notice');
     expect(o.product_name).not.toMatch(/@everyone|<@|\n|https:\/\//);
@@ -495,7 +496,7 @@ describe('paid-only supplier fulfillment and recovery', () => {
     await Promise.resolve(); await Promise.resolve();
     const otherProcess = createSupplierAutobuyOrderService(t.settings);
     expect((await otherProcess.fulfillSupplierOrder({}, o.order_code)).status).toBe('BUSY');
-    release([{ productKey: PRODUCT, priceVnd: 42000, stock: 2, unlimited: false }]);
+    release([{ productKey: PRODUCT, name: 'Subscription 1 tháng', priceVnd: 42000, stock: 2, unlimited: false }]);
     await first; expect(t.provider.createOrder).toHaveBeenCalledTimes(1);
   });
   it.each(['getStock', 'getBalance'].flatMap(stage => [
@@ -611,9 +612,18 @@ describe('paid-only supplier fulfillment and recovery', () => {
     expect(t.sendDelivery).not.toHaveBeenCalled(); expect(t.markOrderCompleted).not.toHaveBeenCalled();
     expect(() => t.service.getSupplierDeliveryForCustomer({ ...t.context, orderCode: o.order_code })).toThrow();
   });
+  it('holds paid orders if the same source key now describes another product', async () => {
+    const t = setup(); const o = await t.create(); t.pay(o.order_code);
+    t.provider.getStock.mockResolvedValue([{ productKey: PRODUCT, name: 'Changed platform', priceVnd: 41000, stock: 20 }]);
+    expect((await t.service.fulfillSupplierOrder({}, o.order_code)).status).toBe('REVIEW');
+    expect(t.intent(o.order_code)).toMatchObject({ last_error: 'SOURCE_CHANGED', attempts: 0 });
+    expect(t.provider.getBalance).not.toHaveBeenCalled();
+    expect(t.provider.createOrder).not.toHaveBeenCalled();
+    expect(t.sendDelivery).not.toHaveBeenCalled();
+  });
   it('holds out-of-stock before sending a purchase and never regenerates its intent', async () => {
     const t = setup(); const o = await t.create(); t.pay(o.order_code); const id = t.intent(o.order_code).request_id;
-    t.provider.getStock.mockResolvedValue([{ productKey: PRODUCT, priceVnd: 42000, stock: 0, unlimited: false }]);
+    t.provider.getStock.mockResolvedValue([{ productKey: PRODUCT, name: 'Subscription 1 tháng', priceVnd: 42000, stock: 0, unlimited: false }]);
     expect((await t.service.fulfillSupplierOrder({}, o.order_code)).status).toBe('WAITING_STOCK');
     expect(t.provider.getBalance).not.toHaveBeenCalled(); expect(t.provider.createOrder).not.toHaveBeenCalled();
     expect(t.intent(o.order_code).request_id).toBe(id);
