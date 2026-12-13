@@ -21,6 +21,10 @@ export function isSpotifyProductName(value) {
   if (!normalized) return false;
   if (normalized.includes('spotify')) return true;
 
+  // Legacy order SKUs such as "spo3m" may have a Discord custom emoji.
+  const withoutEmoji = normalized.replace(/<a?:[a-z0-9_]+:\d+>/g, ' ').trim();
+  if (/^spo\s*[1-9]\d?m$/.test(withoutEmoji)) return true;
+
   // Legacy/obfuscated labels: "Sờ Pót Ti Fy", including punctuation or
   // slightly different whitespace between the phonetic syllables.
   if (/(?:^|\s)(?:so\s+)?pot\s+ti\s+fy(?:$|\s)/.test(normalized)) return true;
