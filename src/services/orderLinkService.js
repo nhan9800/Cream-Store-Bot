@@ -142,30 +142,49 @@ function serializeOrderLink(row, { includeCredentials = false } = {}) {
   };
 }
 
+// Only share the optional name lookup, never orders, credentials or permissions.
+const nameLookups = new WeakMap();
+function lookupCustomerName(client, guild, discordId) {
+  if (!nameLookups.has(client)) nameLookups.set(client, new Map());
+  const pending = nameLookups.get(client);
+  const key = [guild?.id || 'user', discordId].join(':');
+  if (pending.has(key)) return pending.get(key);
+  let timer;
+  const profile = Promise.resolve().then(async () => {
+    const member = await guild?.members?.fetch?.(discordId).catch(() => null);
+    if (pending.get(key) !== lookup) return null; // Already timed out, do not start another request.
+    if (member?.displayName) return member.displayName;
+    const user = member?.user || await client.users?.fetch?.(discordId);
+    return user?.globalName || user?.username;
+  }).catch(() => null);
+  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), 800); });
+  const lookup = Promise.race([profile, timeout]).finally(() => {
+    clearTimeout(timer);
+    pending.delete(key);
+  });
+  pending.set(key, lookup);
+  return lookup;
+}
+
 export async function hydrateOrderDiscordCustomer(client, order) {
   const discordId = clean(order?.discordId, 30);
   if (!client || !order || !/^\d{15,22}$/.test(discordId || '')) return order;
+  if (!isGeneratedDiscordName(order.customerName, discordId)) return order;
 
-  let member = null;
-  if (/^\d{15,22}$/.test(String(order.guildId || ''))) {
-    const guild = client.guilds?.cache?.get(String(order.guildId))
-      || await client.guilds?.fetch?.(String(order.guildId)).catch(() => null);
-    member = guild?.members?.cache?.get(discordId)
-      || await guild?.members?.fetch?.(discordId).catch(() => null);
-  }
-
-  const user = member?.user
-    || client.users?.cache?.get(discordId)
-    || await client.users?.fetch?.(discordId).catch(() => null);
-  const resolvedName = clean(member?.displayName || user?.globalName || user?.username, 160);
+  const guild = client.guilds?.cache?.get(String(order.guildId));
+  const member = guild?.members?.cache?.get(discordId);
+  const user = member?.user || client.users?.cache?.get(discordId);
+  const resolvedName = clean(member?.displayName || user?.globalName || user?.username
+    || await lookupCustomerName(client, guild, discordId), 160);
   if (!resolvedName) return order;
 
   if (resolvedName !== order.customerName) {
     db.prepare(`
       UPDATE orders
       SET customer_name = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(resolvedName, order.orderId);
+      WHERE id = ? AND customer_id = ? AND (customer_name IS NULL OR TRIM(customer_name) = ''
+        OR customer_name = ? OR customer_name = ?)
+    `).run(resolvedName, order.orderId, order.customerId, order.customerName, discordId);
   }
   return { ...order, customerName: resolvedName };
 }

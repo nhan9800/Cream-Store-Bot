@@ -6,6 +6,7 @@ import {
 import { db } from '../database/db.js';
 import { config } from '../config.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
+import { isInternationalGuild } from '../utils/locale.js';
 import { withOwnerMessageEdit } from '../utils/manualAnnouncementWrite.js';
 import { membershipTierForSpend } from '../config/membershipProgram.js';
 import { STORE_SERVICE_FORUM, serviceMessageTarget } from '../config/storeServiceForum202611.js';
@@ -72,6 +73,9 @@ export async function findLeaderboardChannel(guild, client) {
     return item.type === ChannelType.GuildText && item.guildId === guild.id
       && ['bang-vinh-danh', 'vinh-danh', 'hall-of-fame'].includes(name);
   });
+  // Booking can run without the old commerce leaderboard. If a configured
+  // channel reappears the next pass will discover it from the guild cache.
+  if (!channel && isInternationalGuild(guild.id)) return null;
   if (!channel) throw failure('LEADERBOARD_TARGET_MISSING');
   return channel;
 }
@@ -210,6 +214,11 @@ export function createVinhDanhService({ database = db, now = () => new Date(), g
       const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId);
       if (guild?.id !== guildId || guild.client?.user?.id !== client.user.id) throw failure('LEADERBOARD_GUILD_MISMATCH');
       const channel = await findLeaderboardChannel(guild, client);
+      if (!channel) {
+        current = { status: 'NOT_CONFIGURED', checkedAt, period: bounds.label };
+        health.set(client, current);
+        return { ...current };
+      }
       if (channel.archived) {
         if (typeof channel.setArchived !== 'function') throw failure('LEADERBOARD_THREAD_ARCHIVED');
         await channel.setArchived(false, 'Cập nhật bảng xếp hạng tháng');

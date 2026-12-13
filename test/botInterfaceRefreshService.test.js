@@ -30,6 +30,7 @@ describe('bot interface refresh orchestration', () => {
     expect(getBotInterfaceRefreshStatus(client)).toEqual({ status: 'retry_required' });
     await refreshBotInterfaces(client);
     expect(mocks.price.mock.calls[1][1].force).toBe(false);
+    expect(mocks.panel).toHaveBeenCalledOnce();
     expect(getBotInterfaceRefreshStatus(client).status).toBe('ready');
   });
   it('forces the first refresh when all icons were reused instead of created and records only actual UI results', async () => {

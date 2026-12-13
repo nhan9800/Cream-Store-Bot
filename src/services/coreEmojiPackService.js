@@ -75,18 +75,34 @@ export function syncCoreEmojiPack(client,{guildId=config.guildId}={}) {
 export function startCoreEmojiMaintenance(client,{afterSync = async () => {},guildId=config.guildId} = {}) {
   const state = stateFor(client);
   if (state.timer) return state.maintenancePromise || state.promise || Promise.resolve(getCoreEmojiPackStatus(client));
+  let refreshFailures = 0;
+  let retryAt = 0;
   const tick = async () => {
     try {
       const priorCreated = state.created;
       const wasReady = state.readyAt;
       await syncCoreEmojiPack(client,{guildId});
-      if (!wasReady || state.created !== priorCreated) state.refreshPending=true;
-      if (state.refreshPending) {
+      if (!wasReady || state.created !== priorCreated) {
+        state.refreshPending = true;
+        retryAt = refreshFailures = 0;
+      }
+      if (state.refreshPending && Date.now() >= retryAt) {
         await afterSync(client);
         state.refreshPending=false;
+        state.refreshIssue=null;
+        retryAt = refreshFailures = 0;
+      } else if (state.refreshPending) {
+        state.lastError='CORE_UI_REFRESH_FAILED';
       }
-    } catch {
-      if (state.status==='ready' && state.refreshPending) state.lastError='CORE_UI_REFRESH_FAILED';
+    } catch (error) {
+      if (state.status==='ready' && state.refreshPending) {
+        state.lastError='CORE_UI_REFRESH_FAILED';
+        // Expose only known stages. Keep checking icon inventory while a
+        // persistent channel/permission issue backs off to 15 minutes.
+        const issue = error?.refreshIssue;
+        state.refreshIssue = typeof issue === 'string' && /^(HISTORY|PRICE_BOARD|MEMBERSHIP|BOOST_(\d{3,6}|PANEL|GUILD_NOT_FOUND|CHANNEL_NOT_FOUND|MESSAGE_NOT_FOUND|MESSAGE_NOT_OWNED|THREAD_UNAVAILABLE))$/.test(issue) ? issue : 'UNKNOWN';
+        retryAt = Date.now() + 60_000 * Math.min(15, 2 ** Math.min(4, refreshFailures++));
+      }
       console.warn(`[CORE-EMOJI] retry_required code=${state.lastError}`);
     } finally {
       state.maintenancePromise=null;

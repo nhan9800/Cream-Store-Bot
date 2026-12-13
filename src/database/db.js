@@ -890,6 +890,7 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_tickets_auto_close ON tickets (auto_close_at, status);
     CREATE INDEX IF NOT EXISTS idx_orders_guild_customer_status ON orders (guild_id, customer_id, status);
     CREATE INDEX IF NOT EXISTS idx_orders_payment_status ON orders (payment_status, status);
+    CREATE INDEX IF NOT EXISTS idx_orders_link_code ON orders (UPPER(TRIM(order_code)));
     CREATE INDEX IF NOT EXISTS idx_orders_feedback_due_at ON orders (feedback_due_at);
     CREATE INDEX IF NOT EXISTS idx_orders_payment_code ON orders (payment_code);
     CREATE INDEX IF NOT EXISTS idx_orders_payos_order_code ON orders (payos_order_code);
@@ -1132,6 +1133,8 @@ export function initDatabase() {
       ON spotify_families (guild_id, status, next_renewal_at, snoozed_until);
     CREATE INDEX IF NOT EXISTS idx_spotify_family_members_family
       ON spotify_family_members (family_id, status, joined_at);
+    CREATE INDEX IF NOT EXISTS idx_spotify_link_code ON spotify_family_members (UPPER(related_order_code));
+    CREATE INDEX IF NOT EXISTS idx_youtube_link_code ON youtube_memberships (UPPER(related_order_code));
   `);
 
   ensureColumn('guild_settings', 'warranty_category_id', 'TEXT');

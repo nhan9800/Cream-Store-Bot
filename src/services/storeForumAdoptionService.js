@@ -40,7 +40,8 @@ export async function adoptStoreForums(client) {
   const price = await guild.channels.fetch(STORE_FORUMS.priceForumId);
   const boost = await guild.channels.fetch(boostId);
   if (price?.type !== ChannelType.GuildForum || boost?.parentId !== STORE_FORUMS.guideForumId) throw new Error('Forum migration targets have not been verified.');
-  if (current?.price_list_channel_id !== price.id || current?.boost_panel_channel_id !== boost.id) {
+  if (current && (current.price_list_channel_id !== price.id || current.boost_panel_channel_id !== boost.id
+      || current.boost_panel_message_id !== boost.id)) {
     upsertGuildConfig({ guild_id: guild.id, price_list_channel_id: price.id,
       boost_panel_channel_id: boost.id, boost_panel_message_id: boost.id });
   }

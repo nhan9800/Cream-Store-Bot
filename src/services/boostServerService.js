@@ -9,6 +9,7 @@ import {
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ChannelType,
   ContainerBuilder,
   TextDisplayBuilder,
   MediaGalleryBuilder,
@@ -747,17 +748,31 @@ export async function refreshBoostPanel(client, guildId) {
   if (!guild) return { status: 'guild_not_found' };
 
   const channel = await guild.channels.fetch(channelId).catch(() => null);
-  if (!channel) return { status: 'channel_not_found' };
+  if (!channel || channel.guildId !== guildId) return { status: 'channel_not_found' };
 
   const msg = await channel.messages.fetch(messageId).catch(() => null);
   if (!msg) return { status: 'message_not_found' };
-  if (msg.author?.id !== client.user?.id) return { status: 'message_not_owned' };
+  if (!client.user?.id || msg.author?.id !== client.user.id || msg.channelId !== channel.id) {
+    return { status: 'message_not_owned' };
+  }
 
   const payload = buildBoostPanelPayload(guildId);
 
   try {
+    if (channel.archived) {
+      // Only the bot's own, verified guide starter may be reopened. Never
+      // reopen a moderator-locked thread or create a replacement message.
+      if (channel.locked || channel.type !== ChannelType.PublicThread
+        || guildId !== STORE_FORUMS.guildId || channel.parentId !== STORE_FORUMS.guideForumId
+        || channel.id !== STORE_FORUMS.guidePosts.boost || msg.id !== channel.id
+        || channel.ownerId !== client.user.id) return { status: 'thread_unavailable' };
+      await channel.setArchived(false, 'Đồng bộ bảng Boost của Cenar');
+    }
     await msg.edit({ ...payload, embeds: [], content: null });
-    if (mayRecoverStoreOnePanel) {
+    // A verified forum starter can be refreshed before setup. Do not insert
+    // incomplete ticket settings after an already successful Discord edit.
+    const recoveredConfig = Boolean(mayRecoverStoreOnePanel && cfg);
+    if (recoveredConfig) {
       upsertGuildConfig({
         guild_id: guildId,
         boost_panel_channel_id: channel.id,
@@ -769,11 +784,12 @@ export async function refreshBoostPanel(client, guildId) {
       status: 'updated',
       channelId: channel.id,
       messageId: msg.id,
-      recoveredConfig: mayRecoverStoreOnePanel,
+      recoveredConfig,
     };
   } catch (error) {
-    console.error('[BOOST PANEL] Lỗi refresh:', error.message);
-    return { status: 'error', error: error.message };
+    const code = /^\d{3,6}$/.test(String(error?.code)) ? String(error.code) : 'UPDATE_FAILED';
+    console.error('[BOOST PANEL] Lỗi refresh:', code);
+    return { status: 'error', error: code };
   }
 }
 

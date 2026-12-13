@@ -18,6 +18,7 @@ export async function execute(interaction) {
   const adminPost = sub === 'dang-len-kenh';
   const isMonth = adminPost ? interaction.options.getString('loai') === 'month' : sub === 'thang-nay';
   const E = createEmojiResolver(interaction.guildId);
+  const missingChannel = () => interaction.editReply(E('status_info') + ' Máy chủ này chưa có kênh vinh danh. Bạn vẫn có thể xem bằng /vinh-danh thang-nay.');
   // Acknowledge before member/Discord fetches so a slow request cannot expire.
   await interaction.deferReply({ ephemeral: adminPost });
   try {
@@ -28,10 +29,12 @@ export async function execute(interaction) {
       if (!hasAdmin) return interaction.editReply(`${E('status_cross')} Chỉ Admin mới có thể đăng bảng vinh danh.`);
       if (isMonth) {
         const result = await runAutoVinhDanh(interaction.client);
+        if (result.status === 'NOT_CONFIGURED') return missingChannel();
         if (!['READY', 'PENDING'].includes(result.status)) {
           return interaction.editReply(`${E('status_warn')} Chưa cập nhật được bảng vinh danh. Bot sẽ thử lại tự động; vui lòng kiểm tra quyền xem/gửi/sửa tin nhắn của bot.`);
         }
         const channel = await findLeaderboardChannel(interaction.guild, interaction.client);
+        if (!channel) return missingChannel();
         return interaction.editReply(`${E('status_check')} Đã cập nhật bảng tháng ${result.period} vào <#${channel.id}>.${result.status === 'PENDING' ? ' Bản chốt tháng trước đang chờ xác nhận.' : ''}`);
       }
     }
@@ -46,6 +49,7 @@ export async function execute(interaction) {
     const payload = buildLeaderboardV2(title, subtitle, rows, interaction.guildId);
     if (!adminPost) return interaction.editReply(payload);
     const channel = await findLeaderboardChannel(interaction.guild, interaction.client);
+    if (!channel) return missingChannel();
     if (channel.archived) await channel.setArchived(false, 'Đăng bảng vinh danh theo lệnh quản trị');
     await channel.send(payload);
     return interaction.editReply(`${E('status_check')} Đã đăng bảng vinh danh vào <#${channel.id}>!`);

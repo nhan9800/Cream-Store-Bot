@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { MessageFlags } from 'discord.js';
+import { ChannelType, MessageFlags } from 'discord.js';
+import { STORE_FORUMS } from '../src/config/storeForums202611.js';
 
 vi.hoisted(() => Object.assign(process.env, {
   ENV_FILE: '.env.boost-presentation-not-present',
@@ -15,7 +16,7 @@ vi.mock('../src/utils/emojiHelper.js', () => {
 import { db, initDatabase } from '../src/database/db.js';
 import {
   buildBoostLogPayload, buildBoostOrderDetailEmbed, buildBoostOrderDetailPayload,
-  buildBoostLiveStatusPayload, buildBoostPanelPayload, createBoostPaymentPayload,
+  buildBoostLiveStatusPayload, buildBoostPanelPayload, createBoostPaymentPayload, refreshBoostPanel,
 } from '../src/services/boostServerService.js';
 import { buildHistoricalBoostLogPayload } from '../src/services/boostPresentationService.js';
 
@@ -43,6 +44,31 @@ const text = (payload) => components(payload).filter((item) => item.type === 10)
 const ids = (payload) => components(payload).filter((item) => item.custom_id).map((item) => item.custom_id);
 
 describe('Boost readable Components V2 presentation', () => {
+  it('only reopens its verified unlocked Boost guide starter, never sends a replacement', async () => {
+    const id = STORE_FORUMS.guidePosts.boost;
+    const user = { id: 'bot' };
+    const msg = {id, channelId: id, author:user, edit:vi.fn()};
+    const channel = {
+      id, guildId:STORE_FORUMS.guildId, parentId:STORE_FORUMS.guideForumId,
+      type:ChannelType.PublicThread, archived:true, locked:true, ownerId:user.id,
+      messages:{fetch:vi.fn(async () => msg)}, send:vi.fn(), setArchived:vi.fn(),
+    };
+    const guild = { channels: { fetch:vi.fn(async () => channel) } };
+    const client = { user, guilds:{ cache:new Map([[channel.guildId,guild]]) } };
+    const refresh = () => refreshBoostPanel(client, channel.guildId);
+    expect((await refresh()).status).toBe('thread_unavailable');
+    channel.locked = false;
+    msg.author = {id:'other'};
+    expect((await refresh()).status).toBe('message_not_owned');
+    expect(channel.setArchived).not.toHaveBeenCalled();
+    expect(msg.edit).not.toHaveBeenCalled();
+    msg.author = user;
+    expect(await refresh()).toMatchObject({status:'updated', recoveredConfig:false});
+    expect(db.prepare('SELECT 1 FROM guild_settings WHERE guild_id=?').get(channel.guildId)).toBeUndefined();
+    expect(channel.setArchived).toHaveBeenCalledWith(false, expect.any(String));
+    expect(msg.edit).toHaveBeenCalledOnce();
+    expect(channel.send).not.toHaveBeenCalled();
+  });
   it('separates payment from service status without claiming an unpaid order is active', () => {
     const unpaid = buildBoostOrderDetailPayload(order);
     expect(text(unpaid)).toContain('Chờ thanh toán');

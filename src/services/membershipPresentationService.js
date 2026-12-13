@@ -117,6 +117,7 @@ export async function refreshMembershipPresentation(client,{guildId=config.guild
         ? await guild.channels.fetch(STORE_SERVICE_FORUM.posts.membership)
         : channels.get(ledger.channelId) || channels.find(item=>item.type===ChannelType.GuildText && /^(?:đặc-quyền-thành-viên|dac-quyen|đặc-quyền-role)$/i.test(item.name));
       if (forumTarget) {
+        if (!channel) throw new Error('MEMBERSHIP_GUIDE_MISSING');
         ledger.channelId = channel.id;
         ledger.messageId = channel.id;
       }
@@ -134,6 +135,14 @@ export async function refreshMembershipPresentation(client,{guildId=config.guild
         message=recent.find(item=>item.author.id===client.user.id && item.flags.has(MessageFlags.IsComponentsV2) && JSON.stringify(item.components).includes('CENAR CIRCLE'));
       }
       const payload=buildMembershipBenefitsPayload(client,guild.id);
+      if (forumTarget && !message) throw new Error('MEMBERSHIP_GUIDE_MISSING');
+      if (channel.archived) {
+        if (!forumTarget || channel.locked || channel.type !== ChannelType.PublicThread
+          || channel.id !== STORE_SERVICE_FORUM.posts.membership || channel.parentId !== STORE_SERVICE_FORUM.forumId
+          || channel.guildId !== guild.id || channel.ownerId !== client.user.id
+          || message?.channelId !== channel.id) throw new Error('MEMBERSHIP_GUIDE_UNAVAILABLE');
+        await channel.setArchived(false, 'Đồng bộ hướng dẫn thành viên Cenar');
+      }
       message=message ? await message.edit(payload) : await channel.send(payload);
       ledger.channelId=channel.id; ledger.messageId=message.id; save(guild.id,ledger);
       result.boardUrl=message.url;

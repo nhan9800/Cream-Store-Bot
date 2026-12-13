@@ -216,6 +216,24 @@ describe('fresh core emoji application pack', () => {
     expect(vi.getTimerCount()).toBe(1);
   });
 
+  it('backs off repeated UI edits, still checks emoji inventory and clears the issue on recovery', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const {client, manager} = setup();
+    const afterSync = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('private'), {refreshIssue:'private'}))
+      .mockRejectedValueOnce({refreshIssue:'BOOST_PANEL'}).mockResolvedValue(null);
+    await startCoreEmojiMaintenance(client, {afterSync});
+    expect(getCoreEmojiPackStatus(client).refreshIssue).toBe('UNKNOWN');
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(manager.fetch).toHaveBeenCalledTimes(3);
+    expect(afterSync).toHaveBeenCalledTimes(2);
+    expect(getCoreEmojiPackStatus(client)).toMatchObject({refreshIssue:'BOOST_PANEL',refreshPending:true,lastError:'CORE_UI_REFRESH_FAILED'});
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(afterSync).toHaveBeenCalledTimes(3);
+    expect(getCoreEmojiPackStatus(client)).toMatchObject({refreshIssue:null,refreshPending:false,lastError:null});
+  });
+
   it('retries a failed presentation refresh on the next maintenance pass even when the emoji inventory was already ready', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
