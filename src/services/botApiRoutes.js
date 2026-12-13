@@ -417,13 +417,12 @@ function safeQuery(fn) {
 
 // Preserve purchases under the existing Netflix SKU's earlier display names.
 // Order names are historical snapshots and must not be rewritten for branding.
-const PUBLIC_ORDER_PRODUCT_MATCH = `(
-    LOWER(TRIM(o.product_name)) = LOWER(TRIM(pc.name))
-    OR (pc.product_key = 'netflix-extra-1-month-renewable' AND LOWER(TRIM(o.product_name)) IN (
-      LOWER('Netflix Slot 1 Tháng (Ổn Định · Có Gia Hạn)'),
-      LOWER('Netflix Extra 1 Tháng (Ổn Định · Có Gia Hạn)'),
-      LOWER('Netflix Extra Premium 1 Tháng (Cá Nhân)')
-    ))
+// A single indexed lookup per name, including the three historical Netflix aliases.
+const PUBLIC_ORDER_PRODUCT_MATCH = `LOWER(TRIM(o.product_name)) IN (
+    LOWER(TRIM(pc.name)),
+    CASE WHEN pc.product_key = 'netflix-extra-1-month-renewable' THEN LOWER('Netflix Slot 1 Tháng (Ổn Định · Có Gia Hạn)') END,
+    CASE WHEN pc.product_key = 'netflix-extra-1-month-renewable' THEN LOWER('Netflix Extra 1 Tháng (Ổn Định · Có Gia Hạn)') END,
+    CASE WHEN pc.product_key = 'netflix-extra-1-month-renewable' THEN LOWER('Netflix Extra Premium 1 Tháng (Cá Nhân)') END
 )`;
 
 export const PUBLIC_PRODUCT_COLUMNS = `
@@ -435,8 +434,8 @@ export const PUBLIC_PRODUCT_COLUMNS = `
       FROM account_stock stock
       WHERE stock.status = 'AVAILABLE'
         AND UPPER(COALESCE(pc.activation_method, '')) != 'OWN_ACCOUNT'
-        AND (LOWER(stock.service_type) = LOWER(pc.name)
-          OR (UPPER(pc.service_type) != 'AI' AND LOWER(stock.service_type) = LOWER(pc.service_type)))
+        AND LOWER(stock.service_type) IN (LOWER(pc.name),
+          CASE WHEN UPPER(pc.service_type) != 'AI' THEN LOWER(pc.service_type) END)
     ) AS stock_count,
     COALESCE((
       SELECT SUM(COALESCE(o.quantity, 1))
@@ -635,6 +634,18 @@ export function registerBotApiRoutes(app) {
             }
         }
         next();
+    });
+
+    // One authenticated, read-only readiness check. Avoid Discord REST calls,
+    // supplier probes and the large diagnostic payload on every web request.
+    app.get('/api/bot/ready', (req, res) => {
+        const discordReady = Boolean(req.app.locals.discordClient?.isReady?.());
+        const databaseReady = safeQuery(() => db.prepare('SELECT key FROM system_settings LIMIT 1').get()).ok;
+        const ok = discordReady && databaseReady;
+        res.set('Cache-Control', 'no-store');
+        return res.status(ok ? 200 : 503).json({
+            ok, discordReady, databaseReady, uptime: Math.floor(process.uptime()),
+        });
     });
 
     app.get('/api/bot/catalog-publication-status', async (req, res) => {

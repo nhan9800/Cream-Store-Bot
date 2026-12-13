@@ -1392,6 +1392,9 @@ export function initDatabase() {
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_product_catalog_key ON product_catalog (guild_id, product_key);
+    CREATE INDEX IF NOT EXISTS idx_public_orders_name ON orders (LOWER(TRIM(product_name)), payment_status, status);
+    CREATE INDEX IF NOT EXISTS idx_public_feedback_name ON feedbacks (LOWER(TRIM(product_name)), is_visible);
+    CREATE INDEX IF NOT EXISTS idx_public_stock_type ON account_stock (LOWER(service_type), status);
     CREATE INDEX IF NOT EXISTS idx_feedbacks_product ON feedbacks (product_id, is_visible, created_at);
   `);
 

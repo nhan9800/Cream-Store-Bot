@@ -153,6 +153,44 @@ describe('Order link service', () => {
     });
   });
 
+  test.each([
+    ['Netflix Premium 4K', 'netflix', 'NETFLIX', 'netflix'],
+    ['<:nf:1234> nf1m', 'netflix', 'NETFLIX', 'netflix'],
+    ['spo3m', 'spotify', 'SPOTIFY', 'spotify_family'],
+    ['<a:youtube:1234> yt12m', 'youtube', 'YOUTUBE', 'youtube'],
+    ['YouTube Premium 6 Tháng', 'youtube', 'YOUTUBE', 'youtube'],
+    ['Discord Nitro Boost 12 tháng', 'discord', 'NITRO', 'nitro'],
+    ['Discord Server Boost 14 Boosts', 'discord', 'OTHER', null],
+    ['Decor Discord (Acc Có Nitro)', 'decor', 'OTHER', null],
+    ['Gearup Booster 12 tháng', 'gearup', 'OTHER', null],
+    ['Bot Booking / Bảng Giá / Store Custom', 'service', 'OTHER', null],
+    ['Fix Bot Lỗi & Nâng Cấp Giao Diện', 'service', 'OTHER', null],
+    ['Duy trì bot', 'service', 'OTHER', null],
+    ['Locket Gold', 'premium', 'OTHER', null],
+    ['Adobe Premium', 'ai', 'OTHER', null],
+    ['<:spotify:4321> adobe1m', 'ai', 'OTHER', null],
+    ['Gemini Pro + 5 TB', 'ai', 'OTHER', null],
+    ['Office 365', 'ai', 'OTHER', null],
+    ['Chat GPT Plus', 'ai', 'OTHER', null],
+    ['Claude Pro', 'ai', 'OTHER', null],
+    ['CapCut Premium', 'ai', 'OTHER', null],
+    ['Internet Premium', 'other', 'OTHER', null],
+    ['<:spotify:4321>', 'other', 'OTHER', null],
+    ['YouTube + Netflix', 'other', 'OTHER', null],
+    ['', 'other', 'OTHER', null],
+  ])('agrees across creation, linking and delivery for %s', async (name, type, family, renewal) => {
+    const { detectDeliverySubscriptionService } = await import('../src/services/deliverySubscriptionService.js');
+    expect(orderService.detectServiceType(name)).toBe(type);
+    expect(orderLinks.detectLinkedOrderService(name, 'other')).toBe(family);
+    expect(detectDeliverySubscriptionService({ product_name: name, service_type: type })).toBe(renewal);
+  });
+
+  test('rejects stale YouTube metadata for positively identified non-YouTube orders', () => {
+    expect(orderLinks.detectLinkedOrderService('Adobe Premium', 'youtube')).toBe('OTHER');
+    expect(orderLinks.detectLinkedOrderService('Netflix Premium', 'youtube')).toBe('NETFLIX');
+    expect(orderLinks.detectLinkedOrderService('Decor Discord (Acc Có Nitro)', 'discord')).toBe('OTHER');
+  });
+
   test('detects every service supported by the subscription dashboard', () => {
     expect(orderLinks.detectLinkedOrderService('Discord Nitro Boost 6 Tháng')).toBe('NITRO');
     expect(orderLinks.detectLinkedOrderService('Netflix Premium 4K')).toBe('NETFLIX');

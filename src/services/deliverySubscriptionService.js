@@ -1,3 +1,4 @@
+import { classifyProduct } from '../utils/serviceDetection.js';
 import { db } from '../database/db.js';
 import { decrypt } from '../utils/crypto.js';
 import { upsertSubscriptionFromDelivery } from './subscriptionService.js';
@@ -20,15 +21,8 @@ export function resolveDeliveryServiceStartAt(order, fallback = new Date().toISO
 }
 
 export function detectDeliverySubscriptionService(order) {
-  const serviceType = String(order?.service_type || '').toLowerCase();
-  const productName = String(order?.product_name || '').toLowerCase();
-  const searchable = `${serviceType} ${productName}`;
-
-  if (serviceType === 'netflix' || searchable.includes('netflix')) return 'netflix';
-  if (serviceType === 'spotify' || searchable.includes('spotify')) return 'spotify_family';
-  if (serviceType === 'youtube' || searchable.includes('youtube')) return 'youtube';
-  if ((serviceType === 'discord' || searchable.includes('discord')) && searchable.includes('nitro')) return 'nitro';
-  return null;
+  const { serviceFamily } = classifyProduct(order?.product_name, order?.service_type);
+  return { NETFLIX: 'netflix', SPOTIFY: 'spotify_family', YOUTUBE: 'youtube', NITRO: 'nitro' }[serviceFamily] ?? null;
 }
 
 export function buildDeliverySubscriptionInput({

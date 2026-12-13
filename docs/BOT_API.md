@@ -25,6 +25,7 @@ curl http://hcm3.vibehost.vn:20022/store2/api/health
 ## Endpoint chính
 
 - `GET /api/bot/health`
+- `GET /api/bot/ready` requires the server API key. Checks Discord readiness and a read from SQLite without resolving invites. HTTP 200 requires `ok`, `discordReady` and `databaseReady` to be true. HTTP 503 indicates an unavailable dependency. No customer data is returned.
 - `GET /api/bot/stats`
 - `GET /api/bot/orders`
 - `GET /api/bot/orders/:code`
