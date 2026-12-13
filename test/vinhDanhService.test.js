@@ -190,6 +190,16 @@ describe('monthly Discord leaderboard maintenance', () => {
     expect(f.channel.send).not.toHaveBeenCalled();
     expect(f.guild.channels.fetch).not.toHaveBeenCalled();
   });
+  it('does not publish to a substitute channel in Booking, and notices a restored channel', async () => {
+    const f = fixture({ guildId: '1070676180103086132' });
+    f.guild.channels.cache.clear();
+    expect(await f.service.run(f.client)).toMatchObject({status:'NOT_CONFIGURED'});
+    expect(f.service.getHealth(f.client)).not.toHaveProperty('error');
+    expect(f.guild.channels.fetch).not.toHaveBeenCalled();
+    expect(f.channel.send).not.toHaveBeenCalled();
+    f.guild.channels.cache.set(f.channel.id, f.channel);
+    expect((await f.service.run(f.client)).status).toBe('READY');
+  });
   it('coalesces runs, waits for emoji readiness, skips unchanged payload and stops on invalidation', async () => {
     vi.useFakeTimers();
     const f = fixture();

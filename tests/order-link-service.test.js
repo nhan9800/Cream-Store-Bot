@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 let tempRoot;
 let db;
@@ -157,6 +157,17 @@ describe('Order link service', () => {
     ['Netflix Premium 4K', 'netflix', 'NETFLIX', 'netflix'],
     ['<:nf:1234> nf1m', 'netflix', 'NETFLIX', 'netflix'],
     ['spo3m', 'spotify', 'SPOTIFY', 'spotify_family'],
+    ['x1 <:S_:123456789012345678> spo3m · 3 tháng', 'spotify', 'SPOTIFY', 'spotify_family'],
+    ['Spo 3 tháng (chính chủ)', 'spotify', 'SPOTIFY', 'spotify_family'],
+    ['Spotify Premium • SPO3M', 'spotify', 'SPOTIFY', 'spotify_family'],
+    ['nf1m Private 4K · 1 tháng', 'netflix', 'NETFLIX', 'netflix'],
+    ['<a:spotify:9999> YTP6M • ổn định', 'youtube', 'YOUTUBE', 'youtube'],
+    ['x1 Nitro2m (gia hạn)', 'discord', 'NITRO', 'nitro'],
+    ['x1 adobe1m · cấp acc', 'ai', 'OTHER', null],
+    ['yt3m + Netflix', 'other', 'OTHER', null],
+    ['YouTube + spo3m', 'other', 'OTHER', null],
+    ['internet3m', 'other', 'OTHER', null],
+    ['<:spo3m:1234> mã nội bộ', 'other', 'OTHER', null],
     ['<a:youtube:1234> yt12m', 'youtube', 'YOUTUBE', 'youtube'],
     ['YouTube Premium 6 Tháng', 'youtube', 'YOUTUBE', 'youtube'],
     ['Discord Nitro Boost 12 tháng', 'discord', 'NITRO', 'nitro'],
@@ -183,6 +194,46 @@ describe('Order link service', () => {
     expect(orderService.detectServiceType(name)).toBe(type);
     expect(orderLinks.detectLinkedOrderService(name, 'other')).toBe(family);
     expect(detectDeliverySubscriptionService({ product_name: name, service_type: type })).toBe(renewal);
+  });
+
+  test('uses expression indexes on all three code lookups', () => {
+    for (const [table, expression, key] of [
+      ['orders', 'UPPER(TRIM(order_code))', 'idx_orders_link_code'],
+      ['spotify_family_members', 'UPPER(related_order_code)', 'idx_spotify_link_code'],
+      ['youtube_memberships', 'UPPER(related_order_code)', 'idx_youtube_link_code'],
+    ]) {
+      const plan = db.prepare('EXPLAIN QUERY PLAN SELECT 1 FROM ' + table + ' WHERE ' + expression + ' = ?').all('CN_TEST');
+      expect(plan.some(row => row.detail.includes('SEARCH') && row.detail.includes(key))).toBe(true);
+    }
+  });
+
+  test('does not depend on Discord REST when a verified name is already available', async () => {
+    const order = orderLinks.resolveOrderLink('CN_SPOTIFY_01');
+    const client = { users: { fetch: vi.fn() } };
+    expect(await orderLinks.hydrateOrderDiscordCustomer(client, order)).toBe(order);
+    expect(client.users.fetch).not.toHaveBeenCalled();
+  });
+
+  test('limits optional name lookups without sharing orders or performing delayed writes', async () => {
+    vi.useFakeTimers();
+    try {
+      const row = orderLinks.resolveOrderLink('CN_SPOTIFY_01');
+      const order = { ...row, customerName: 'Discord ' + row.discordId };
+      const other = { ...order, orderId: -1, orderCode: 'CN_OTHER' };
+      let finish;
+      const client = { users: { fetch: vi.fn(() => new Promise(resolve => { finish = resolve; })) } };
+      const run = value => orderLinks.hydrateOrderDiscordCustomer(client, value);
+      const waiting = Promise.all([run(order), run(other)]);
+      await vi.advanceTimersByTimeAsync(800);
+      const result = await waiting;
+      expect(result[0]).toBe(order);
+      expect(result[1]).toBe(other);
+      expect(client.users.fetch).toHaveBeenCalledOnce();
+      finish({ username: 'too-late' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(orderLinks.resolveOrderLink(row.orderCode).customerName).toBe(row.customerName);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 
   test('rejects stale YouTube metadata for positively identified non-YouTube orders', () => {

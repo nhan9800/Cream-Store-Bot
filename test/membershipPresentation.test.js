@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Collection, MessageFlags } from 'discord.js';
+import { ChannelType, Collection, MessageFlags } from 'discord.js';
+import { STORE_SERVICE_FORUM } from '../src/config/storeServiceForum202611.js';
 vi.hoisted(()=>{process.env.ENV_FILE='.env.membership-test-absent';process.env.DATABASE_PATH=`./data/test-membership-${process.pid}.sqlite`;});
 import { db, initDatabase } from '../src/database/db.js';
 import { MEMBER_ROLES, BUYER_TIERS, membershipPriorityForSpend } from '../src/config/membershipProgram.js';
@@ -36,6 +37,23 @@ beforeEach(()=>db.prepare("DELETE FROM system_settings WHERE key LIKE 'membershi
 afterAll(()=>{const file=db.name;db.close();for(const suffix of ['', '-wal','-shm']) fs.rmSync(file+suffix,{force:true});});
 
 describe('Cenar Circle preserves paid customer roles',()=>{
+  it('never duplicates a missing guide or reopens a locked guide',async()=>{
+    const s=setup();
+    const refresh=()=>refreshMembershipPresentation(s.client,{guildId:s.guild.id});
+    Object.assign(s.channel, {id:STORE_SERVICE_FORUM.posts.membership, guildId:s.guild.id,
+      type:ChannelType.PublicThread, ownerId:s.client.user.id, parentId:STORE_SERVICE_FORUM.forumId,
+      archived:true, locked:true, setArchived:vi.fn()});
+    s.message.channelId=s.channel.id;
+    s.channel.messages.fetch.mockResolvedValueOnce(null).mockResolvedValueOnce(new Collection());
+    await expect(refresh()).rejects.toThrow('MEMBERSHIP_GUIDE_MISSING');
+    await expect(refresh()).rejects.toThrow('MEMBERSHIP_GUIDE_UNAVAILABLE');
+    expect(s.channel.setArchived).not.toHaveBeenCalled();
+    s.channel.locked=false;
+    await refresh();
+    expect(s.channel.setArchived).toHaveBeenCalledOnce();
+    expect(s.channel.send).not.toHaveBeenCalled();
+    expect(s.message.edit).toHaveBeenCalledOnce();
+  });
   it('keeps the historical keys, IDs and spending boundaries in role, web and order priority',()=>{
     expect(BUYER_TIERS.map(t=>[t.key,t.id,t.minSpent])).toEqual([
       ['ruby','1282637775291551776',8000000],['diamond','1282637814571466808',5000000],

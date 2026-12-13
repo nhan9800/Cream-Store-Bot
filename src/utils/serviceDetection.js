@@ -25,35 +25,40 @@ const aliases = new Map([
 const shortCodes = new Map([
   ['nf', 'netflix'], ['net', 'netflix'], ['spo', 'spotify'], ['spot', 'spotify'],
   ['yt', 'youtube'], ['ytp', 'youtube'], ['gpt', 'ai'], ['cc', 'ai'],
+  ...['adobe', 'gemini', 'claude', 'chatgpt', 'capcut', 'canva', 'office'].map(key => [key, 'ai']),
+  ...['duolingo', 'meitu', 'locket'].map(key => [key, 'premium']),
 ]);
+
+function skuKey(token) {
+  return shortCodes.get(token) || (services.has(token) && !['other', 'premium'].includes(token) ? token : null);
+}
 
 function labelKey(value) {
   const text = normalizeServiceSearch(value)
     .replace(/<a?:[a-z0-9_]+:\d+>/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ').trim();
-  // Abbreviations are only accepted as complete SKUs. Never match 'pre' in
-  // Premium, 'net' in Internet, or the name inside a Discord emoji.
-  const sku = text.match(/^([a-z]+)(?:\s*[1-9]\d?\s*(?:m|thang|months?|d|ngay|y|nam))?$/);
-  if (sku) {
-    const key = shortCodes.get(sku[1]) || sku[1];
-    if (services.has(key) && !['other', 'premium'].includes(key)) return key;
-    if (['adobe', 'gemini', 'claude', 'chatgpt', 'capcut', 'canva', 'office'].includes(key)) return 'ai';
-    if (['duolingo', 'meitu', 'locket'].includes(key)) return 'premium';
-  }
+  // A receipt may contain a quantity, SKU, duration and profile notes.
+  // Only expand whole codes with a duration, never fragments of other words.
+  const standalone = skuKey(text);
+  if (standalone) return standalone;
   if (/\b(setup|bot custom|website custom|duy tri bot|bot booking|fix bot|store custom|thiet ke website)\b/.test(text)) return 'service';
   if (/\b(decor|decoration|nameplate|profile effect|avatar decoration|trang tri ho so)\b/.test(text)) return 'decor';
   if (/\bgear\s*up\b/.test(text)) return 'gearup';
   if (/\b(server boosts?|boost server|nang cap may chu)\b/.test(text)) return 'discord';
-  const candidates = [
+  const candidates = new Set([
     [/\b(spotify|(?:so\s*)?pot\s*ti\s*fy)\b/, 'spotify'],
     [/\b(you\s*tube|yt premium)\b/, 'youtube'],
     [/\b(net\s*flix|nf premium)\b/, 'netflix'],
     [/\b(nitro|nicho)\b/, 'nitro'],
     [/\b(chat\s*gpt|gpt|gemini|claude|cap\s*cut|adobe|office|onedrive|canva|antigravity|google one)\b/, 'ai'],
     [/\b(locket|duolingo|meitu)\b/, 'premium'],
-  ].filter(([pattern]) => pattern.test(text));
-  if (candidates.length > 1) return 'other';
-  if (candidates.length) return candidates[0][1];
+  ].filter(([pattern]) => pattern.test(text)).map(([, key]) => key));
+  for (const [, token] of text.matchAll(/\b([a-z]+)\s*[1-9]\d?\s*(?:m|mo|months?|thang|t|d|ngay|y|nam)\b/g)) {
+    const key = skuKey(token);
+    if (key) candidates.add(key);
+  }
+  if (candidates.size > 1) return 'other';
+  if (candidates.size) return candidates.values().next().value;
   if (/\b(discord|boost)\b/.test(text)) return 'discord';
   return null;
 }
