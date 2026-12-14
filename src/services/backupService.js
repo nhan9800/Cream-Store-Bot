@@ -340,6 +340,11 @@ export async function backupDatabase({ snapshot = true } = {}) {
               keep: remoteKeep,
             });
             report.telegram.retention = { keep: remoteKeep, deleted: retention.deleted, failed: retention.failed.length };
+            if (retention.expired || retention.invalid) {
+              report.telegram.retention.expired = retention.expired;
+              report.telegram.retention.invalid = retention.invalid;
+              console.warn(`[BACKUP-TG] Không tự xóa bản quá hạn (${retention.expired}) hoặc thiếu thông tin hợp lệ (${retention.invalid}). Kiểm tra thủ công trong Telegram.`);
+            }
             if (retention.retryAt) report.telegram.retryAt = retention.retryAt;
             if (retention.failed.length) {
               console.error(`[BACKUP-TG] Không xóa được ${retention.failed.length} bản cũ:`, retention.failed.map((f) => f.error).join('; '));

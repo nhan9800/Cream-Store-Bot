@@ -38,23 +38,55 @@ describe('remote backup retention', () => {
     expect(getRemoteKeepCount({ BACKUP_REMOTE_KEEP: 'abc' })).toBe(1);
   });
 
-  it('drops Telegram entries it can no longer delete after 48 hours but retries recent ones', async () => {
+  it('never submits expired Telegram messages and retains a failed recent receipt for retry', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cenar-retention-'));
     const statePath = path.join(dir, 'state.json');
     const now = Date.now();
     fs.writeFileSync(statePath, JSON.stringify({ telegram: [
       { messageId: 1, sentAt: new Date(now - 72 * 3600e3).toISOString() },
+      { messageId: 4, sentAt: new Date(now - 48 * 3600e3).toISOString() },
       { messageId: 2, sentAt: new Date(now - 20 * 3600e3).toISOString() },
     ] }));
-    vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ ok: false, description: 'Bad Request: message can\'t be deleted' }) })));
+    const mock = vi.fn(async () => ({ status: 400, json: async () => ({ ok: false, description: 'Bad Request: message can\'t be deleted' }) }));
+    vi.stubGlobal('fetch', mock);
     const result = await pruneTelegramBackups({
       statePath, token: 't', chatId: 'c', keep: 1, now,
       newEntry: { messageId: 3, sentAt: new Date(now).toISOString() },
     });
-    expect(result.failed.map((f) => f.messageId)).toEqual([2, 1]);
+    expect(mock).toHaveBeenCalledOnce();
+    expect(JSON.parse(mock.mock.calls[0][1].body).message_id).toBe(2);
+    expect(result.expired).toBe(2);
+    expect(result.failed).toEqual([{ messageId: 2, error: 'DELETE_NOT_ALLOWED' }]);
     const ids = JSON.parse(fs.readFileSync(statePath, 'utf8')).telegram.map((e) => e.messageId);
     expect(ids).toEqual([3, 2]);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('protects the new document, deduplicates per chat, and skips unsafe timestamps', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cenar-retention-'));
+    try {
+      const now = Date.now();
+      const statePath = path.join(dir, 'state.json');
+      const newEntry = { messageId: 7, chatId: 'c', sentAt: new Date(now).toISOString() };
+      const previous = { messageId: 2, chatId: 'c', sentAt: new Date(now - 1000).toISOString() };
+      fs.writeFileSync(statePath, JSON.stringify({ telegram: [
+        { ...previous, messageId: '7' }, previous, { ...previous, messageId: '2' },
+        { messageId: 5, sentAt: 'unknown' }, { messageId: 9, sentAt: new Date(now + 1000).toISOString() },
+      ] }));
+      const mock = vi.fn(async () => ({ status: 200, json: async () => ({ ok: true }) }));
+      vi.stubGlobal('fetch', mock);
+      await expect(pruneTelegramBackups({ statePath, token: 't', chatId: 'c', keep: 1, now,
+        newEntry: { ...newEntry, messageId: 0 } })).rejects.toThrow('INVALID_RETENTION_INPUT');
+      expect(mock).not.toHaveBeenCalled();
+      expect(JSON.parse(fs.readFileSync(statePath, 'utf8')).telegram).toHaveLength(5);
+      const result = await pruneTelegramBackups({ statePath, token: 't', chatId: 'c', keep: 1, now, newEntry });
+      expect(mock).toHaveBeenCalledOnce();
+      expect(JSON.parse(mock.mock.calls[0][1].body)).toEqual({ chat_id: 'c', message_id: 2 });
+      expect(result).toMatchObject({ invalid: 2, expired: 0, failed: [], deleted: 1 });
+      expect(JSON.parse(fs.readFileSync(statePath, 'utf8')).telegram).toEqual([newEntry]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('deletes older Google Drive copies of the same store only', async () => {

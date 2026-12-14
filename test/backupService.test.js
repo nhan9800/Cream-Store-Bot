@@ -124,6 +124,7 @@ describe('backup restore verification and status reporting', () => {
     expect(previous.telegram.map((entry) => entry.messageId)).toEqual([42]);
     fs.writeFileSync(statePath, JSON.stringify({
       telegram: [
+        { messageId: 40, chatId: '-100123', sentAt: new Date(Date.now() - 60 * 3600 * 1000).toISOString() },
         { messageId: 41, chatId: '-100123', sentAt: new Date(Date.now() - 30 * 3600 * 1000).toISOString() },
         { ...previous.telegram[0], sentAt: new Date(Date.now() - 24 * 3600 * 1000).toISOString() },
       ],
@@ -141,7 +142,7 @@ describe('backup restore verification and status reporting', () => {
     process.env.BACKUP_ENCRYPTION_KEY = 'k'.repeat(40);
 
     const report = await backupDatabase({ snapshot: false });
-    expect(report.telegram).toMatchObject({ status: 'success', messageId: 43, retention: { keep: 1, deleted: 2, failed: 0 } });
+    expect(report.telegram).toMatchObject({ status: 'success', messageId: 43, retention: { keep: 1, deleted: 2, failed: 0, expired: 1 } });
     const deletedIds = calls.filter((c) => c.url.endsWith('/deleteMessage')).map((c) => JSON.parse(c.body).message_id).sort();
     expect(deletedIds).toEqual([41, 42]);
     const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));

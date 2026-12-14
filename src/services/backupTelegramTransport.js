@@ -63,6 +63,9 @@ export async function telegramBackupRequest(token, method, headers, body) {
   if (response.ok !== false && data?.ok === true) return data;
   if (method === 'deleteMessage' && /message to delete not found/i.test(data?.description ?? '')) return { ok: true };
   const status = Number(data?.error_code ?? response.status);
+  if (method === 'deleteMessage' && status === 400 && /message (?:can't|cannot) be deleted/i.test(data?.description ?? '')) {
+    throw new Error('DELETE_NOT_ALLOWED');
+  }
   const error = new Error(Number.isInteger(status) && status >= 400 && status <= 599 ? `HTTP_${status}` : 'INVALID_RESPONSE');
   const wait = data?.parameters?.retry_after;
   if (status === 429 && Number.isSafeInteger(wait) && wait > 0 && wait < 1e9) {
