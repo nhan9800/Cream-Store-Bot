@@ -74,12 +74,22 @@ export async function telegramBackupRequest(token, method, headers, body) {
   throw error;
 }
 
-// Non-mutating connectivity check for a previously failed backup. No credentials.
+// Non-mutating connectivity check before a due upload. No credentials.
 export async function probeTelegramTransport() {
+  let res;
   try {
-    const res = await request('https://api.telegram.org/', { method: 'HEAD', redirect: 'manual' }, 12_000);
-    return `HTTP_${res.status}`;
+    res = await request('https://api.telegram.org/', { method: 'HEAD', redirect: 'manual' }, 12_000);
   } catch (error) {
     return error.message;
   }
+  if (res.status === 429) {
+    const error = new Error('HTTP_429');
+    const retry = res.headers?.get?.('retry-after') ?? '';
+    const until = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+    if (until > Date.now() && Number.isFinite(new Date(until).getTime())) {
+      error.retryAt = new Date(until).toISOString();
+    }
+    throw error;
+  }
+  return `HTTP_${res.status}`;
 }

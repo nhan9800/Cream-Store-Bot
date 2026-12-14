@@ -92,12 +92,13 @@ describe('backup restore verification and status reporting', () => {
     const report = await backupDatabase({ snapshot: false });
     expect(report.telegram).toMatchObject({ status: 'failed', error: 'NO_RECEIPT' });
     expect(report.restoreVerification.integrity).toBe('ok');
-    expect(mock).toHaveBeenCalledOnce();
+    expect(mock.mock.calls.map(([, options]) => options.method)).toEqual(['HEAD', 'POST']);
   });
 
   it('uploads only the encrypted copy to Telegram and removes the temporary file', async () => {
     const bodies = [];
     vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+      if (init.method === 'HEAD') return { status: 302 };
       bodies.push(Buffer.from(init.body));
       return { json: async () => ({ ok: true, result: { message_id: 42 } }) };
     }));
@@ -133,7 +134,8 @@ describe('backup restore verification and status reporting', () => {
     __resetTelegramDayForTests();
     const calls = [];
     vi.stubGlobal('fetch', vi.fn(async (url, init) => {
-      calls.push({ url: String(url), body: init.body });
+      calls.push({ url: String(url), method: init.method, body: init.body });
+      if (init.method === 'HEAD') return { status: 302 };
       if (String(url).endsWith('/deleteMessage')) return { json: async () => ({ ok: true, result: true }) };
       return { json: async () => ({ ok: true, result: { message_id: 43 } }) };
     }));
@@ -153,6 +155,26 @@ describe('backup restore verification and status reporting', () => {
     const again = await backupDatabase({ snapshot: false });
     expect(again.telegram).toMatchObject({ status: 'skipped', reason: 'already_sent_this_slot' });
     expect(again.telegram.slot).toMatch(/^\d{4}-\d{2}-\d{2}@(03|15)$/);
+    expect(calls.map(call => call.method)).toEqual(['HEAD', 'POST', 'POST', 'POST']);
+  });
+
+  it('does not upload or repeat the probe while Telegram requests a delay', async () => {
+    const statePath = path.resolve(process.cwd(), testPaths.backups, 'remote-state-shopbot-store1.json');
+    fs.writeFileSync(statePath, JSON.stringify({ telegram: [] }));
+    const { __resetTelegramDayForTests } = await import('../src/services/backupService.js');
+    __resetTelegramDayForTests();
+    process.env.TELEGRAM_BACKUP_TOKEN = 'telegram-token';
+    process.env.TELEGRAM_BACKUP_CHAT_ID = '-100123';
+    process.env.BACKUP_ENCRYPTION_KEY = 'k'.repeat(40);
+    const mock = vi.fn(async () => ({ status: 429, headers: { get: () => '7500' } }));
+    vi.stubGlobal('fetch', mock);
+    const before = Date.now();
+    const report = await backupDatabase({ snapshot: false });
+    expect(report.telegram).toMatchObject({ status: 'failed', error: 'HTTP_429' });
+    expect(Date.parse(report.telegram.retryAt)).toBeGreaterThanOrEqual(before + 7500_000);
+    const second = await backupDatabase({ snapshot: false });
+    expect(second.telegram).toMatchObject({ reason: 'rate_limited', retryAt: report.telegram.retryAt });
+    expect(mock).toHaveBeenCalledExactlyOnceWith('https://api.telegram.org/', expect.objectContaining({ method: 'HEAD' }));
   });
 
   it('rejects a file that cannot be restored as SQLite', () => {
