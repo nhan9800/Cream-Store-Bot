@@ -55,4 +55,19 @@ describe('external probes', () => {
     expect(check.mock.calls.flat()).toEqual([...Object.keys(endpoints), 'ready', 'store2', 'store2']);
     expect(wait.mock.calls.flat()).toEqual([20_000, 40_000]);
   });
+  it('warns on a partially denied runner without claiming the denied endpoint is up', async () => {
+    const log = vi.fn();
+    const check = vi.fn(async name => ['live', 'catalog'].includes(name) ? 'HTTP 403' : 'ok');
+    expect(await checkProduction({ check, wait: vi.fn(), log })).toEqual([]);
+    expect(check).toHaveBeenCalledTimes(5);
+    expect(log.mock.calls.filter(([line]) => line.startsWith('::warning::'))).toHaveLength(2);
+  });
+  it('fails when all website evidence is denied or any actual outage remains', async () => {
+    const run = check => checkProduction({ check, wait: vi.fn(), log: vi.fn() });
+    expect(await run(name => name.startsWith('store') ? 'ok' : 'HTTP 403')).toEqual(['live', 'ready', 'catalog']);
+    expect(await run(name => name === 'store2' ? 'HTTP 403' : 'ok')).toEqual(['store2']);
+    let calls = 0;
+    expect(await run(name => name === 'ready' ? (calls++ ? 'HTTP 403' : 'HTTP 503') : 'ok')).toEqual(['ready']);
+    expect(await run(name => name === 'live' ? 'HTTP 403' : name === 'ready' ? 'HTTP 503' : 'ok')).toEqual(['ready']);
+  });
 });
