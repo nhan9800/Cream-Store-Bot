@@ -5,6 +5,7 @@ vi.mock('../src/config.js', () => ({ config: { guildId: 'announcement-emoji-guil
 vi.mock('../src/database/db.js', async () => {
   const { default: Database } = await import('better-sqlite3');
   const db = new Database(':memory:');
+  db.exec('CREATE TABLE system_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
   db.exec(`CREATE TABLE guild_settings (
     guild_id TEXT PRIMARY KEY, custom_emojis TEXT, updated_at TEXT,
     ticket_category_id TEXT, order_log_channel_id TEXT, feedback_channel_id TEXT
@@ -24,6 +25,7 @@ const guildId = 'announcement-emoji-guild';
 const priorClient = global.discordClient;
 let applicationEmojis;
 beforeEach(() => {
+  db.prepare('DELETE FROM system_settings').run();
   db.prepare('DELETE FROM guild_settings').run();
   resetAllEmojis(guildId);
   applicationEmojis = new Collection(CORE_UI_EMOJI_ASSETS.map((asset, i) => {
@@ -37,6 +39,77 @@ afterEach(() => { global.discordClient = priorClient; });
 afterAll(() => db.close());
 
 describe('custom artwork in announcement presentation', () => {
+  const publish = (send, overrides = {}) => publishAnnouncement({
+    guild: { id: guildId, channels: { fetch: async () => ({ send, isTextBased: () => true }) },
+      members: { me: null, fetchMe: async () => null } },
+    channelId: '1550000000000000002', content: 'Hẹn gặp các bạn cuối tuần!', ...overrides,
+  });
+  const wire = payload => normalizeMessagePresentation({
+    ...payload, components: payload.components.map(x => x.toJSON()),
+  }, guildId).components;
+  it('rotates six disjoint live sets, retaining buttons, content, image and no pings', async () => {
+    const send = vi.fn().mockResolvedValue({ id: 'example' });
+    const colors = [], ids = [], layouts = [];
+    for (let i=0; i<7; i++) {
+      await publish(send, { nonce: String(10000+i), image: { id: '123456789012345680',
+        name: 'weekend.png', contentType: 'image/png', url: 'https://cdn.discordapp.com/attachments/1/2/weekend.png' } });
+      const payload = send.mock.calls[i][0];
+      expect(payload.allowedMentions).toEqual({ parse: [], roles: [], users: [], repliedUser: false });
+      expect(payload.nonce).toBe(String(10000+i));
+      const components = wire(payload);
+      const box = components.find(c=>c.type===17);
+      const actions = components.find(c=>c.type===1);
+      colors.push(box.accent_color);
+      const body = box.components.findIndex(c=>c.content==='Hẹn gặp các bạn cuối tuần!');
+      const art = box.components.findIndex(c=>c.type===12);
+      expect(Math.min(body, art)).toBeGreaterThan(0);
+      layouts.push(body < art);
+      expect(actions.components.map(b=>b.custom_id)).toEqual(['announce_dummy_1','announce_dummy_2']);
+      const icons = [...JSON.stringify(box).matchAll(/<a?:\w+:(\d+)>/g)].map(m=>m[1])
+        .concat(actions.components.map(b=>b.emoji.id));
+      expect(icons).toHaveLength(4);
+      expect(icons.every(id=>applicationEmojis.has(id))).toBe(true);
+      ids.push(icons);
+    }
+    expect(new Set(colors)).toHaveLength(6);
+    expect(new Set(ids.slice(0,6).flat())).toHaveLength(24);
+    expect(ids[6]).toEqual(ids[0]);
+    expect(layouts).toEqual([true,false,true,false,true,false,true]);
+  });
+  it('uses persisted rotation, skips artwork in the text, and advances only after delivery', async () => {
+    db.prepare('INSERT INTO system_settings (key,value) VALUES (?,?)').run('announcement_artwork_v1:'+guildId, '0');
+    const emoji = applicationEmojis.find(e=>e.name===CORE_UI_EMOJI_SLOTS.admin_order_week1);
+    const content = `<:${emoji.name}:${emoji.id}> Lịch tuần này`;
+    const send = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue({id:'ok'});
+    await expect(publish(send,{content})).rejects.toThrow('down');
+    expect(db.prepare('SELECT value FROM system_settings').get().value).toBe('0');
+    await publish(send,{content});
+    expect(wire(send.mock.calls[0][0])).toEqual(wire(send.mock.calls[1][0]));
+    expect(db.prepare('SELECT value FROM system_settings').get().value).toBe('2');
+    expect(JSON.stringify(wire(send.mock.calls[1][0])).split(emoji.id)).toHaveLength(2);
+  });
+  it('skips a set with missing artwork and ignores dismissed drafts', async () => {
+    const missing = applicationEmojis.find(e=>e.name===CORE_UI_EMOJI_SLOTS.icon_sparkle);
+    applicationEmojis.delete(missing.id);
+    buildAnnouncementPreview({ id:'other', revision:1, guildId, content:'Xem trước' });
+    expect(db.prepare('SELECT value FROM system_settings').get()).toBeUndefined();
+    const send = vi.fn().mockResolvedValue({ id:'ok' });
+    await publish(send);
+    expect(JSON.stringify(wire(send.mock.calls[0][0]))).not.toContain(missing.id);
+    expect(db.prepare('SELECT value FROM system_settings').get().value).toBe('1');
+  });
+  it('does not send twice during simultaneous confirmations and releases the lock', async () => {
+    let finish;
+    const send = vi.fn(()=>new Promise(resolve=>{finish=resolve;}));
+    const pending = publish(send);
+    await vi.waitFor(()=>expect(send).toHaveBeenCalledOnce());
+    await expect(publish(send)).rejects.toMatchObject({code:'ANNOUNCEMENT_BUSY',requestNotSent:true});
+    finish({id:'delivered'});
+    await pending;
+    await publish(vi.fn().mockResolvedValue({id:'next'}));
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('uses live sourced icons in the public header, signature and both action buttons', () => {
     expect(getAnnouncementEmojiReadiness(guildId)).toMatchObject({ ready: true, missing: [] });
     const result = buildAnnouncementMessageV2({ guildId, content: 'Lịch hỗ trợ mới', requireCustomEmoji: true });
