@@ -5,8 +5,41 @@ vi.mock('../src/database/db.js',()=>({db:{prepare:mocks.prepare}}));
 vi.mock('../src/commands/setup-otp.js',()=>({buildOtpPanel:()=>({components:[]})}));
 import { autoSetupCardChannel } from '../src/services/autoSetupCardService.js';
 import { autoRefreshOtpPanel } from '../src/services/autoSetupOtpService.js';
+import { syncYoutubeGuideEmojis } from '../scripts/sync-youtube-guide-emojis.js';
 import { STORE_SERVICE_FORUM,serviceChannelTarget,serviceMessageTarget } from '../src/config/storeServiceForum202611.js';
 describe('store forum maintenance',()=>{
+  it('never allocates YouTube guide emoji slots in Booking', async () => {
+    const emojis = { fetch: vi.fn(), create: vi.fn() };
+    expect(await syncYoutubeGuideEmojis({ id: 'booking', emojis })).toEqual([]);
+    expect(emojis.fetch).not.toHaveBeenCalled();
+    expect(emojis.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['archived', 'locked', 'failed-read', 'failed-reopen', 'unrelated', 'legacy', 'failed-edit'])(
+    'keeps the original SIM post and never creates duplicates for %s', async scenario => {
+      const panel = {
+        author: { id: scenario === 'unrelated' ? 'customer' : 'bot' },
+        components: [{ toJSON: () => ({ custom_id: 'otp:open_menu' }) }],
+        flags: new Set(scenario === 'legacy' ? [] : [32768]), edit: vi.fn(), delete: vi.fn(),
+      };
+      const post = {
+        id: STORE_SERVICE_FORUM.posts.sim, archived: true, locked: scenario === 'locked',
+        setArchived: vi.fn(), fetchStarterMessage: vi.fn().mockResolvedValue(panel),
+        messages: { fetch: vi.fn().mockResolvedValue(new Collection()) }, send: vi.fn(),
+      };
+      if (scenario === 'failed-read') post.messages.fetch.mockRejectedValue(new Error());
+      if (scenario === 'failed-reopen') post.setArchived.mockRejectedValue(new Error());
+      if (scenario === 'failed-edit') panel.edit.mockRejectedValue(new Error());
+      const guild = { id: STORE_SERVICE_FORUM.guildId, channels: { fetch: vi.fn().mockResolvedValue(post) } };
+      await autoRefreshOtpPanel({ user: { id: 'bot' }, guilds: { cache: new Collection([[guild.id, guild]]) } });
+      const editing = ['legacy', 'archived', 'failed-edit'].includes(scenario);
+      expect(post.setArchived).toHaveBeenCalledTimes(Number(editing || scenario === 'failed-reopen'));
+      expect(panel.edit).toHaveBeenCalledTimes(Number(editing));
+      if (editing) expect(post.setArchived).toHaveBeenCalledWith(false, expect.any(String));
+      if (scenario === 'legacy') expect(panel.edit).toHaveBeenCalledWith(expect.objectContaining({ content: null, embeds: [] }));
+      expect(post.send).not.toHaveBeenCalled();
+      expect(panel.delete).not.toHaveBeenCalled();
+    });
   it('routes new settings to posts without rewriting another store',()=>{
     expect(serviceChannelTarget(STORE_SERVICE_FORUM.guildId,'1530821462590492672')).toBe(STORE_SERVICE_FORUM.posts.cards);
     expect(serviceMessageTarget(STORE_SERVICE_FORUM.guildId,'1530830079788060763')).toMatch(/^\d+$/);

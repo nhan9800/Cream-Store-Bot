@@ -1,5 +1,5 @@
 import { runDeepNotifications, runSubscriptionNotifications } from './deepNotificationService.js';
-import { backupDatabase, latestTelegramSentAt, readLatestBackupStatus } from './backupService.js';
+import { backupDatabase, diagnosePreviousBackup, latestTelegramSentAt, readLatestBackupStatus } from './backupService.js';
 import { BACKUP_CHECK_INTERVAL_MS, STARTUP_BACKUP_DELAY_MS, scheduledBackupReason } from './backupStartupPolicy.js';
 import { config } from '../config.js';
 import { startFeedbackTicketAutoClose, stopFeedbackTicketAutoClose } from './feedbackTicketAutoCloseService.js';
@@ -67,6 +67,7 @@ function runBackupCheck() {
 
 function scheduleStartupBackup() {
   if (startupBackupHandle) return;
+  void diagnosePreviousBackup().catch(() => console.warn('[BACKUP-TG] Probe unavailable'));
   const reason = backupReasonNow();
   if (reason) console.log(`[BACKUP] Sẽ sao lưu sau khởi động (${reason}) trong ${Math.round(STARTUP_BACKUP_DELAY_MS / 1000)} giây.`);
   startupBackupHandle = setTimeout(() => {

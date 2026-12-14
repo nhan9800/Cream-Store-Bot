@@ -83,6 +83,18 @@ describe('backup restore verification and status reporting', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('leaves existing copies alone without a message receipt, even after an HTTP success', async () => {
+    const mock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, result: {} }) }));
+    vi.stubGlobal('fetch', mock);
+    process.env.TELEGRAM_BACKUP_TOKEN = 'telegram-token';
+    process.env.TELEGRAM_BACKUP_CHAT_ID = '-100123';
+    process.env.BACKUP_ENCRYPTION_KEY = 'k'.repeat(40);
+    const report = await backupDatabase({ snapshot: false });
+    expect(report.telegram).toMatchObject({ status: 'failed', error: 'NO_RECEIPT' });
+    expect(report.restoreVerification.integrity).toBe('ok');
+    expect(mock).toHaveBeenCalledOnce();
+  });
+
   it('uploads only the encrypted copy to Telegram and removes the temporary file', async () => {
     const bodies = [];
     vi.stubGlobal('fetch', vi.fn(async (_url, init) => {

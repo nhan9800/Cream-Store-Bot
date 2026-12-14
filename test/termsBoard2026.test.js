@@ -120,8 +120,10 @@ describe('Cenar terms board V2 (owner-approved 2026-11-28)', () => {
     const channel = {
       isTextBased: () => true,
       messages: {
-        fetch: vi.fn(async () => new Collection([[v1.id, v1], [other.id, other]])),
-        fetchPinned: vi.fn(async () => new Collection()),
+        fetch: vi.fn(async () => new Collection([[other.id, other]])),
+        fetchPins: vi.fn()
+          .mockResolvedValueOnce({ items: [{ message: other, pinnedTimestamp: 123 }], hasMore: true })
+          .mockResolvedValueOnce({ items: [{ message: v1 }], hasMore: false }),
       },
       send: vi.fn(),
     };
@@ -130,6 +132,7 @@ describe('Cenar terms board V2 (owner-approved 2026-11-28)', () => {
 
     const result = await publishTermsBoard(client);
     expect(result).toEqual({ status: 'updated', messageId: 'm-v1', removed: 0 });
+    expect(channel.messages.fetchPins).toHaveBeenLastCalledWith({ limit: 50, before: 123 });
     expect(channel.send).not.toHaveBeenCalled();
     expect(v1.edit).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(v1.edit.mock.calls[0][0].components.map((c) => c.toJSON()))).toContain('CENAR-TERMS-BOARD-V2');

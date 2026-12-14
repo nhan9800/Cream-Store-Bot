@@ -340,14 +340,15 @@ export async function buildClient() {
       const { autoSyncGuildEmojis } = await import('./services/emojiService.js');
       for (const guild of readyClient.guilds.cache.values()) {
         await guild.emojis.fetch().catch(() => null);
-        try {
-          const { syncYoutubeGuideEmojis } = await import('../scripts/sync-youtube-guide-emojis.js');
-          const syncedYoutube = await syncYoutubeGuideEmojis(guild);
-          const createdYoutube = syncedYoutube.filter((item) => item.status === 'created').length;
-          if (createdYoutube) console.log(`[EMOJI-YOUTUBE] Created ${createdYoutube} refreshed YouTube emoji(s) in ${guild.name}`);
-          await guild.emojis.fetch().catch(() => null);
-        } catch (error) {
-          console.warn(`[EMOJI-YOUTUBE] Sync skipped for ${guild.name}: ${error.message}`);
+        if (guild.id === STORE_ONE_GUILD_ID && config.guildId === STORE_ONE_GUILD_ID) {
+          try {
+            const { syncYoutubeGuideEmojis } = await import('../scripts/sync-youtube-guide-emojis.js');
+            const syncedYoutube = await syncYoutubeGuideEmojis(guild);
+            const createdYoutube = syncedYoutube.filter((item) => item.status === 'created').length;
+            if (createdYoutube) console.log(`[EMOJI-YOUTUBE] Created ${createdYoutube} refreshed YouTube emoji(s) in ${guild.name}`);
+          } catch (error) {
+            console.warn(`[EMOJI-YOUTUBE] Sync skipped for ${guild.name}: ${error.message}`);
+          }
         }
         const result = autoSyncGuildEmojis(guild);
         console.log(`[EMOJI-SYNC] Synced ${result.syncedCount} emojis for guild: ${guild.name}`);
@@ -390,8 +391,9 @@ export async function buildClient() {
       // own international price board and does not belong to these guild IDs.
       if (String(config.guildId) === STORE_ONE_GUILD_ID) {
         const { publishTermsBoard, publishGeminiTermsAddendum } = await import('./campaigns/termsBoard2026.js');
-        const termsBoard = await publishTermsBoard(readyClient);
-        console.log(`[TERMS-BOARD] status=${termsBoard.status} message=${termsBoard.messageId} removed=${termsBoard.removed}`);
+        await publishTermsBoard(readyClient)
+          .then(board => console.log(`[TERMS-BOARD] status=${board.status} message=${board.messageId} removed=${board.removed}`))
+          .catch(error => console.error('[TERMS-BOARD]', error.code ?? error.name));
         await publishGeminiTermsAddendum(readyClient)
           .then(messageId => console.log(`[GEMINI-TERMS] message=${messageId}`))
           .catch(error => console.error('[GEMINI-TERMS]', error.code || error.message));

@@ -77,6 +77,7 @@ async function fetchEmojiBuffer(asset) {
 }
 
 export async function syncYoutubeGuideEmojis(guild) {
+  if (guild.id !== YOUTUBE_JOIN_FAM_GUIDE.guildId) return [];
   await guild.emojis.fetch();
   const synced = [];
   for (const asset of YOUTUBE_GUIDE_EMOJIS) {

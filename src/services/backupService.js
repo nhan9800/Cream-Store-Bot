@@ -14,6 +14,7 @@ import {
   pruneTelegramBackups,
 } from './backupRemoteRetention.js';
 import { telegramSlotKey } from './backupStartupPolicy.js';
+import { telegramBackupRequest, probeTelegramTransport } from './backupTelegramTransport.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,17 +55,11 @@ async function sendBackupToTelegram(filePath) {
   const closePart = Buffer.from(`\r\n--${boundary}--`, 'utf8');
   const body = Buffer.concat([metaCaption, fileBuffer, closePart]);
 
-  const res = await fetch(`https://api.telegram.org/bot${botToken}/sendDocument`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': `multipart/form-data; boundary=${boundary}`,
-      'Content-Length': String(body.length),
-    },
-    body,
-  });
-
-  const data = await res.json();
-  if (!data.ok) throw new Error(data.description || 'Telegram API error');
+  const data = await telegramBackupRequest(botToken, 'sendDocument', {
+    'Content-Type': `multipart/form-data; boundary=${boundary}`,
+    'Content-Length': String(body.length),
+  }, body);
+  if (!Number.isSafeInteger(data.result?.message_id) || data.result.message_id <= 0) throw new Error('NO_RECEIPT');
   return data;
 }
 
@@ -186,10 +181,18 @@ export function readLatestBackupStatus() {
   }
 }
 
+export async function diagnosePreviousBackup() {
+  const report = readLatestBackupStatus();
+  if (report?.telegram?.status !== 'failed' || !process.env.TELEGRAM_BACKUP_TOKEN
+      || !process.env.TELEGRAM_BACKUP_CHAT_ID || report.encryption?.status !== 'success'
+      || Date.parse(report.telegram.retryAt) > Date.now()) return;
+  const status = await probeTelegramTransport();
+  console.log(`[BACKUP-TG] ${getBackupPrefix()} HTTPS probe=${status} (no upload)`);
+}
+
 function writeStatusFile(targetPath, report) {
   const temporaryPath = `${targetPath}.${process.pid}.tmp`;
   fs.writeFileSync(temporaryPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
-  if (fs.existsSync(targetPath)) fs.rmSync(targetPath, { force: true });
   fs.renameSync(temporaryPath, targetPath);
 }
 
@@ -270,7 +273,9 @@ export async function backupDatabase({ snapshot = true } = {}) {
   const slotKey = telegramSlotKey(now.getTime());
   const persistedSlot = lastTelegramSentAt(remoteStatePath);
   const remoteKeep = getRemoteKeepCount();
-  const telegramDue = telegramComplete
+  const retryAt = readLatestBackupStatus()?.telegram?.retryAt;
+  const rateLimited = Date.parse(retryAt) > now.getTime();
+  const telegramDue = telegramComplete && !rateLimited
     && lastTelegramSentSlot !== slotKey
     && (persistedSlot ? telegramSlotKey(persistedSlot) : null) !== slotKey;
   const googleDriveComplete = Boolean(clientEmail && privateKeyRaw && folderId);
@@ -308,6 +313,8 @@ export async function backupDatabase({ snapshot = true } = {}) {
     } else if (!telegramComplete) {
       report.telegram = { status: 'failed', reason: 'incomplete_configuration' };
       console.error('[BACKUP-TG] Cấu hình chưa đầy đủ; cần cả TELEGRAM_BACKUP_TOKEN và TELEGRAM_BACKUP_CHAT_ID.');
+    } else if (rateLimited) {
+      report.telegram = { status: 'failed', reason: 'rate_limited', retryAt };
     } else if (!telegramDue) {
       report.telegram = { status: 'skipped', reason: 'already_sent_this_slot', slot: slotKey };
       console.log(`[BACKUP-TG] Bỏ qua — lượt ${slotKey} đã gửi Telegram.`);
@@ -333,6 +340,7 @@ export async function backupDatabase({ snapshot = true } = {}) {
               keep: remoteKeep,
             });
             report.telegram.retention = { keep: remoteKeep, deleted: retention.deleted, failed: retention.failed.length };
+            if (retention.retryAt) report.telegram.retryAt = retention.retryAt;
             if (retention.failed.length) {
               console.error(`[BACKUP-TG] Không xóa được ${retention.failed.length} bản cũ:`, retention.failed.map((f) => f.error).join('; '));
             }
@@ -342,8 +350,9 @@ export async function backupDatabase({ snapshot = true } = {}) {
           }
         }
       } catch (error) {
-        report.telegram = { status: 'failed', error: String(error.message || error) };
-        console.error('[BACKUP-TG] Thất bại khi gửi lên Telegram:', error.message);
+        const code = /^[A-Z0-9_]+(?:\/IPV4_[A-Z0-9_]+)?$/.test(error.message) ? error.message : 'UPLOAD_ERROR';
+        report.telegram = { status: 'failed', error: code, retryAt: error.retryAt };
+        console.error(`[BACKUP-TG] ${backupPrefix} upload failed (${code})`);
       }
     }
 

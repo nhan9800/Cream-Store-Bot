@@ -7,6 +7,30 @@ import { getRemoteKeepCount, pruneGoogleDriveBackups, pruneTelegramBackups } fro
 afterEach(() => vi.unstubAllGlobals());
 
 describe('remote backup retention', () => {
+  it('saves the new receipt before pruning and stops immediately on flood control', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cenar-retention-'));
+    try {
+      const statePath = path.join(dir, 'state.json');
+      const now = Date.now();
+      const entries = [1, 2, 3].map(messageId => ({
+        messageId, sentAt: new Date(now - (3 - messageId) * 1000).toISOString(),
+      }));
+      fs.writeFileSync(statePath, JSON.stringify({ telegram: entries.slice(0, 2) }));
+      let persisted;
+      const mock = vi.fn(async () => {
+        persisted = JSON.parse(fs.readFileSync(statePath, 'utf8')).telegram[0];
+        return { status: 429, json: async () => ({ ok: false, parameters: { retry_after: 3600 } }) };
+      });
+      vi.stubGlobal('fetch', mock);
+      const result = await pruneTelegramBackups({ statePath, token: 't', chatId: 'c', keep: 1, now, newEntry: entries[2] });
+      expect(persisted).toEqual(entries[2]);
+      expect(mock).toHaveBeenCalledOnce();
+      expect(Date.parse(result.retryAt)).toBeGreaterThanOrEqual(now + 3600_000);
+      expect(JSON.parse(fs.readFileSync(statePath, 'utf8')).telegram).toEqual(entries.reverse());
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('defaults to keeping only the newest backup', () => {
     expect(getRemoteKeepCount({})).toBe(1);
     expect(getRemoteKeepCount({ BACKUP_REMOTE_KEEP: '3' })).toBe(3);
