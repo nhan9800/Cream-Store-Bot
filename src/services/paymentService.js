@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { AttachmentBuilder, EmbedBuilder, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags } from 'discord.js';
 import QRCode from 'qrcode';
 import { assertPaymentConfig, config, getPayOSCancelUrl, getPayOSReturnUrl, getWebhookUrl } from '../config.js';
+import { bookingCallbackUrl, isBookingPayosCode } from '../utils/bookingPayos.js';
 import {
   getLatestOrderByTicketChannel,
   getOrderByCode,
@@ -124,8 +125,9 @@ export function verifyPayOSWebhookSignature(data, signature) {
 }
 
 function buildPayOSRequestPayload(order, bookingDeadline) {
-  const returnUrl = getPayOSReturnUrl();
-  const cancelUrl = getPayOSCancelUrl();
+  const dedicated = isBookingPayosCode(order.payosOrderCode ?? order.payos_order_code);
+  const returnUrl = dedicated ? bookingCallbackUrl(getPayOSReturnUrl()) : getPayOSReturnUrl();
+  const cancelUrl = dedicated ? bookingCallbackUrl(getPayOSCancelUrl()) : getPayOSCancelUrl();
   if (!returnUrl || !cancelUrl) {
     throw new Error('Thiếu PUBLIC_BASE_URL hoặc PAYOS_RETURN_PATH / PAYOS_CANCEL_PATH trong .env.');
   }
@@ -291,11 +293,13 @@ async function createOrLoadPayOSLinkUnlocked(order) {
     throw new OrderPaymentError('PAYMENT_IDENTITY_MISMATCH', 'Số tiền hoặc hóa đơn đã thay đổi. Vui lòng lấy lại đơn trước khi tạo QR.');
   }
   const booking = getBookingInvoiceForOrder(db, persisted);
+  const dedicated = isBookingPayosCode(order.payosOrderCode ?? order.payos_order_code);
+  if (dedicated && !booking) throw new OrderPaymentError('PAYMENT_IDENTITY_MISMATCH', 'Thiếu hóa đơn Booking.');
   const bookingDeadline = booking?.checkout_expires_at;
   const clearToOfferBooking = () => !bookingDeadline || bookingDeadline > Date.now();
   if (booking) {
     if (!clearToOfferBooking()) throw new OrderPaymentError('BOOKING_HOLD_EXPIRED', 'Ca tự đặt đã hết thời gian giữ chỗ.');
-    if (bookingDeadline && process.env.BOOKING_PAYOS_ENABLED !== 'true') {
+    if ((bookingDeadline || dedicated) && process.env.BOOKING_PAYOS_ENABLED !== 'true') {
       throw new OrderPaymentError('BOOKING_PAYMENTS_DISABLED', 'Thanh toán Booking đang tạm đóng.');
     }
     // Keep the invoice amount and provider payment identity from the ledger.
@@ -497,6 +501,7 @@ export async function repriceOrderPaymentQr({ guild, orderCode, amount, actorId,
 }
 
 export async function confirmPayOSWebhookUrl() {
+  if (config.sharedPayosWebhook) throw new Error('Webhook dùng chung do Store 1 quản lý.');
   assertPaymentConfig();
   const webhookUrl = getWebhookUrl();
   if (!webhookUrl) {
@@ -937,17 +942,25 @@ export async function handlePayOSWebhook({ client, body }) {
   }
 
   const payosOrderCode = Number(payload.data.orderCode);
+  const dedicated = isBookingPayosCode(payosOrderCode);
+  if (dedicated) {
+    const bound = getOrderByPayOSCode(payosOrderCode);
+    const invoice = getBookingInvoiceForOrder(db, bound);
+    if (!invoice || !isBookingPayOSReceipt(bound, invoice, payload.data) || Number(payload.data.amount) !== invoice.amount) {
+      return { ok: true, status: 200, body: { ok: true, message: 'Ignored mismatched booking invoice identity' } };
+    }
+  }
 
   // Retired identities are checked before any wallet/boost/description fallback.
   const incomingResult = String(payload.data.code ?? payload.code ?? '').trim();
   const incomingSuccess = payload.success === true || (payload.success === null && incomingResult === '00');
-  if (incomingSuccess && incomingResult === '00') {
+  if (!dedicated && incomingSuccess && incomingResult === '00') {
     const retired = recordRetiredQrReceipt(payload.data);
     if (retired) return {ok:true,status:200,body:{ok:true,message:'Replaced QR payment retained for manual reconciliation',order_code:retired.orderCode}};
   }
 
   // 1. Kiểm tra xem có phải đơn NẠP TIỀN ví không
-  if (Number.isFinite(payosOrderCode)) {
+  if (!dedicated && Number.isFinite(payosOrderCode)) {
     const topup = getTopupByPayOSCode(payosOrderCode);
     if (topup) {
       const resultCode = String(payload.data.code ?? payload.code ?? '').trim();
@@ -979,7 +992,7 @@ export async function handlePayOSWebhook({ client, body }) {
   }
 
   // 2. Kiểm tra xem có phải đơn BOOST SERVER không
-  if (Number.isFinite(payosOrderCode)) {
+  if (!dedicated && Number.isFinite(payosOrderCode)) {
     const resultCode = String(payload.data.code ?? payload.code ?? '').trim();
     const isSuccess  = payload.success === true || (payload.success === null && resultCode === '00');
     if (isSuccess && resultCode === '00') {
@@ -1003,17 +1016,17 @@ export async function handlePayOSWebhook({ client, body }) {
 
   // 2. Tìm đơn hàng thông thường
   let order = Number.isFinite(payosOrderCode) ? getOrderByPayOSCode(payosOrderCode) : null;
-  const matched = findOrderByIncomingPaymentCode({
+  const matched = dedicated ? {} : findOrderByIncomingPaymentCode({
     orderCode: payload.data.orderCode,
     description: payload.data.description,
     reference: payload.data.reference,
   });
 
-  if (!order) {
+  if (!order && !dedicated) {
     order = matched.order || getOrderByPaymentCode(String(payload.data.description ?? '').trim().toUpperCase());
   }
 
-  if (order && matched.matchedCode) {
+  if (order && matched.matchedCode && !isBookingPayosCode(order.payos_order_code)) {
     syncPaymentCodeIfPossible(order, matched.matchedCode);
   }
 
@@ -1030,6 +1043,9 @@ export async function handlePayOSWebhook({ client, body }) {
   const mismatchedRevision = recordRetiredQrReceipt(payload.data, order);
   if (mismatchedRevision) return {ok:true,status:200,body:{ok:true,message:'QR payment identity retained for manual reconciliation',order_code:order.order_code}};
   const booking = getBookingInvoiceForOrder(db, order);
+  if (isBookingPayosCode(order.payos_order_code) && (!booking || !dedicated)) {
+    return { ok: true, status: 200, body: { ok: true, message: 'Ignored mismatched booking invoice identity' } };
+  }
   if (booking && !isBookingPayOSReceipt(order, booking, payload.data)) {
     return { ok: true, status: 200, body: { ok: true, message: 'Ignored mismatched booking invoice identity' } };
   }
@@ -1074,6 +1090,10 @@ export async function syncPaymentStatusFromPayOS({ client, orderCode = null, pay
     return { order: getOrderByCode(order.order_code), state, synced: false, needsReview: true };
   }
   const booking = getBookingInvoiceForOrder(db, order);
+  if (state === 'PAID' && isBookingPayosCode(order.payos_order_code)
+    && (!booking || !isBookingPayOSReceipt(order, booking, info) || getPayOSReceivedAmount(info) !== booking.amount)) {
+    return { order, state, synced: false, needsReview: true };
+  }
   const needsNotificationRepair = order.payment_status === 'PAID'
     && (booking ? booking.status === 'PENDING' : !hasPaymentConfirmationLog(order.order_code));
 

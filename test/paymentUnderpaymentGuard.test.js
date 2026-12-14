@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { createBookingPaymentOrder } from '../src/services/bookingPaymentService.js';
+import { handlePayOSWebhook } from '../src/services/paymentService.js';
 import path from 'node:path';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +36,7 @@ function pendingOrder() {
     createdById: ticket.customer_id });
 }
 
-function pendingBooking() {
+function pendingBooking(shared = false) {
   const guildId = STORE_TWO_GUILD_ID;
   const customerId = '123456789012345678';
   const actorId = '123456789012345679';
@@ -43,7 +46,8 @@ function pendingBooking() {
   ledger.createSession({ guildId, ticketId: ticket.id, service: 'voice', startsAt: Date.now() + 60_000, durationMinutes: 30 });
   ledger.assignHost({ guildId, ticketId: ticket.id, actorId, hostId: '123456789012345681' });
   const invoice = ledger.createInvoice({ guildId, ticketId: ticket.id, actorId, hourlyPrice: 100_000, hourlyWage: 60_000,
-    createPaymentOrder: ({ amount, ticketChannelId }) => createOrder({ guildId, ticketId: ticket.id, ticketChannelId, customerId,
+    createPaymentOrder: shared ? createBookingPaymentOrder(guildId, ticket.id, actorId)
+      : ({ amount, ticketChannelId }) => createOrder({ guildId, ticketId: ticket.id, ticketChannelId, customerId,
       orderCode: 'CN_938155', productName: 'Cenar Booking', serviceType: 'service', quantity: 1, totalAmount: amount,
       orderLogChannelId: ticketChannelId, createdById: actorId }),
   });
@@ -124,6 +128,53 @@ describe('real receipt required before confirming an order', () => {
       transactionId: 'overpaid', amount: 160_000, rawPayload: { amount: 160_000 } });
     expect(result.updated).toMatchObject({ payment_status: 'PAID', amount_paid: 160_000 });
     expect(db.prepare('SELECT amount FROM payment_events WHERE order_code = ?').get(order.order_code).amount).toBe(160_000);
+  });
+
+  it('settles a signed shared-merchant receipt once and ignores colliding descriptions, links and amounts', async () => {
+    const other = pendingOrder();
+    const { guildId, ticket, invoice, order, ledger } = pendingBooking(true);
+    expect(order.payos_order_code).toBe(7_000_000_000_000 + invoice.id);
+    const client = { guilds: { fetch: vi.fn() }, users: { fetch: vi.fn() } };
+    function send(changes = {}, tamper = false) {
+      const data = { orderCode: invoice.provider_order_code, paymentLinkId: 'booking-pay-link', amount: 50_000,
+        code: '00', reference: 'shared-test', description: other.order_code, ...changes };
+      const message = Object.keys(data).sort().map(key => key + '=' + data[key]).join('&');
+      const signature = createHmac('sha256', 'test-checksum').update(message).digest('hex');
+      return handlePayOSWebhook({ client, body: { data, success: true, signature: tamper ? '0'.repeat(64) : signature } });
+    }
+    expect((await send({}, true)).status).toBe(400);
+    await send({ orderCode: order.payos_order_code + 500 });
+    await send({ paymentLinkId: 'unrelated' });
+    await send({ amount: 49_999 });
+    await send({ amount: 50_001 });
+    await send({ code: '01' });
+    assertUntouched(order, client);
+    assertUntouched(other, client);
+    expect((await send()).body.order_code).toBe(order.order_code);
+    expect((await send()).body.message).toMatch(/Duplicate/);
+    expect(getOrderByCode(other.order_code).payment_status).toBe('UNPAID');
+    expect(getOrderByCode(order.order_code).payment_code).toBe(order.order_code);
+    expect(ledger.listInvoices(guildId, ticket.id)[0].status).toBe('PAID');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM payment_events').get().n).toBe(1);
+  });
+
+  it('respects the switch and builds Store 2 return URLs only for new Booking bills', async () => {
+    const { order } = pendingBooking(true);
+    db.prepare('UPDATE orders SET payment_link_id=NULL WHERE id=?').run(order.id);
+    const fresh = getOrderByCode(order.order_code);
+    const provider = mockPayOS(fresh, { status: 'PENDING', amount: 50_000, checkoutUrl: 'https://pay.payos.vn/web/test' });
+    try {
+      vi.stubEnv('BOOKING_PAYOS_ENABLED', 'false');
+      await expect(createOrLoadPayOSLink(fresh)).rejects.toMatchObject({ code: 'BOOKING_PAYMENTS_DISABLED' });
+      expect(provider).not.toHaveBeenCalled();
+      vi.stubEnv('BOOKING_PAYOS_ENABLED', 'true');
+      await createOrLoadPayOSLink(fresh);
+      expect(JSON.parse(provider.mock.calls[0][1].body)).toMatchObject({ orderCode: fresh.payos_order_code,
+        returnUrl: 'https://bot.example.com/store2/payments/payos/return',
+        cancelUrl: 'https://bot.example.com/store2/payments/payos/cancel' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('settles a dedicated booking from its exact PayOS link without enqueuing commerce delivery', async () => {

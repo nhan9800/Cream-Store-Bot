@@ -12,7 +12,7 @@ export function bookingPayosAvailable(guildId) {
 
 export function createBookingPaymentOrder(guildId, ticketId, actorId) {
   return ({ customerId, ticketChannelId, amount, invoiceId }) => createOrder({
-    guildId, ticketId, ticketChannelId, customerId, quantity: 1,
+    guildId, ticketId, ticketChannelId, customerId, quantity: 1, bookingInvoiceId: invoiceId,
     productName: `Phiên Cenar Booking #${ticketId}`, serviceType: 'service', note: `BOOKING_INVOICE:${invoiceId}`,
     totalAmount: amount, orderLogChannelId: ticketChannelId, createdById: actorId,
   });

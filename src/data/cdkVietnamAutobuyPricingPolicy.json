@@ -338,9 +338,33 @@
       "accountForm": "CDK Grok Premium theo nhãn nguồn. Kiểm tra hình thức kích hoạt và điều kiện tài khoản với shop trước khi đặt.",
       "reason": null,
       "comparisonDisclosure": "Grok Premium · 30 USD/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực. Đây là mức so sánh thận trọng, không cam kết gói nguồn trùng hạng chính hãng."
+    },
+    {
+      "productKey": "cdkvietnam:9",
+      "expectedName": "CDK Grok Plus 1 tháng BHF",
+      "deliveryMode": "automatic",
+      "enabled": false,
+      "reason": "RETAIL_REFERENCE_UNVERIFIED",
+      "reviewNote": "Giá nhập tại lần kiểm tra đã cao hơn mốc Grok Plus 8 USD. Chưa xác minh quyền lợi CDK."
+    },
+    {
+      "productKey": "cdkvietnam:20",
+      "expectedName": "Nâng cấp Gemini Ultra (5x) 1 tháng BH Gói",
+      "deliveryMode": "manual",
+      "enabled": false,
+      "reason": "SUPPLIER_ACTIVATION_UNCONFIRMED",
+      "reviewNote": "Khác gói 20x. Chưa xác minh điều kiện nâng cấp và nguồn bảo hành."
+    },
+    {
+      "productKey": "cdkvietnam:21",
+      "expectedName": "Nâng cấp Gemini Pro 5TB 1 tháng BH Gói",
+      "deliveryMode": "manual",
+      "enabled": false,
+      "reason": "SUPPLIER_ACTIVATION_UNCONFIRMED",
+      "reviewNote": "Gói một tháng từ CDK chưa được xác nhận hình thức nâng cấp. Tách khỏi nguồn riêng 3 và 6 tháng."
     }
   ],
-  "reviewRevision": "reference-check-20261214-v1",
+  "reviewRevision": "reference-check-20261214-v2",
   "fx": {
     "kind": "DATED_BANK_SELL_RATE",
     "bank": "Vietcombank",

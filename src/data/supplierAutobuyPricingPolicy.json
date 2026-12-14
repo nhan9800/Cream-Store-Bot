@@ -1,6 +1,6 @@
 {
-  "version": "dopermind-2026-12-14-v1",
-  "reviewRevision": "reference-check-20261214-v1",
+  "version": "dopermind-2026-12-14-v2",
+  "reviewRevision": "reference-check-20261214-v2",
   "checkedAt": "2026-12-13T19:01:00.000Z",
   "referenceMaxAgeDays": 30,
   "pricingDefaults": {
@@ -555,6 +555,19 @@
       "checkedAt": "2026-12-13T19:01:00.000Z",
       "referenceCapVnd": 210000,
       "notes": "Mốc Plus 8 USD/tháng cho Cursor và Grok. Không mặc định có Cursor Pro, mô hình bên thứ ba hay tín dụng API."
+    },
+    "wink_vip_month": {
+      "url": "https://apps.apple.com/vn/app/wink-video-enhancer-editor/id1594288016",
+      "title": "Wink VIP · App Store VN",
+      "kind": "BENCHMARK",
+      "currency": "VND",
+      "price": 179000,
+      "unit": "tháng",
+      "quantity": 1,
+      "divisor": 1,
+      "checkedAt": "2026-12-14T13:39:59.552Z",
+      "referenceCapVnd": 179000,
+      "notes": "Đối chiếu Wink VIP tự gia hạn theo tháng trên App Store Việt Nam. Gói nguồn 30 ngày, không phải VIP+."
     }
   },
   "blockedReasonDescriptions": {
@@ -1516,7 +1529,7 @@
       "expectedName": "Grok Super CDK 1T (BHF)",
       "category": "AI",
       "enabled": true,
-      "markupVnd": 150000,
+      "markupVnd": 100000,
       "reserveVnd": 25000,
       "referenceId": "grok_premium_month",
       "referenceCapVnd": 787500,
@@ -1525,7 +1538,8 @@
       "warrantyLabel": "Bảo hành đủ thời hạn gói theo công bố nguồn.",
       "accountForm": "Mã kích hoạt từ nguồn; chưa xác minh điều kiện tài khoản nhận.",
       "reason": null,
-      "comparisonDisclosure": "Grok Premium · 30 USD/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực. Đây là mức so sánh thận trọng, không cam kết gói nguồn trùng hạng chính hãng."
+      "comparisonDisclosure": "Grok Premium · 30 USD/tháng (mốc tham khảo). Giá trực tiếp, quyền lợi và hình thức cấp có thể khác theo khu vực. Đây là mức so sánh thận trọng, không cam kết gói nguồn trùng hạng chính hãng.",
+      "reviewNote": "Giữ mốc so sánh thận trọng, khoản dự phòng và phí. Chỉ mở khi đúng gói và còn hàng."
     },
     {
       "productKey": "desc_e83df1d3-c1ad-4208-84a3-50de267d9372",
@@ -2363,6 +2377,190 @@
       "comparisonDisclosure": null,
       "reviewEvidenceUrl": "https://support.google.com/googleone/answer/17422238",
       "reviewNote": "Google AI Pro 5 TB có thật, nhưng hàng Edu US chưa nêu thời hạn, điều kiện sinh viên/SheerID, quyền kiểm soát tài khoản và nội dung bàn giao. Không mặc định trial đủ điều kiện cho mọi khách."
+    },
+    {
+      "productKey": "desc_2a9b5f94-bb8c-4342-b54f-8762b25fabda",
+      "expectedName": "API Token 1.000 Ảnh HD",
+      "enabled": false,
+      "reason": "OPAQUE_TOKEN_PLAN",
+      "reviewNote": "Thiếu thông tin dịch vụ, mô hình và quyền sử dụng theo số lượt."
+    },
+    {
+      "productKey": "desc_f198e915-6e47-4b86-b4f5-02c09f55e693",
+      "expectedName": "API Token 1.000 Videos HD",
+      "enabled": false,
+      "reason": "OPAQUE_TOKEN_PLAN",
+      "reviewNote": "Thiếu thông tin dịch vụ, mô hình và quyền sử dụng theo số lượt."
+    },
+    {
+      "productKey": "desc_9371913a-1828-455a-9cb1-56dde07f5b8b",
+      "expectedName": "API Token 10.000 Ảnh HD",
+      "enabled": false,
+      "reason": "OPAQUE_TOKEN_PLAN",
+      "reviewNote": "Thiếu thông tin dịch vụ, mô hình và quyền sử dụng theo số lượt."
+    },
+    {
+      "productKey": "desc_9c054c64-2145-4b45-b272-1f32f6c07bc0",
+      "expectedName": "API Token 10.000 Videos HD",
+      "enabled": false,
+      "reason": "OPAQUE_TOKEN_PLAN",
+      "reviewNote": "Thiếu thông tin dịch vụ, mô hình và quyền sử dụng theo số lượt."
+    },
+    {
+      "productKey": "desc_6972e5b4-0bdb-414c-8fd1-b47f63bfbae5",
+      "expectedName": "API Token 3.000 Ảnh HD",
+      "enabled": false,
+      "reason": "OPAQUE_TOKEN_PLAN",
+      "reviewNote": "Thiếu thông tin dịch vụ, mô hình và quyền sử dụng theo số lượt."
+    },
+    {
+      "productKey": "desc_e362ada3-baa7-4232-8ab1-d0cdf90b7ec0",
+      "expectedName": "API Token 3.000 Videos HD",
+      "enabled": false,
+      "reason": "OPAQUE_TOKEN_PLAN",
+      "reviewNote": "Thiếu thông tin dịch vụ, mô hình và quyền sử dụng theo số lượt."
+    },
+    {
+      "productKey": "desc_cb88e72f-8925-4c9f-a7a1-b070ddbe8460",
+      "expectedName": "CDK Gemini 5TB 3T-12T Mới",
+      "enabled": false,
+      "reason": "SUPPLIER_DURATION_UNCONFIRMED",
+      "reviewNote": "Kỳ hạn dao động từ 3 đến 12 tháng."
+    },
+    {
+      "productKey": "desc_bf051d11-abe5-499f-bdeb-5b4173f24643",
+      "expectedName": "CDK Gemini Pro 5TB 3 Tháng",
+      "enabled": false,
+      "reason": "ACTIVATION_ELIGIBILITY_UNVERIFIED",
+      "reviewNote": "Chưa xác nhận điều kiện kích hoạt và phạm vi bảo hành CDK. Tách khỏi nguồn Antigravity riêng."
+    },
+    {
+      "productKey": "desc_f654abd0-a254-4834-94bc-502b6683c0c9",
+      "expectedName": "CDK Gemini Pro Pixel 3T Mới",
+      "enabled": false,
+      "reason": "ACTIVATION_ELIGIBILITY_UNVERIFIED",
+      "reviewNote": "Chưa xác nhận điều kiện thiết bị Pixel."
+    },
+    {
+      "productKey": "desc_0c56a5c5-b9fd-49c8-a7a2-cd9ce129a8c0",
+      "expectedName": "ChatGPT Plus UPI 1 Tháng",
+      "enabled": false,
+      "reason": "REGION_ENTITLEMENT_UNVERIFIED",
+      "reviewNote": "Chưa xác nhận khu vực và phương thức thanh toán UPI."
+    },
+    {
+      "productKey": "desc_653af6ee-cc80-422d-8521-74c9231e2ef7",
+      "expectedName": "Gemini Plus Link 12 Tháng",
+      "enabled": false,
+      "reason": "ACTIVATION_ELIGIBILITY_UNVERIFIED",
+      "reviewNote": "Cần kiểm tra điều kiện nhận ưu đãi, thẻ và khu vực."
+    },
+    {
+      "productKey": "desc_30d48015-da2f-466a-b2ec-1a0f3f8bf916",
+      "expectedName": "Gemini Plus Link 12T - Card",
+      "enabled": false,
+      "reason": "ACTIVATION_ELIGIBILITY_UNVERIFIED",
+      "reviewNote": "Cần kiểm tra điều kiện nhận ưu đãi, thẻ và khu vực."
+    },
+    {
+      "productKey": "desc_9bb20f71-db1a-4886-9df9-2f4d86e1d811",
+      "expectedName": "Gemini Plus Link 6 Tháng",
+      "enabled": false,
+      "reason": "ACTIVATION_ELIGIBILITY_UNVERIFIED",
+      "reviewNote": "Cần kiểm tra điều kiện nhận ưu đãi, thẻ và khu vực."
+    },
+    {
+      "productKey": "desc_b2a9b844-8d1d-43c6-9f87-0bed144a9d28",
+      "expectedName": "Gemini Pro 5TB Edu US 12T",
+      "enabled": false,
+      "reason": "EDUCATION_ELIGIBILITY_UNVERIFIED",
+      "reviewNote": "Cần xác nhận quyền lợi giáo dục tại Mỹ."
+    },
+    {
+      "productKey": "desc_cad6b092-14a9-4109-b463-68898495705b",
+      "expectedName": "GPT Pro 500 Acc 1T (BHF)",
+      "enabled": false,
+      "reason": "ACCOUNT_PROVISIONING_UNVERIFIED",
+      "reviewNote": "Chưa xác nhận hình thức cấp tài khoản và quyền sử dụng."
+    },
+    {
+      "productKey": "desc_e935c4e5-0e63-4dde-b8a4-6d40a6a3a4b3",
+      "expectedName": "Grok Plus 7 Ngày (BH5D)",
+      "enabled": false,
+      "reason": "RETAIL_REFERENCE_UNVERIFIED",
+      "reviewNote": "Không có đối chiếu chính hãng cùng kỳ hạn ngắn."
+    },
+    {
+      "productKey": "desc_14055e14-9784-400c-b0f9-11443577439f",
+      "expectedName": "Grok Super 1 Ngày (KBH)",
+      "enabled": false,
+      "reason": "RETAIL_REFERENCE_UNVERIFIED",
+      "reviewNote": "Không có đối chiếu chính hãng cùng kỳ hạn ngắn."
+    },
+    {
+      "productKey": "desc_3566fe70-27f2-47cb-8fd1-7703e0a9f29f",
+      "expectedName": "Kling Standard 1000 Cre 1T",
+      "enabled": false,
+      "reason": "BUNDLE_ENTITLEMENTS_UNVERIFIED",
+      "reviewNote": "Chưa xác nhận số credit, quyền thương mại và chỗ ngồi."
+    },
+    {
+      "productKey": "desc_dc8c189c-0fe9-434f-97c1-e247a3aabf9c",
+      "expectedName": "Kling Team 10.000 Cre 1T",
+      "enabled": false,
+      "reason": "BUNDLE_ENTITLEMENTS_UNVERIFIED",
+      "reviewNote": "Chưa xác nhận số credit, quyền thương mại và chỗ ngồi."
+    },
+    {
+      "productKey": "desc_1e647a5a-5080-417c-a187-6f328a544686",
+      "expectedName": "Meitu Vip+ 30 Ngày (BHF)",
+      "enabled": false,
+      "reason": "BUNDLE_ENTITLEMENTS_UNVERIFIED",
+      "reviewNote": "Giá VIP thường không xác nhận quyền lợi VIP+ và số thiết bị."
+    },
+    {
+      "productKey": "desc_9c5a4a77-cc0e-48d6-8609-5cc047287322",
+      "expectedName": "Meitu Vip+ 5 Tbi 30D (BHF)",
+      "enabled": false,
+      "reason": "BUNDLE_ENTITLEMENTS_UNVERIFIED",
+      "reviewNote": "Giá VIP thường không xác nhận quyền lợi VIP+ và số thiết bị."
+    },
+    {
+      "productKey": "desc_ce88514e-f071-4541-9abc-70f440a8343f",
+      "expectedName": "Minimax Explorer 1T (BH20D)",
+      "enabled": false,
+      "reason": "RETAIL_REFERENCE_UNVERIFIED",
+      "reviewNote": "Chưa xác nhận hạn mức và giá cùng loại gói."
+    },
+    {
+      "productKey": "desc_df5d11cb-c8c9-496d-84c2-e2f66b95c1fd",
+      "expectedName": "Minimax Go 1 Tháng (BH20D)",
+      "enabled": false,
+      "reason": "RETAIL_REFERENCE_UNVERIFIED",
+      "reviewNote": "Chưa xác nhận hạn mức và giá cùng loại gói."
+    },
+    {
+      "productKey": "desc_40f0a82e-3be4-4ca5-89e7-866e9ca8650c",
+      "expectedName": "Test Bot",
+      "enabled": false,
+      "reason": "PLAN_IDENTITY_UNVERIFIED",
+      "reviewNote": "Sản phẩm thử nghiệm. Không mở bán."
+    },
+    {
+      "productKey": "desc_5364981d-9112-4bb7-8247-3e9770f92989",
+      "expectedName": "Wink Vip 30 Ngày (BHF)",
+      "category": "Sáng tạo",
+      "enabled": true,
+      "markupVnd": 30000,
+      "reserveVnd": 5000,
+      "referenceId": "wink_vip_month",
+      "referenceCapVnd": 179000,
+      "termLabel": "30 ngày",
+      "durationDays": 30,
+      "warrantyLabel": "Bảo hành 30 ngày theo gói nguồn BHF.",
+      "accountForm": "Nội dung bàn giao từ kho nguồn. Không cam kết nâng cấp tài khoản riêng.",
+      "reason": null,
+      "comparisonDisclosure": "Đối chiếu Wink VIP tự gia hạn theo tháng trên App Store Việt Nam. Gói nguồn 30 ngày, không phải VIP+."
     }
   ],
   "sourceReview": {

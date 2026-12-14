@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
+import { sharedBookingConfig } from './utils/bookingPayos.js';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -11,10 +12,17 @@ const envPath = path.resolve(projectRoot, envFileName);
 const envExamplePath = path.resolve(projectRoot, '.env.example');
 const envFileExists = fs.existsSync(envPath);
 
-dotenv.config({
-  path: envPath,
-  override: true,
-});
+function loadStoreEnvironment() {
+  const pairedChild = process.env.IS_CHILD_BOT === 'true' && envFileName === '.env.store2';
+  const primary = pairedChild ? { ...process.env } : null;
+  const loaded = dotenv.config({ path: envPath, override: true });
+  if (!pairedChild || loaded.error) return false;
+  const shared = sharedBookingConfig(primary, process.env);
+  if (!shared) return false;
+  process.env.BOOKING_PAYOS_ENABLED = String(shared.enabled);
+  return shared.protectWebhook;
+}
+const sharedPayosWebhook = loadStoreEnvironment();
 
 function normalizeEnvValue(value) {
   if (value === undefined || value === null) return undefined;
@@ -221,7 +229,8 @@ export const config = {
   payosWebhookPath: pathWithLeadingSlash('PAYOS_WEBHOOK_PATH', '/webhooks/payos'),
   payosReturnPath: pathWithLeadingSlash('PAYOS_RETURN_PATH', '/payments/payos/return'),
   payosCancelPath: pathWithLeadingSlash('PAYOS_CANCEL_PATH', '/payments/payos/cancel'),
-  payosAutoConfirmWebhook: getBooleanEnv('PAYOS_AUTO_CONFIRM_WEBHOOK', false),
+  sharedPayosWebhook,
+  payosAutoConfirmWebhook: !sharedPayosWebhook && getBooleanEnv('PAYOS_AUTO_CONFIRM_WEBHOOK', false),
   payosExpireMinutes: Math.max(1440, Number.parseInt(getEnv('PAYOS_EXPIRE_MINUTES', '1440'), 10) || 1440),
   binancePayEnabled: getBooleanEnv('BINANCE_PAY_ENABLED', false),
   binancePayApiKey: getEnv('BINANCE_PAY_API_KEY', ''),
