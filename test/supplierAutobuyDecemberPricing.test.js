@@ -19,11 +19,22 @@ describe.each([
 ])('%s December reference review', (provider, file, previous) => {
   const policy = load('../src/data/' + file + 'PricingPolicy.json');
   const historical = load('./fixtures/pricing-' + previous + '.json');
-  const nowMs = Date.parse(policy.checkedAt);
   const approved = policy.products.filter(row => row.enabled);
+  const nowMs = Math.max(Date.parse(policy.checkedAt),
+    ...approved.map(row => Date.parse(policy.references[row.referenceId].checkedAt)));
 
   it('keeps excluded SKUs off, requires exact identities and documents every reviewed exception', () => {
-    expect(policy.products.map(p => p.productKey)).toEqual(historical.products.map(p => p.productKey));
+    const previousCount = historical.products.length;
+    expect(policy.products.slice(0, previousCount).map(p => p.productKey)).toEqual(historical.products.map(p => p.productKey));
+    const added = policy.products.slice(previousCount);
+    expect(added).toHaveLength(provider === 'cdkvietnam' ? 3 : 25);
+    expect(added.filter(p => p.enabled).map(p => p.expectedName)).toEqual(
+      provider === 'cdkvietnam' ? [] : ['Wink Vip 30 Ngày (BHF)']);
+    for (const row of added.filter(p => !p.enabled)) {
+      expect(row.reviewNote).toBeTruthy();
+      expect(row.reason).toBeTruthy();
+      expect(priceSupplierProduct(source(row), row, policy, { nowMs })).toEqual({ ok: false, reason: row.reason });
+    }
     expect(policy.pricingDefaults).toEqual(historical.pricingDefaults);
     expect(policy.referenceMaxAgeDays).toBe(30);
     for (const old of historical.products) {
@@ -61,7 +72,9 @@ describe.each([
       expect(priceSupplierProduct(sample, row, policy, { nowMs, override: { price_vnd: r.referenceCapVnd } }).ok).toBe(false);
       expect(priceSupplierProduct(sample, row, policy, { nowMs, override: { price_vnd: 1000 } }).ok).toBe(false);
       expect(priceSupplierProduct(sample, { ...row, referenceCapVnd: r.referenceCapVnd + 1 }, policy, { nowMs }).ok).toBe(false);
-      expect(priceSupplierProduct(sample, row, policy, { nowMs: nowMs + 30 * day }).reason).toBe('REFERENCE_STALE');
+      const expiry = Date.parse(r.checkedAt) + 30 * day;
+      expect(priceSupplierProduct(sample, row, policy, { nowMs: expiry - 1 })).toEqual(price);
+      expect(priceSupplierProduct(sample, row, policy, { nowMs: expiry }).reason).toBe('REFERENCE_STALE');
     }
   });
 

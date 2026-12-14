@@ -7,6 +7,7 @@ import { resolveLauncherPorts } from './utils/ports.js';
 import { acquireProcessLock } from './utils/processLock.js';
 import { watchLauncherConnection } from './utils/launcherConnection.js';
 import { resolveOAuthCallbackStore } from './utils/oauthCallbackRouting.js';
+import { isBookingPayosCode } from './utils/bookingPayos.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -286,7 +287,11 @@ if (process.env.IS_CHILD_BOT === 'true') {
         try {
           const payload = JSON.parse(bodyData);
           const payosOrderCode = payload?.data?.orderCode;
-          if (payosOrderCode) {
+          if (isBookingPayosCode(Number(payosOrderCode))) {
+            // Routing hint only. Store 2 authenticates the signed payload and checks its ledger.
+            targetPort = STORE2_PORT;
+            targetUrl = '/webhooks/payos';
+          } else if (payosOrderCode) {
             const Database = (await import('better-sqlite3')).default;
             const code = Number(payosOrderCode);
 

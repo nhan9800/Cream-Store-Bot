@@ -40,9 +40,37 @@ describe('external probes', () => {
   it('rejects outages, invalid pages and timeouts without revealing response data', async () => {
     expect(await probe('catalog', async () => new Response('private', { status: 503 }))).toBe('HTTP 503');
     expect(await probe('catalog', async () => new Response('error'))).toBe('catalog unavailable');
-    expect(await probe('catalog', async () => new Response('Cenar /products/178'))).toBe('ok');
+    expect(await probe('catalog', async () => new Response('Cenar /products/178'))).toBe('catalog unavailable');
+    expect(await probe('catalog', async () => new Response('Cenar <a href="/products/178">Plan</a>'))).toBe('ok');
     expect(await probe('ready', async () => new Response('private'))).toBe('connection or format error');
     expect(await probe('ready', async () => { throw new DOMException('private', 'TimeoutError'); })).toBe('timeout');
+  });
+  it('requests an independent catalog signal only from readiness and keeps legacy replies explicit', async () => {
+    const log = vi.fn();
+    const health = { revisionReady: true, dependencies: { store1: true, store2: true } };
+    const request = vi.fn(json({ ...health, catalogReady: true }));
+    expect(await probe('ready', request, log)).toBe('ok');
+    expect(request.mock.calls[0][1].headers['x-cenar-check']).toBe('catalog');
+    expect(await probe('live', request, log)).toBe('ok');
+    expect(request.mock.calls[1][1].headers['x-cenar-check']).toBeUndefined();
+    expect(await probe('ready', json({ ...health, catalogReady: false }), log)).toBe('catalog unavailable');
+    expect(await probe('ready', json(health), log)).toBe('ok');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('not supported'));
+  });
+  it('prints only a validated Ray ID and challenge status and stops on a denied retry', async () => {
+    const log = vi.fn();
+    for (const ray of ['abcdef0123456789-SIN', 'private-secret']) {
+      const denied = async () => new Response('private-body', { status: 403, headers: {
+        'cf-ray': ray, 'cf-mitigated': 'challenge', 'set-cookie': 'private-cookie',
+      } });
+      expect(await probe('catalog', denied, log)).toBe('HTTP 403');
+    }
+    expect(log.mock.calls.flat().join(' ')).toContain('abcdef0123456789-SIN. Edge challenge.');
+    expect(log.mock.calls.flat().join(' ')).not.toContain('private');
+    let calls = 0;
+    const check = name => name === 'ready' ? (calls++ ? 'HTTP 403' : 'HTTP 503') : 'ok';
+    expect(await checkProduction({ check, wait: vi.fn(), log })).toEqual(['ready']);
+    expect(calls).toBe(2);
   });
   it('retries only failed probes and reports persistent problems', async () => {
     const wait = vi.fn();

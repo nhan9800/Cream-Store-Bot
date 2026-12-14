@@ -10,19 +10,29 @@ export const endpoints = {
   store2: 'https://api.cenarstore.xyz/store2/api/health',
 };
 
-export async function probe(name, request = fetch) {
+export async function probe(name, request = fetch, log = () => {}) {
   try {
     const response = await request(endpoints[name], {
       signal: AbortSignal.timeout(12_000), redirect: 'manual',
-      headers: { 'cache-control': 'no-cache', 'user-agent': 'Cenar-Health/1.0' },
+      headers: {
+        'cache-control': 'no-cache', 'user-agent': 'Cenar-Health/1.0',
+        ...(name === 'ready' ? { 'x-cenar-check': 'catalog' } : {}),
+      },
     });
     if (response.status !== 200) {
+      if (response.status === 403) {
+        // Ray IDs let the owner find the matching event. A Ray alone does not
+        // establish whether the origin or the edge denied the request.
+        const ray = response.headers.get('cf-ray') || '';
+        const challenge = response.headers.get('cf-mitigated') === 'challenge';
+        log(`${name} denied. Ray ${/^[a-f0-9]{12,32}-[A-Z]{3}$/.test(ray) ? ray : 'unavailable'}. ${challenge ? 'Edge challenge.' : 'Source unconfirmed.'}`);
+      }
       await response.body?.cancel();
       return 'HTTP ' + response.status;
     }
     if (name === 'catalog') {
       const html = await response.text();
-      return html.includes('/products/') && html.includes('Cenar') ? 'ok' : 'catalog unavailable';
+      return /href=["']\/products\/[1-9]\d*["']/.test(html) && html.includes('Cenar') ? 'ok' : 'catalog unavailable';
     }
     const data = await response.json();
     if (data?.ok !== true) return 'unhealthy';
@@ -38,6 +48,11 @@ export async function probe(name, request = fetch) {
       if (name === 'ready' && !(data.dependencies?.store1 === true && data.dependencies?.store2 === true)) {
         return 'upstream unavailable';
       }
+      if (name === 'ready') {
+        if (data.catalogReady === true) log('Catalog data verified by the website. Public HTML checked separately.');
+        else if ('catalogReady' in data) return 'catalog unavailable';
+        else log('Catalog data check not supported by this web release.');
+      }
     }
     return 'ok';
   } catch (error) {
@@ -45,10 +60,11 @@ export async function probe(name, request = fetch) {
   }
 }
 
-export async function checkProduction({ check = probe, wait = delay, log = console.log } = {}) {
+export async function checkProduction({ wait = delay, log = console.log, check = name => probe(name, fetch, log) } = {}) {
   let pending = Object.keys(endpoints);
   const web = ['live', 'ready', 'catalog'];
   const denied = new Set();
+  const stopped = new Set();
   const confirmed = new Set();
   for (const pause of [0, 20_000, 40_000]) {
     if (pause) await wait(pause);
@@ -60,10 +76,11 @@ export async function checkProduction({ check = probe, wait = delay, log = conso
       log(`${name} ${Date.now() - start} ms — ${result}`);
       if (result === 'ok') {
         confirmed.add(name);
-      } else if (result === 'HTTP 403' && web.includes(name) && !pause) {
+      } else if (result === 'HTTP 403') {
         // A denied runner cannot determine health. Do not retry an access
         // denial or let it mask a previous 5xx, timeout or invalid response.
-        denied.add(name);
+        if (!web.includes(name) || pause) stopped.add(name);
+        else denied.add(name);
         log(`::warning::${name} denied this monitoring request (HTTP 403). Status unknown.`);
       } else {
         failures.push(name);
@@ -76,9 +93,9 @@ export async function checkProduction({ check = probe, wait = delay, log = conso
   // this runner, require a working website and both independent bot checks.
   if (denied.size && !web.some(name => confirmed.has(name))) {
     log('::error::Website could not be verified from this runner.');
-    return [...pending, ...denied];
+    return [...pending, ...stopped, ...denied];
   }
-  return pending;
+  return [...pending, ...stopped];
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

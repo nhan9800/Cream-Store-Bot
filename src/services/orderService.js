@@ -1,5 +1,6 @@
 import { db, nowIso } from '../database/db.js';
 import { addHours } from '../utils/time.js';
+import { bookingPayosCode } from '../utils/bookingPayos.js';
 import { config } from '../config.js';
 import { randomDigits } from '../utils/id.js';
 import { syncCustomerStats, getCustomerProfile } from './customerService.js';
@@ -109,11 +110,12 @@ function scheduleCtvOrderLogSync(order) {
   });
 }
 
-export function createOrder({ guildId, ticketId, ticketChannelId, customerId, productId = null, productName, serviceType = null, quantity, note, totalAmount = 0, durationMonths = config.defaultOrderDurationMonths, durationDays = null, orderLogChannelId, createdById, orderCode, discordSkuId = null, discordProductUrl = null, discordOriginalPrice = null, discordNitroEligible = false }) {
+export function createOrder({ guildId, ticketId, ticketChannelId, customerId, productId = null, productName, serviceType = null, quantity, note, totalAmount = 0, durationMonths = config.defaultOrderDurationMonths, durationDays = null, orderLogChannelId, createdById, orderCode, discordSkuId = null, discordProductUrl = null, discordOriginalPrice = null, discordNitroEligible = false, bookingInvoiceId = null }) {
   const timestamp = nowIso();
   const safeAmount = ensureAmountValue(totalAmount);
   const finalOrderCode = orderCode || generateUniqueOrderCode();
-  const payosOrderCode = Number(finalOrderCode.replace('CN_', ''));
+  const payosOrderCode = bookingInvoiceId === null
+    ? Number(finalOrderCode.replace('CN_', '')) : bookingPayosCode(guildId, bookingInvoiceId);
   const paymentCode = safeAmount > 0 ? finalOrderCode : null;
   const paymentStatus = safeAmount > 0 ? 'UNPAID' : 'FREE';
   const status = safeAmount > 0 ? 'PENDING_PAYMENT' : 'PROCESSING';

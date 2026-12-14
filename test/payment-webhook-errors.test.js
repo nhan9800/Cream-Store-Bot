@@ -21,6 +21,17 @@ import { registerPaymentRoutes } from '../src/services/webhookServer.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
+it('registers the same signed handler for the shared path and legacy Store 2 path', () => {
+  vi.stubEnv('GUILD_ID', '1070676180103086132');
+  vi.stubEnv('PAYOS_WEBHOOK_PATH', '/webhooks/payos-store2');
+  const routes = new Map();
+  registerPaymentRoutes({ get() {}, post: (paths, handler) => {
+    for (const path of [paths].flat()) routes.set(path, handler);
+  } });
+  expect(routes.get('/webhooks/payos')).toBeTypeOf('function');
+  expect(routes.get('/webhooks/payos')).toBe(routes.get('/webhooks/payos-store2'));
+});
+
 it('returns a retryable error and never echoes private PayOS callback details', async () => {
   vi.stubEnv('PAYOS_WEBHOOK_PATH', '/webhooks/payos-test');
   const routes = new Map();

@@ -1,4 +1,5 @@
 import express from 'express';
+import { STORE_TWO_GUILD_ID } from '../utils/locale.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerDashboardRoutes, registerWebSocketUpgrade } from './dashboardMiniServer.js';
@@ -133,7 +134,9 @@ export function registerPaymentRoutes(app) {
     });
   });
 
-  app.post(getWebhookPath(), async (req, res) => {
+  const webhookPaths = process.env.GUILD_ID === STORE_TWO_GUILD_ID && getWebhookPath() === '/webhooks/payos-store2'
+    ? [getWebhookPath(), '/webhooks/payos'] : getWebhookPath();
+  app.post(webhookPaths, async (req, res) => {
     try {
       const result = await handlePayOSWebhook({
         client: req.app.locals.discordClient,

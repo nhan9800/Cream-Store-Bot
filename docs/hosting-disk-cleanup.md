@@ -17,6 +17,11 @@ repository user's Actions preferences. No Discord notifications or customer writ
 An initial website HTTP 403 is an explicit warning with unknown status. A partial
 denial requires another successful web check and both bots. Total loss of web
 visibility, a blocked bot, or an unresolved 503 still fails the run.
+The monitor asks readiness to check catalog data with `x-cenar-check: catalog`.
+This gives an independent signal when the public HTML check is denied. Older
+web releases explicitly report that this extra check is unavailable. A 403
+stops retries for that endpoint. Match a logged Ray ID and UTC timestamp
+against Cloudflare security events and origin logs before changing any rule.
 
 Supervised installs now use a fresh, randomly named npm download cache inside
 their private staging directory. The installer drops that cache on normal exit
