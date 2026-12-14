@@ -55,6 +55,59 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('supplier autobuy customer commerce interactions', () => {
+  it.each(['catalog','status'])('shows the manager shortcut privately only for eligible %s viewers', async action => {
+    const deps = dependencies({ getOperations: vi.fn() }), handler = createSupplierAutobuyInteractionHandler(deps);
+    const regular = fixture('supplier-autobuy:' + action);
+    const admin = fixture('supplier-autobuy:' + action, { memberPermissions: new PermissionsBitField(['Administrator']) });
+    await handler(regular); await handler(admin);
+    expect(JSON.stringify(regular.editReply.mock.calls)).not.toContain('Quản lý AutoBuy');
+    expect(JSON.stringify(admin.editReply.mock.calls)).toContain(privateId('ops','1:0'));
+    expect(deps.getOperations).not.toHaveBeenCalled();
+    expect(deps.canManage).not.toHaveBeenCalled();
+  });
+  it('checks fresh permissions on every report even when sales pause and never runs a provider operation', async () => {
+    state.snapshot.purchasesEnabled = false;
+    const getOperations = vi.fn().mockResolvedValue({ days: 7, now: Date.now(), page: 0, pages: 1, sources: [],
+      queue: [], count: 0, monitor: 'READY', workerRunning: true });
+    const canManage = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const deps = dependencies({ getOperations, canManage }), handler = createSupplierAutobuyInteractionHandler(deps);
+    const first = fixture(privateId('ops','7:0'), { deferUpdate: vi.fn() });
+    await handler(first);
+    expect(first.deferUpdate).toHaveBeenCalledOnce();
+    expect(getOperations).toHaveBeenCalledWith({ guildId, days: 7, page: 0 });
+    expect(JSON.stringify(first.editReply.mock.calls)).toContain('7 ngày qua');
+    const revoked = fixture(privateId('ops','7:0'), { memberPermissions: new PermissionsBitField(['Administrator']) });
+    await handler(revoked);
+    expect(JSON.stringify(revoked.editReply.mock.calls)).toContain('Chỉ quản lý');
+    expect(canManage).toHaveBeenCalledTimes(2);
+    expect(getOperations).toHaveBeenCalledOnce();
+    expect(deps.getCatalog).not.toHaveBeenCalled();
+    expect(deps.createPayment).not.toHaveBeenCalled();
+  });
+  it('refuses invalid periods, wrong owners, public copies and unbound manager buttons', async () => {
+    const deps = dependencies({ canManage: vi.fn().mockResolvedValue(true), getOperations: vi.fn() });
+    const handler = createSupplierAutobuyInteractionHandler(deps);
+    const id = privateId('ops','1:0');
+    const noSource = fixture(id); delete noSource.message.interactionMetadata;
+    const publicCopy = fixture(id); publicCopy.message.flags = 0;
+    for (const event of [noSource, publicCopy, fixture(privateId('ops','8:0')), fixture(privateId('ops','1:-2')),
+      fixture(id, { user: { id: '123456789123456789' } }), fixture(id, { guildId: 'another' })]) await handler(event);
+    expect(deps.canManage).not.toHaveBeenCalled();
+    expect(deps.getOperations).not.toHaveBeenCalled();
+  });
+  it('allows checking and voiding an owned unpaid invoice while new sales are paused', async () => {
+    state.snapshot.purchasesEnabled = false;
+    const deps = dependencies({ cancelOrder: vi.fn().mockResolvedValue({ ...order, status: 'CANCELLED' }) });
+    const handle = createSupplierAutobuyInteractionHandler(deps);
+    const cancel = fixture(privateId('cancel',order.orderCode));
+    await handle(cancel);
+    expect(JSON.stringify(cancel.editReply.mock.calls)).toContain('Xác nhận hủy');
+    expect(deps.cancelOrder).not.toHaveBeenCalled();
+    await handle(fixture(privateId('void',order.orderCode)));
+    expect(deps.cancelOrder).toHaveBeenCalledOnce();
+    expect(deps.cancelOrder.mock.calls[0][0]).toMatchObject({ ...context, orderCode: order.orderCode });
+    expect(deps.createPayment).not.toHaveBeenCalled();
+  });
   it('opens the live catalog only after a private acknowledgement and never buys on browsing', async () => {
     const deps = dependencies(), interaction = fixture();
     await createSupplierAutobuyInteractionHandler(deps)(interaction);

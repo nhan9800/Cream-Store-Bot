@@ -15,9 +15,9 @@ const CUSTOMER_ID = /^\d{17,20}$/;
 const QUOTE_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const ORDER_CODE = /^CN_\d{6,12}$/;
 const INTEGER = /^(?:0|[1-9]\d{0,3})$/;
-const PRIVATE_ACTIONS = new Set(['page', 'category', 'select', 'qty', 'qtymodal', 'confirm', 'pay', 'orders', 'order', 'orderselect', 'delivery', 'cancel', 'void', 'editprice', 'pricemodal']);
+const PRIVATE_ACTIONS = new Set(['page', 'category', 'select', 'qty', 'qtymodal', 'confirm', 'pay', 'orders', 'order', 'orderselect', 'delivery', 'cancel', 'void', 'editprice', 'pricemodal', 'ops']);
 const TICKET_ACTIONS = new Set(['pay', 'order', 'delivery', 'cancel', 'void']);
-const PRIVATE_VIEW_ACTIONS = new Set(['pay', 'page', 'category', 'select', 'orders', 'order', 'orderselect', 'cancel', 'void']);
+const PRIVATE_VIEW_ACTIONS = new Set(['pay', 'page', 'category', 'select', 'orders', 'order', 'orderselect', 'cancel', 'void', 'ops']);
 const BROWSE_ACTIONS = new Set(['catalog', 'page', 'category', 'select', 'qtymodal']);
 
 async function replyInvalid(interaction) {
@@ -110,6 +110,7 @@ function validPrivateOrigin(interaction, scope, owner, modal) {
 }
 
 function validArguments(action, args) {
+  if (action === 'ops') return args.length === 2 && ['1', '7'].includes(args[0]) && INTEGER.test(args[1]);
   if (action === 'orders') return args.length === 0;
   if (action === 'page') return args.length === 2 && (INTEGER.test(args[0]) || isSupplierCategoryKey(args[0])) && INTEGER.test(args[1]);
   if (['select', 'category', 'orderselect'].includes(action)) return args.length === 0;
@@ -178,6 +179,7 @@ function deliveryAttachment(delivery, orderCode) {
 }
 
 const defaults = {
+  getOperations: async options => (await import('../services/supplierAutobuyOperations.js')).getSupplierOperations(options),
   getCatalog: async options => (await import('../services/supplierAutobuyCatalogService.js')).getSupplierOffers(options),
   prepareCheckout: async options => (await import('../services/supplierAutobuyOrderService.js')).prepareSupplierCheckout(options),
   confirmCheckout: async options => (await import('../services/supplierAutobuyCheckoutService.js')).confirmSupplierCheckoutWithTicket(options),
@@ -258,8 +260,9 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
     } catch { await replyInvalid(interaction); return true; }
 
     const snapshot = providerSnapshot(scope.provider);
-    // Existing paid orders remain privately retrievable while new sales pause.
-    const historical = ['orders', 'order', 'orderselect', 'delivery'].includes(action);
+    // Pausing sales cannot strand a previously issued invoice. The service
+    // still validates ownership, source and zero receipts before any void.
+    const historical = ['orders', 'order', 'orderselect', 'delivery', 'cancel', 'void', 'ops'].includes(action);
     if (!publicAction && !historical && snapshot?.purchasesEnabled !== true) { await replyInvalid(interaction); return true; }
 
     if (['qty', 'editprice'].includes(action)) {
@@ -316,9 +319,17 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
         if (typeof readDeliveryPublication !== 'function') throw inputError('DELIVERY_UNAVAILABLE');
       }
       if (!ticketCurrent()) throw inputError('TICKET_SCOPE_CHANGED');
-      if (publicAction && (snapshot?.purchasesEnabled !== true || action === 'status')) {
+      if (action === 'ops') {
+        if (scope.kind !== 'storefront' || sourceUserOf(interaction.message) !== owner || !await deps.canManage(interaction)) {
+          payload = presentation.buildSupplierNoticeView({ title: 'Quyền quản lý', customerId: owner,
+            text: 'Chỉ quản lý máy chủ mới xem được báo cáo AutoBuy.', warning: true });
+        } else {
+          const report = await deps.getOperations({ guildId: interaction.guildId, days: Number(args[0]), page: Number(args[1]) });
+          payload = presentation.buildSupplierOperationsView({ report, customerId: owner });
+        }
+      } else if (publicAction && (snapshot?.purchasesEnabled !== true || action === 'status')) {
         payload = presentation.buildSupplierAutobuyReply({ client: interaction.client, snapshot, action,
-          provider: scope.provider,
+          provider: scope.provider, ...(managerPresentationHint(interaction) ? { manager: true } : {}),
           ...(CUSTOMER_ID.test(interaction.user?.id || '') ? { customerId: interaction.user.id } : {}) });
       } else {
         const context = dataContext(interaction, scope.provider);
@@ -330,7 +341,8 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
             category = resolveSupplierCategorySelection(interaction.message, interaction.values[0], owner);
           }
           payload = presentation.buildSupplierCatalogView({ catalog: await catalogFor(interaction.client, scope.provider),
-            customerId: context.customerId, page, category, provider: scope.provider });
+            customerId: context.customerId, page, category, provider: scope.provider,
+            ...(managerPresentationHint(interaction) ? { manager: true } : {}) });
         } else if (action === 'select' || action === 'qtymodal') {
           const productKey = action === 'select' ? interaction.values?.[0] : args[0];
           if ((action === 'select' && interaction.values?.length !== 1) || !isSupplierAutobuyProductKey(productKey)) throw new Error('INVALID_PRODUCT');
@@ -429,6 +441,7 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
           const latest = providerSnapshot(scope.provider);
           if (latest?.purchasesEnabled !== true) currentPayload = presentation.buildSupplierAutobuyReply({
             client: interaction.client, snapshot: latest, action: 'catalog', provider: scope.provider,
+            ...(managerPresentationHint(interaction) ? { manager: true } : {}),
             ...(CUSTOMER_ID.test(interaction.user?.id || '') ? { customerId: interaction.user.id } : {}),
           });
         }

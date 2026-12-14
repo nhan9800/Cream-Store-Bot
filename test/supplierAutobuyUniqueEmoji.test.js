@@ -16,7 +16,7 @@ import { normalizeMessagePresentation } from '../src/utils/discordEmojiBoundary.
 import { createUniqueCustomEmojiResolver, withUniqueCustomEmoji } from '../src/utils/uniqueCustomEmoji.js';
 import { buildSupplierAutobuyPanel, buildSupplierAutobuyReply, buildSupplierCatalogView,
   buildSupplierQuoteView, buildSupplierOrderView, buildSupplierPaymentView,
-  buildSupplierCancelView, buildSupplierOrderListView, buildSupplierNoticeView } from '../src/services/supplierAutobuyPanelService.js';
+  buildSupplierCancelView, buildSupplierOperationsView, buildSupplierOrderListView, buildSupplierNoticeView } from '../src/services/supplierAutobuyPanelService.js';
 
 const guildId = '1282637033340403754', user = '111111111111111111';
 const quoteId = 'b9d30c1d-cb9a-4321-95dc-2994ac587ac1';
@@ -74,6 +74,26 @@ const order = { orderCode: 'CN_123456', productName: 'ChatGPT Plus', totalPriceV
   status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID' };
 
 describe('unique sourced custom artwork for AutoBuy', () => {
+  it('decorates manager controls and the operations view without exposing raw status or source details', () => {
+    const list = verified(buildSupplierCatalogView({ customerId: user, catalog: { offers }, manager: true }));
+    expect(list.controls).toContain(`supplier-autobuy:ops:${user}:1:0`);
+    const report = { days: 1, now: Date.now(), page: 1, pages: 3, count: 14, workerRunning: true,
+      monitor: 'NO_PRIVATE_ADMIN_CHANNEL', sources: ['cdkvietnam','dopermind'].map(provider => ({
+        provider, orders: 7, value: 100000, completed: 2, waiting: 7, overdue: 2, funding: 2, review: 2,
+        catalog: { enabled: true, status: 'READY', pricingStatus: 'READY', availableCount: 4, outOfStockCount: 1,
+          blockedCount: 3, nextReferenceExpiry: '2027-01-12T19:01:00Z', secret: 'never-leak' },
+      })), queue: [{ provider: 'dopermind', code: 'CN_120999', paidAt: '2026-12-14T00:00:00Z', status: 'WAITING_SUPPLIER_FUNDS' },
+        { provider: 'cdkvietnam', code: '@everyone', status: 'never-leak' }] };
+    const result = verified(buildSupplierOperationsView({ customerId: user, report }));
+    expect(result.controls).toHaveLength(5);
+    expect(new Set(result.controls).size).toBe(5);
+    expect(result.ids.length).toBeGreaterThanOrEqual(12);
+    const text = result.strings.join('\n');
+    expect(text).toContain('200.000đ');
+    expect(text).toContain('Chờ nạp nguồn');
+    expect(text).toContain('Chưa có kênh riêng');
+    expect(text).not.toMatch(/never-leak|@everyone|undefined|NaN/);
+  });
   it('gives every product, price, dropdown option and control its own live icon', () => {
     const payload = buildSupplierCatalogView({ customerId: user, catalog: { offers } });
     const result = verified(payload);
