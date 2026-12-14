@@ -61,7 +61,7 @@ function setup(options = {}) {
   const sendDelivery = vi.fn(async () => ({ channelId: CHANNEL, messageId: MESSAGE }));
   const notifyCompletion = vi.fn(async () => {});
   const reconcileInvoices = vi.fn(async () => {});
-  const settings = { db: database, getQuote, createOrder, markOrderCompleted, saveDelivery: vi.fn(),
+  const settings = { db: database, verifyPayment: () => true, getQuote, createOrder, markOrderCompleted, saveDelivery: vi.fn(),
     encrypt: value => `enc:v1:${Buffer.from(value).toString('base64')}`,
     decrypt: value => Buffer.from(value.slice(7), 'base64').toString('utf8'),
     providerFactory: () => wireProvider(provider), enabled: () => enabled, customerBlocked: () => blocked,

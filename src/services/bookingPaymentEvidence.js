@@ -35,3 +35,13 @@ export function isPaidBookingInvoice(db, order, invoice, session) {
     && SETTLED_BOOKING_ORDER_STATES.has(order?.status) && order.amount_paid === invoice.amount
     && getVerifiedBookingPaymentEvent(db, order, invoice, session)?.id === invoice.payment_event_id;
 }
+
+// Keep the original invoice pending for a possible late PayOS receipt.
+// A released extension must never reserve or add time again.
+export function releasedExtension(db, invoice, order, at) {
+  if (invoice?.kind !== 'EXTENSION' || invoice.status !== 'PENDING') return false;
+  if (order && (['CANCELLED','FAILED','EXPIRED'].includes(order.status)
+      || Date.parse(order.payment_expired_at) <= at)) return true;
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='booking_extension_releases'").get()
+    && db.prepare('SELECT 1 FROM booking_extension_releases WHERE invoice_id=?').get(invoice.id));
+}

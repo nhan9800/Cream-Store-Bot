@@ -1,3 +1,5 @@
+import { readSupplierExceptions } from '../src/services/supplierAutobuyOperations.js';
+import { markOrderPaid } from '../src/services/orderService.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Collection, ChannelType, PermissionsBitField, PermissionFlagsBits } from 'discord.js';
@@ -160,6 +162,22 @@ afterAll(() => {
 });
 
 describe('supplier autobuy real commerce integration without external I/O', () => {
+  it('blocks manual confirmation, forced completion and unverified legacy supplier payments', async () => {
+    const t = fixture();
+    const { order: { orderCode } } = await t.confirm();
+    expect(() => markOrderPaid(orderCode, { amountPaid: 61000, transactionId: 'MANUAL' })).toThrow(/AutoBuy/);
+    expect(() => recordOrderPayment({ orderCode, provider: 'MANUAL', amount: 61000, transactionId: 'fake-manual' })).toThrow(/AutoBuy/);
+    expect(() => markOrderCompleted(orderCode, 'manager')).toThrow(/AutoBuy/);
+    db.prepare("UPDATE orders SET status='PROCESSING', payment_status='PAID', paid_transaction_id='MANUAL', amount_paid=total_amount WHERE order_code=?").run(orderCode);
+    await t.engine.processPendingSupplierOrders(t.client);
+    expect(t.requests.some(r => r.method === 'POST')).toBe(false);
+    db.prepare("UPDATE orders SET status='COMPLETED' WHERE order_code=?").run(orderCode);
+    const report = readSupplierExceptions(db, { guildId: STORE_ONE_GUILD_ID, page: 0 });
+    expect(report.queue).toContainEqual(expect.objectContaining({ code: orderCode, delivery: 'PENDING', missingReceipt: 1 }));
+    expect(() => readSupplierExceptions(db, { guildId: 'other', page: 0 })).toThrow();
+    expect(getOrderByCode(orderCode).status).toBe('COMPLETED');
+  });
+
   it('creates a recoverable QR with zero source funds, waits after payment and buys once after top-up', async () => {
     const t = fixture({ supplierFunds: 0 });
     const { order } = await t.confirm();
@@ -186,6 +204,7 @@ describe('supplier autobuy real commerce integration without external I/O', () =
     expect((await buildSupplierPaymentView({ order: paid, customerId: t.context.customerId, payment })).files).toBeUndefined();
     expect(t.payosLink).toHaveBeenCalledOnce(); expect(t.dmSend).not.toHaveBeenCalled();
     expect(await t.engine.fulfillSupplierOrder(t.client, order.orderCode)).toMatchObject({ status: 'WAITING_SUPPLIER_FUNDS' });
+    expect(() => markOrderCompleted(order.orderCode, 'manager')).toThrow(/AutoBuy/);
     const requestId = intentFor(order.orderCode).request_id;
     expect(intentFor(order.orderCode)).toMatchObject({ status: 'WAITING_SUPPLIER_FUNDS', attempts: 0 });
     expect(getOrderByCode(order.orderCode)).toMatchObject({ status: 'PROCESSING', payment_status: 'PAID', amount_paid: 61000 });
@@ -196,6 +215,8 @@ describe('supplier autobuy real commerce integration without external I/O', () =
     expect(await restarted.fulfillSupplierOrder(t.client, order.orderCode)).toMatchObject({ delivered: true });
     await restarted.fulfillSupplierOrder(t.client, order.orderCode);
     expect(intentFor(order.orderCode)).toMatchObject({ status: 'DELIVERED', attempts: 1, request_id: requestId });
+    const report = readSupplierExceptions(db, { guildId: STORE_ONE_GUILD_ID, page: 0 });
+    expect(report.queue.some(row => row.code === order.orderCode)).toBe(false);
     expect(t.requests.filter(request => request.method === 'POST')).toHaveLength(1);
     expect(t.dmSend).toHaveBeenCalledOnce(); expect(t.payosLink).toHaveBeenCalledOnce();
   });

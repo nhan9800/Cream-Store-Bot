@@ -330,6 +330,8 @@ export function registerInteractionHandler(client, commands) {
       // publication lock instead of the generic button cooldown.
       if (await handleAnnouncementDraftInteraction(interaction)) return;
 
+      // These short-lived, user-bound confirmations are handled by message collectors.
+      if (/^(reversal-|private-delivery-|refund-page-)/.test(interaction.customId ?? '')) return;
       if (interaction.customId?.startsWith('refund:')) {
         const { handleRefundInteraction } = await import('./refundHandlers.js');
         if (await handleRefundInteraction(interaction)) return;
@@ -2113,8 +2115,8 @@ export function registerInteractionHandler(client, commands) {
       if (interaction.customId.startsWith('ticket:close:')) {
         const parts = interaction.customId.split(':');
         // ticket:close:confirm:${ticketId}
-        if (parts[2] === 'confirm') {
-          await handleTicketClose(interaction, parts[3]);
+        if (parts[2] === 'confirm' || parts[2] === 'only') {
+          await handleTicketClose(interaction, parts[3], { ticketOnly: parts[2] === 'only' });
           return;
         }
         // ticket:close:cancel

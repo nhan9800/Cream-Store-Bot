@@ -1,5 +1,5 @@
 import { STORE_TWO_GUILD_ID } from '../utils/locale.js';
-import { isBoundBookingOrder, isPaidBookingInvoice } from './bookingPaymentEvidence.js';
+import { releasedExtension, isBoundBookingOrder, isPaidBookingInvoice } from './bookingPaymentEvidence.js';
 
 const receiptPreviews = {
   BOOKING: { code: 'MAU-BOOKING', amount: 89_000, description: 'Mẫu hóa đơn đặt lịch', service: 'voice', durationMinutes: 60 },
@@ -23,6 +23,7 @@ function receiptStatus(db, order, invoice, session, at) {
   if (invoice.status === 'PAID') return isPaidBookingInvoice(db, order, invoice, session) ? 'PAID' : 'NEEDS_REVIEW';
   if (invoice.status !== 'PENDING' || order.payment_status === 'REFUNDED' || order.status === 'REFUNDED'
     || order.payment_status === 'PAID') return 'NEEDS_REVIEW';
+  if (releasedExtension(db, invoice, order, at)) return 'EXPIRED';
   const expiresAt = Number.isSafeInteger(invoice.checkout_expires_at) ? invoice.checkout_expires_at : session.ends_at;
   if (session.ticket_status !== 'OPEN' || unavailableBookingStates.has(session.status)
     || stoppedOrderStates.has(order.status) || at >= expiresAt || at >= session.ends_at) return 'EXPIRED';
@@ -51,7 +52,9 @@ export function createBookingReceiptService(db, { now = Date.now } = {}) {
 
     const order = invoice.order_id === null ? null : db.prepare(`SELECT id, guild_id, ticket_id, ticket_channel_id,
       customer_id, total_amount, payment_provider, payos_order_code, order_code, status, payment_status,
-      amount_paid, payment_link_id, paid_transaction_id FROM orders WHERE id = ?`).get(invoice.order_id);
+      amount_paid, payment_link_id, paid_transaction_id
+      ${db.prepare('PRAGMA table_info(orders)').all().some(c => c.name === 'payment_expired_at') ? ',payment_expired_at' : ''}
+      FROM orders WHERE id = ?`).get(invoice.order_id);
     const hasAutoReservations = invoice.kind === 'BASE'
       && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='booking_auto_reservations'").get();
     const autoCheckout = hasAutoReservations && db.prepare('SELECT checkout_expires_at FROM booking_auto_reservations WHERE ticket_id=?').get(ticketId);

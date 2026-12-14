@@ -1,5 +1,5 @@
 import { STORE_TWO_GUILD_ID } from '../utils/locale.js';
-import { getVerifiedBookingPaymentEvent, isBookingOrderForSession, isPaidBookingInvoice,
+import { releasedExtension, getVerifiedBookingPaymentEvent, isBookingOrderForSession, isPaidBookingInvoice,
   SETTLED_BOOKING_ORDER_STATES as SETTLED_ORDER_STATES } from './bookingPaymentEvidence.js';
 
 const MINUTE = 60_000;
@@ -115,6 +115,10 @@ export function createBookingLedger(db, { now = Date.now } = {}) {
     CREATE UNIQUE INDEX IF NOT EXISTS booking_invoice_request ON booking_invoices(ticket_id, request_key);
     CREATE INDEX IF NOT EXISTS booking_invoice_status ON booking_invoices(ticket_id, status);
 
+    CREATE TABLE IF NOT EXISTS booking_extension_releases (
+      invoice_id INTEGER PRIMARY KEY REFERENCES booking_invoices(id), released_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS booking_auto_slots (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       guild_id TEXT NOT NULL,
@@ -164,6 +168,15 @@ export function createBookingLedger(db, { now = Date.now } = {}) {
       AND NOT EXISTS (SELECT 1 FROM booking_host_start_notices n WHERE n.ticket_id = s.ticket_id)
     ORDER BY s.starts_at, s.ticket_id`);
   const insertHostStartNotice = db.prepare('INSERT INTO booking_host_start_notices(ticket_id, attempted_at) VALUES (?, ?)');
+  const hasExpiry = db.prepare("PRAGMA table_info(orders)").all().some(c => c.name === 'payment_expired_at');
+  const release = db.prepare('INSERT OR IGNORE INTO booking_extension_releases(invoice_id,released_at) VALUES (?,?)');
+  function effectiveInvoice(invoice, persist = false) {
+    if (invoice.kind !== 'EXTENSION' || invoice.status !== 'PENDING') return invoice;
+    const order = orderById.get(invoice.order_id);
+    if (order?.payment_status === 'PAID' || !releasedExtension(db, invoice, order, now())) return invoice;
+    if (persist) release.run(invoice.id, now());
+    return { ...invoice, status: 'EXPIRED' };
+  }
   const overlappingSlot = db.prepare(`
     SELECT 1 FROM booking_sessions s
     WHERE s.guild_id = @guildId AND (s.host_id = @hostId OR s.customer_id = @customerId) AND s.ticket_id <> @ticketId
@@ -173,7 +186,11 @@ export function createBookingLedger(db, { now = Date.now } = {}) {
         ON b.ticket_id = a.ticket_id AND b.kind = 'BASE'
         WHERE a.ticket_id = s.ticket_id AND a.checkout_expires_at <= @at AND b.status <> 'PAID')
       AND s.ends_at + 60000 * COALESCE((SELECT SUM(i.minutes) FROM booking_invoices i
-        WHERE i.ticket_id = s.ticket_id AND i.kind = 'EXTENSION' AND i.status = 'PENDING'),0) > @startsAt
+        LEFT JOIN orders o ON o.id=i.order_id
+        WHERE i.ticket_id = s.ticket_id AND i.kind = 'EXTENSION' AND i.status = 'PENDING'
+          AND NOT EXISTS (SELECT 1 FROM booking_extension_releases r WHERE r.invoice_id=i.id)
+          AND (o.id IS NULL OR o.payment_status='PAID' OR (o.status NOT IN ('CANCELLED','FAILED','EXPIRED')
+            ${hasExpiry ? 'AND COALESCE(julianday(o.payment_expired_at) > julianday(@at/1000.0,\'unixepoch\'),1)' : ''}))),0) > @startsAt
     LIMIT 1`);
   const insertSession = db.prepare(`INSERT INTO booking_sessions
     (ticket_id, guild_id, customer_id, ticket_channel_id, service, status, starts_at, ends_at,
@@ -300,7 +317,7 @@ export function createBookingLedger(db, { now = Date.now } = {}) {
       const session = getSession(guildId, ticketId);
       requireBooking(session, 'BOOKING_NOT_FOUND', 'Không tìm thấy phiếu booking.');
       const minutes = extension ? durationMinutes : session.requested_duration_minutes;
-      const invoices = invoicesByTicket.all(ticketId);
+      const invoices = invoicesByTicket.all(ticketId).map(i => effectiveInvoice(i, true));
       const previous = invoices.find(invoice => extension ? invoice.request_key === requestKey : invoice.kind === 'BASE');
       if (previous) {
         requireBooking(previous.minutes === minutes && previous.hourly_price === hourlyPrice && previous.hourly_wage === hourlyWage,
@@ -381,12 +398,12 @@ export function createBookingLedger(db, { now = Date.now } = {}) {
       const session = getSession(guildId, invoice.ticket_id);
       const order = orderById.get(invoice.order_id);
       const receipt = findReceipt(order, invoice, session);
-      if (!receipt) return invoice;
+      if (!receipt) return effectiveInvoice(invoice, true);
       const at = now();
       const extension = invoice.kind === 'EXTENSION';
       const ticketOpen = openTicket.get(session.ticket_id, guildId);
       const checkoutExpiresAt = extension ? null : autoCheckout.get(session.ticket_id)?.checkout_expires_at;
-      const applicable = order.amount_paid === invoice.amount && SETTLED_ORDER_STATES.has(order.status) && ticketOpen
+      const applicable = !releasedExtension(db, invoice, order, at) && order.amount_paid === invoice.amount && SETTLED_ORDER_STATES.has(order.status) && ticketOpen
         && ['CONFIRMED', 'ACTIVE'].includes(session.status) && at < session.ends_at
         && (checkoutExpiresAt == null || at < checkoutExpiresAt)
         && (!extension || isSlotAvailable(session, session.host_id, session.started_at ?? session.starts_at,
@@ -400,7 +417,7 @@ export function createBookingLedger(db, { now = Date.now } = {}) {
 
   function listInvoices(guildId, ticketId) {
     requireStore(guildId);
-    return getSession(guildId, ticketId) ? invoicesByTicket.all(ticketId) : [];
+    return getSession(guildId, ticketId) ? invoicesByTicket.all(ticketId).map(i => effectiveInvoice(i)) : [];
   }
 
   function startSession({ guildId, ticketId, actorId }) {
@@ -414,7 +431,7 @@ export function createBookingLedger(db, { now = Date.now } = {}) {
       requireBooking(isSettled(base, session), 'INVOICE_NOT_SETTLED', 'Phiên cần hóa đơn đã đối soát hoặc báo giá miễn phí.');
       const at = now();
       requireBooking(at >= session.starts_at && at < session.ends_at, 'OUTSIDE_BOOKING_WINDOW', 'Chưa đến giờ hoặc lịch đã hết hạn.');
-      const pendingMinutes = invoices.find(invoice => invoice.kind === 'EXTENSION' && invoice.status === 'PENDING')?.minutes ?? 0;
+      const pendingMinutes = invoices.map(i => effectiveInvoice(i)).find(invoice => invoice.kind === 'EXTENSION' && invoice.status === 'PENDING')?.minutes ?? 0;
       requireBooking(isSlotAvailable(session, session.host_id, at, session.ends_at + pendingMinutes * MINUTE),
         'HOST_UNAVAILABLE', 'Host đã có lịch khác sau phiên này.');
       db.prepare(`UPDATE booking_sessions SET status = 'ACTIVE', started_at = ?, updated_by_id = ?,

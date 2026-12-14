@@ -510,7 +510,7 @@ export async function handleTicketCloseRequest(interaction, ticketId) {
 }
 
 // Bước 2: Thực sự đóng ticket sau khi confirm
-export async function handleTicketClose(interaction, ticketId) {
+export async function handleTicketClose(interaction, ticketId, { ticketOnly = false } = {}) {
   const E = createEmojiResolver(interaction.guildId);
   if (!interaction.inGuild()) {
     await safeReply(interaction, { content: 'Ticket chỉ đóng được trong server.', ephemeral: true });
@@ -520,6 +520,13 @@ export async function handleTicketClose(interaction, ticketId) {
   const { db, nowIso } = await import('../database/db.js');
   const ticket = ticketId === 'orphan' ? null : (getTicketById(Number(ticketId)) ?? getTicketByChannelId(interaction.channelId));
 
+  const manager = await interaction.guild.members.fetch({ user: interaction.user.id, force: true }).catch(() => null);
+  if (!isManager(manager, getGuildConfig(interaction.guildId))
+      || (ticket && (ticket.guild_id !== interaction.guildId || ticket.channel_id !== interaction.channelId || String(ticket.id) !== String(ticketId)))
+      || (!ticket && (ticketId !== 'orphan' || getTicketByChannelId(interaction.channelId)))) {
+    await safeReply(interaction, { content: 'Không đủ quyền hoặc ticket đã thay đổi. Vui lòng mở lại bảng xác nhận.', ephemeral: true });
+    return;
+  }
   // Xử lý đóng ticket tạo thủ công/không có trong DB
   if (!ticket) {
     if (interaction.isButton()) {
@@ -678,7 +685,7 @@ export async function handleTicketClose(interaction, ticketId) {
       // Nếu Admin đóng ticket khi khách chưa thanh toán, đơn liên kết phải đóng
       // cùng trạng thái CANCELLED ở log và khách nhận được DM rõ lý do.
       const linkedOrder = getLatestOrderByTicketChannel(ticket.channel_id || interaction.channelId);
-      if (linkedOrder?.status === 'PENDING_PAYMENT' && canCancelUnpaidOrder(linkedOrder)) {
+      if (!ticketOnly && linkedOrder?.status === 'PENDING_PAYMENT' && canCancelUnpaidOrder(linkedOrder)) {
         const cancellationReason = 'Ticket đã đóng do quá hạn/chưa hoàn tất thanh toán';
         const confirmed = linkedOrder.payment_provider !== 'PAYOS' || !linkedOrder.payment_link_id
           || await verifyPayOSInvoiceCancellation(linkedOrder, cancellationReason).then(() => true).catch((error) => {
@@ -701,10 +708,11 @@ export async function handleTicketClose(interaction, ticketId) {
 
       await emitStaffLog(interaction.client, {
         guildId: interaction.guildId, actorId: interaction.user.id, targetId: ticket.customer_id, action: 'TICKET_CLOSE',
-        detail: `Đóng ticket ${ticket.ticket_type}`, relatedTicketCode: ticket.ticket_code, relatedOrderCode: ticket.related_order_code ?? null,
+        detail: `${ticketOnly ? "Chỉ đóng ticket" : "Đóng ticket"} ${ticket.ticket_type}`, relatedTicketCode: ticket.ticket_code, relatedOrderCode: ticket.related_order_code ?? null,
       });
 
-      if (ticket.ticket_type === 'WARRANTY' && ticket.related_order_code) {
+      if (!ticketOnly && ticket.ticket_type === 'WARRANTY' && ticket.related_order_code
+          && getOrderByCode(ticket.related_order_code)?.status === 'WARRANTY_OPEN') {
         const order = setOrderStatus(ticket.related_order_code, 'COMPLETED');
         if (order) await updateOrderLogMessage(interaction.guild, order);
       }
@@ -720,8 +728,8 @@ export async function handleTicketClose(interaction, ticketId) {
           : `> ${E('status_warn')} Channel được **giữ lại** vì chưa lưu được transcript.`,
         archiveResult.archived
           ? (transcriptResult.partial
-              ? `> ${E('status_warn')} Transcript xuất **một phần** (tải tin nhắn bị gián đoạn) nhưng vẫn đã gửi cho khách.`
-              : `> ${E('icon_clipboard')} Transcript đã được lưu và gửi cho khách.`)
+              ? `> ${E('status_warn')} Transcript chỉ lưu được **một phần** do tải tin nhắn bị gián đoạn.`
+              : `> ${E('icon_clipboard')} Transcript đã được lưu.`)
           : `> ${E('status_warn')} Không thể xuất transcript lần này.`,
       ].filter(Boolean).join('\n'))
     );

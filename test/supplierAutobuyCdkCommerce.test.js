@@ -78,7 +78,7 @@ function fixture() {
       input.productName, null, input.quantity, input.totalAmount, 0, 'UNPAID', 'PENDING_PAYMENT', 'SUPPLIER', new Date(now()).toISOString());
     return database.prepare('SELECT * FROM orders WHERE order_code=?').get(code);
   });
-  const engine = createSupplierAutobuyOrderService({ db: database, getQuote: catalog.getQuote, createOrder,
+  const engine = createSupplierAutobuyOrderService({ db: database, verifyPayment: () => true, getQuote: catalog.getQuote, createOrder,
     markOrderCompleted: vi.fn(), encrypt: value => `enc:v1:${value}`, decrypt: value => value.slice(7),
     providerFactory: () => provider, enabled: () => true, now, id: randomUUID });
   const deps = {

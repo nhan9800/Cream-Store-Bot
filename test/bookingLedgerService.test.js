@@ -130,6 +130,26 @@ describe('Store2 booking sessions and billing', () => {
     expect(db.prepare('SELECT ticket_id FROM booking_host_start_notices ORDER BY ticket_id').pluck().all()).toEqual([1, 2]);
   });
 
+  it.each(['CANCELLED', 'FAILED', 'EXPIRED'])('releases only a stopped extension and routes late money to review (%s)', state => {
+    booking(1); assign(1);
+    const base = quote(1);
+    commitReceipt(base);
+    ledger.syncInvoicePayment(guildId, base.id);
+    clock = start;
+    ledger.startSession({ guildId, ticketId: 1, actorId });
+    const extra = extend(1);
+    const slot = { guildId, hostId, startsAt: start + 60 * MINUTE, endsAt: start + 90 * MINUTE };
+    expect(ledger.isReservationSlotAvailable(slot)).toBe(false);
+    db.prepare('UPDATE orders SET status=? WHERE id=?').run(state, extra.order_id);
+    expect(ledger.isReservationSlotAvailable(slot)).toBe(true);
+    expect(ledger.syncInvoicePayment(guildId, extra.id).status).toBe('EXPIRED');
+    expect(ledger.listInvoices(guildId, 1).map(i => i.status)).toEqual(['PAID', 'EXPIRED']);
+    expect(extend(1, { requestKey: '1514604950992576812' }).status).toBe('PENDING');
+    commitReceipt(extra, { linkId: 'late', transactionId: 'late-extension' });
+    expect(ledger.syncInvoicePayment(guildId, extra.id).status).toBe('NEEDS_REVIEW');
+    expect(ledger.getSession(guildId, 1).duration_minutes).toBe(60);
+  });
+
   it('freezes booked price and binds a dedicated unpaid order once in the same transaction', () => {
     booking(1, { durationMinutes: 31 });
     assign(1);
