@@ -36,7 +36,7 @@ function setup(options = {}) {
   let enabled = true;
   let blocked = false;
   let cost = 42000;
-  const quote = (key, quantity) => ({ productKey: key, productName: 'Subscription 1 tháng', quantity,
+  const quote = (key, quantity) => ({ productKey: key, productName: 'Subscription 1 tháng', quantity, deliveryMode: key.startsWith('cdkvietnam:') ? 'automatic' : undefined,
     unitPriceVnd: cost + 30000, totalPriceVnd: (cost + 30000) * quantity, unitCostVnd: cost, maxUnitCostVnd: cost,
     durationMonths: 1, pricingVersion: 'test-v1', termsFingerprint: createHash('sha256').update(`${key}:${quantity}:${cost}:v1`).digest('hex'),
     createdAt: new Date(time).toISOString(), checkedAt: new Date(time).toISOString(), expiresAt: new Date(time + 60000).toISOString(),
@@ -88,7 +88,7 @@ describe('durable provider isolation', () => {
   function sources(options = {}) {
     let t;
     const factory = vi.fn(provider => wireProvider(provider === 'cdkvietnam' ? cdk : t.provider));
-    const cdk = { getStock: vi.fn(async () => [{ productKey: CDK, name: 'Subscription 1 tháng', priceVnd: 42000, stock: 20 }]),
+    const cdk = { getStock: vi.fn(async () => [{ productKey: CDK, name: 'Subscription 1 tháng', priceVnd: 42000, stock: 20, delivery: 'automatic' }]),
       getBalance: vi.fn(async () => ({ currency: 'VND', balanceVnd: 1000000 })),
       createOrder: vi.fn(async request => ({ requestId: request.requestId, productKey: request.productKey, quantity: request.quantity,
         orderCode: 'ord_cdk_test', unitPriceVnd: 42000, totalAmountVnd: 42000 * request.quantity,
@@ -101,6 +101,23 @@ describe('durable provider isolation', () => {
     };
     return { ...t, cdk, factory, createCdk };
   }
+  it.each(['manual', undefined])('stops before purchase on CDK mode change or disappearance (%s)', async delivery => {
+    const t = sources(), order = await t.createCdk();
+    t.pay(order.orderCode);
+    t.cdk.getStock.mockResolvedValue([{ productKey: CDK, name: 'Subscription 1 tháng', priceVnd: 42000, stock: 2, delivery }]);
+    await t.service.fulfillSupplierOrder({}, order.orderCode);
+    expect(t.intent(order.orderCode)).toMatchObject({ status: 'REVIEW', last_error: 'DELIVERY_MODE_CHANGED', attempts: 0 });
+    expect(t.cdk.createOrder).not.toHaveBeenCalled();
+    expect(t.cdk.getBalance).not.toHaveBeenCalled();
+  });
+  it('uses verified mode for a paid legacy quote, retaining the original request', async () => {
+    const t = sources({ legacyCdkDeliveryMode: () => 'automatic' }), order = await t.createCdk();
+    t.database.prepare("UPDATE supplier_autobuy_quotes SET quote_json=json_remove(quote_json, '$.deliveryMode') WHERE order_code=?").run(order.orderCode);
+    t.pay(order.orderCode);
+    await t.service.fulfillSupplierOrder({}, order.orderCode);
+    expect(t.cdk.createOrder).toHaveBeenCalledOnce();
+    expect(t.intent(order.orderCode)).toMatchObject({ status: 'DELIVERED' });
+  });
   it('rejects a source/key mismatch before reading a quote and rejects a dishonest quote source', async () => {
     const t = sources();
     await expect(t.service.prepareSupplierCheckout({ ...t.context, provider: 'dopermind', productKey: CDK })).rejects.toMatchObject({ code: 'PROVIDER_MISMATCH' });

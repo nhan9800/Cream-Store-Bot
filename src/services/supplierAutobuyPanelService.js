@@ -5,6 +5,7 @@ import {
   escapeMarkdown,
 } from 'discord.js';
 import QRCode from 'qrcode';
+import { config } from '../config.js';
 import { db } from '../database/db.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
@@ -60,6 +61,11 @@ function stateLine(snapshot) {
   return 'Shop đang hoàn thiện kết nối nguồn hàng và bảng giá.';
 }
 
+const palette = provider => provider === 'dopermind' ? 0x23bda5 : 0x8675f5;
+function section(container, content) {
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
+}
 function containerWithTitle(title, text, accent = 0x41B899) {
   const container = new ContainerBuilder().setAccentColor(accent);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(title));
@@ -73,13 +79,14 @@ export function buildSupplierAutobuyPanel({ client, snapshot, supportChannelId, 
   const opened = snapshot?.purchasesEnabled === true;
   const container = containerWithTitle(`## ${E('panel_order')} CENAR AUTOBUY · ${sourceLabel(provider)}`.trim(), [
     `### ${E(snapshot?.status === 'CONNECTED' || opened ? 'status_check' : 'status_loading')} ${opened ? 'Chọn gói · Thanh toán · Nhận hàng riêng' : snapshot?.status === 'CONNECTED' ? 'Đã kết nối nguồn hàng mới' : 'Đang chuẩn bị mở bán'}`,
-    stateLine(snapshot),
+    opened ? `${E('icon_doc')} **01 · Chọn sản phẩm**\nLọc theo nhu cầu rồi chọn một gói để xem giá, thời hạn và bảo hành.` : stateLine(snapshot),
     '',
-    opened ? 'Giá, thời hạn, hình thức tài khoản và bảo hành được ghi rõ trước khi bạn xác nhận.' : 'Danh mục, giá bán và bảo hành sẽ được công bố sau khi kiểm tra đầy đủ.',
-    opened ? '**Bấm Danh mục & giá để bắt đầu.**' : '**Kênh hiện chưa nhận thanh toán hoặc tạo đơn autobuy.**',
-  ].join('\n'));
+    opened ? `${E('icon_wallet')} **02 · Chọn cách thanh toán**\nDùng ví Cenar hoặc quét QR PayOS. QR có hiệu lực 24 giờ.` : 'Danh mục, giá bán và bảo hành sẽ được công bố sau khi kiểm tra đầy đủ.',
+    opened ? `\n${E('icon_gift')} **03 · Nhận hàng riêng**\nMở **Đơn của tôi** để theo dõi và nhận hàng ngay trong Discord.` : '**Kênh hiện chưa nhận thanh toán hoặc tạo đơn autobuy.**',
+  ].join('\n'), palette(provider));
+  if (opened) section(container, `${E('status_warn')} ${stateLine(snapshot)}\n-# Gói giao thủ công cần shop phối hợp với bạn trong ticket.`);
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${E('status_info')} ${checkedLine(snapshot)}\n-# Các đơn đang có vẫn được shop hỗ trợ theo chính sách đã mua.`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${E('status_info')} ${checkedLine(snapshot)}\n-# ${E('panel_warranty')} Các đơn đang có vẫn được shop hỗ trợ theo chính sách đã mua.`));
   const row = new ActionRowBuilder().addComponents(
     withButtonEmoji(new ButtonBuilder().setCustomId(CONTROL_IDS[0]).setLabel('Danh mục & giá').setStyle(ButtonStyle.Primary), E('icon_doc')),
     withButtonEmoji(new ButtonBuilder().setCustomId(CONTROL_IDS[1]).setLabel('Tình trạng mở bán').setStyle(ButtonStyle.Secondary), E('status_loading')),
@@ -190,12 +197,13 @@ export function buildSupplierCatalogView({ catalog, customerId, page = 0, catego
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Number.isInteger(page) ? Math.max(0, Math.min(page, pages - 1)) : 0;
   const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
-  const text = visible.length ? visible.map(offer => `${E(productIcon(offer.name)) || E('order_product')} **${markdown(productLabel(offer.name, 90), 90)}**\n${E('icon_price')} **${money(priceOf(offer))}** · ${markdown(offer.termLabel || 'Xem điều kiện gói', 65)}`).join('\n\n')
+  const text = visible.length ? visible.map((offer, index) => `${E(productIcon(offer.name)) || E('order_product')} **${String(currentPage * PAGE_SIZE + index + 1).padStart(2, '0')} · ${markdown(productLabel(offer.name, 90), 90)}**\n${E('icon_price')} **${money(priceOf(offer))}** · ${markdown(offer.termLabel || 'Xem điều kiện gói', 65)}${offer.deliveryMode === 'manual' ? ' · **Thủ công**' : ''}`).join('\n\n')
     : missingCategory ? 'Nhóm vừa chọn đã thay đổi hoặc tạm hết hàng. Bấm Tất cả sản phẩm để chọn lại nhóm; bot chưa chuyển bạn sang nhóm khác.'
     : 'Chưa có gói phù hợp còn hàng. Bạn có thể quay lại sau hoặc tạo ticket để shop kiểm tra.';
   const sourceNote = Number.isSafeInteger(catalog?.sourceCount) && catalog.sourceCount > offers.length
     ? `\n-# Nguồn đang kết nối: ${catalog.sourceCount} gói. Những gói chưa đủ giá hoặc điều kiện được giữ lại để shop kiểm tra.` : '';
-  const container = containerWithTitle(`## ${E('icon_store')} Chọn gói bạn cần · ${sourceLabel(provider)}`, `${text}\n\n-# Trang ${currentPage + 1}/${pages} · ${filtered.length} gói đã duyệt còn hàng. Giá và tồn kho được kiểm tra lại trước khi tạo đơn.${sourceNote}`);
+  const container = containerWithTitle(`## ${E('icon_store')} Chọn gói bạn cần · ${sourceLabel(provider)}`, text, palette(provider));
+  section(container, `${E('icon_doc')} **Trang ${currentPage + 1}/${pages}** · ${filtered.length} gói đã duyệt còn hàng.\n-# Giá và tồn kho được kiểm tra lại trước khi tạo đơn.${sourceNote}`);
   const components = [container];
   if (categories.length > 1) {
     components.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
@@ -225,21 +233,22 @@ export function buildSupplierQuoteView({ quote, customerId, manager = false } = 
   const expiry = Date.parse(quote.expiresAt);
   const text = [
     `${E(productIcon(quote.productName))} **Sản phẩm:** ${markdown(productLabel(quote.productName, 150), 150)}`,
-    `${E('icon_price')} **${money(quote.totalPriceVnd)}** · ${Number.isSafeInteger(quote.quantity) ? quote.quantity : 1} sản phẩm`,
+    `### ${E('icon_price')} **${money(quote.totalPriceVnd)}** · ${Number.isSafeInteger(quote.quantity) ? quote.quantity : 1} sản phẩm`,
     `${E('icon_duration')} Thời hạn: **${markdown(quote.termLabel || 'Theo mô tả gói', 100)}**`,
     `${E('panel_warranty')} Bảo hành: ${markdown(quote.warrantyLabel || 'Chưa có thông tin', 160)}`,
     `${E('ticket_user')} Hình thức: ${markdown(quote.accountForm || 'Xem mô tả gói', 130)}`,
-    quote.comparisonDisclosure ? `-# ${markdown(quote.comparisonDisclosure, 240)}` : '',
+    quote.deliveryMode === 'manual' ? `${E('cenar_support')} **Giao thủ công** · Shop sẽ hỗ trợ bạn trong ticket.` : '',
+    quote.comparisonDisclosure ? `-# ${E('icon_doc')} ${markdown(quote.comparisonDisclosure, 240)}` : '',
     Number.isFinite(expiry) ? `-# Báo giá hết hạn <t:${Math.floor(expiry / 1000)}:R>. Nếu giá hoặc tồn kho thay đổi, shop sẽ yêu cầu bạn xem lại.` : '',
-    prepaymentDisclosure(E),
-    '**Kiểm tra đúng gói và điều kiện trước khi xác nhận tạo đơn.**',
-  ].filter(Boolean).join('\n\n');
+  ].filter(Boolean).join('\n');
   const controls = [button(`supplier-autobuy:confirm:${customerId}:${quote.quoteId}`, 'Xác nhận tạo đơn', 'icon_cart', ButtonStyle.Success)];
   const quantityId = `supplier-autobuy:qty:${customerId}:${encodeURIComponent(quote.productKey)}`;
   if (quantityId.length <= 100) controls.push(button(quantityId, 'Đổi số lượng', 'icon_edit'));
   const priceId = `supplier-autobuy:editprice:${customerId}:${encodeURIComponent(quote.productKey)}`;
   if (manager && priceId.length <= 100) controls.push(button(priceId, 'Admin · Sửa giá', 'panel_edit'));
-  return privatePayload([containerWithTitle(`## ${E('status_info')} Kiểm tra gói đã chọn · ${sourceLabel(quote.provider)}`, text), row(...controls), nav(customerId)]);
+  const quoteCard = containerWithTitle(`## ${E('status_info')} Kiểm tra gói đã chọn · ${sourceLabel(quote.provider)}`, text, 0xe8b977);
+  section(quoteCard, `${prepaymentDisclosure(E)}\n-# ${E('status_check')} Kiểm tra đúng gói và điều kiện trước khi xác nhận tạo đơn.`);
+  return privatePayload([quoteCard, row(...controls), nav(customerId)]);
 }
 
 const STATUSES = Object.freeze({ PENDING_PAYMENT: 'Chờ thanh toán', UNPAID: 'Chờ thanh toán', PROCESSING: 'Đang xử lý', PAID: 'Đã thanh toán', COMPLETED: 'Đã hoàn thành', DELIVERED: 'Đã giao hàng', READY: 'Có hàng để nhận', UNKNOWN: 'Đang đối soát với nguồn', RECONCILING: 'Đang đối soát với nguồn', REVIEW_REQUIRED: 'Shop đang kiểm tra', REVIEW: 'Shop đang kiểm tra đơn', BLOCKED: 'Shop đang kiểm tra đơn', WAITING_STOCK: 'Đang chờ nguồn bổ sung hàng', WAITING_SUPPLIER_FUNDS: 'Đã thanh toán · Chờ shop bổ sung nguồn', SUBMITTING: 'Đang lấy hàng', PURCHASED: 'Đã có hàng · Đang giao riêng', DELIVERY_PENDING: 'Đang chờ gửi hàng riêng', DELIVERING: 'Đang gửi hàng riêng', PENDING: 'Đang chờ lấy hàng', FAILED: 'Cần shop hỗ trợ', CANCELLED: 'Đã hủy', REFUNDED: 'Đã hoàn tiền' });
@@ -303,6 +312,34 @@ export function isSupplierPaymentViewExpired({ order, payment = order?.payment ?
   return expiresAt !== null && expiresAt <= Date.now();
 }
 
+export function buildSupplierCancelView({ order, customerId } = {}) {
+  requireOwner(customerId);
+  const code = orderCodeOf(order);
+  if (!/^CN_\d{6,12}$/.test(code || '') || order.status !== 'PENDING_PAYMENT' || order.paymentStatus !== 'UNPAID') throw new Error('INVALID_ORDER');
+  const E = createEmojiResolver(STORE_ONE_GUILD_ID);
+  const card = containerWithTitle(`## ${E('status_warn')} Hủy đơn ${code}?`, publicOrderText(order, 150, E, false), 0xdb665e);
+  section(card, `${E('icon_clock')} Chỉ xác nhận khi bạn **chưa chuyển tiền**. Nếu đã chuyển, hãy kiểm tra đơn để shop đối soát. QR đã hủy sẽ không dùng lại được.`);
+  return privatePayload([card, row(button(`supplier-autobuy:order:${customerId}:${code}`, 'Giữ đơn và kiểm tra', 'icon_refresh'),
+    button(`supplier-autobuy:void:${customerId}:${code}`, 'Xác nhận hủy', 'order_cancel', ButtonStyle.Danger))]);
+}
+
+function assistance(order, code, E, ticketContext) {
+  const links = [];
+  if (!ticketContext && snowflake(order.ticketChannelId)) {
+    links.push(withButtonEmoji(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(`Hỗ trợ · ${code}`)
+      .setURL(`https://discord.com/channels/${STORE_ONE_GUILD_ID}/${order.ticketChannelId}`), E('cenar_support')));
+  }
+  if (!ticketContext && !links.length && snowflake(order.helpChannelId)) {
+    links.push(withButtonEmoji(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(`Tạo ticket · ${code}`)
+      .setURL(`https://discord.com/channels/${STORE_ONE_GUILD_ID}/${order.helpChannelId}`), E('cenar_support')));
+  }
+  if (order.status === 'COMPLETED' && !order.feedbackSubmitted && (order.paymentStatus ?? order.payment_status) === 'PAID') {
+    links.push(withButtonEmoji(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Đánh giá trên web')
+      .setURL(`${config.storeWebsiteUrl.replace(/\/$/, '')}/orders/${code}#danh-gia`), E('icon_star')));
+  }
+  return links.length ? [row(...links)] : [];
+}
+
 export function buildSupplierOrderView({ order, customerId, payment = order?.payment ?? null, qrAttachmentName = null, qrUnavailable = false, ticketContext = false } = {}) {
   requireOwner(customerId);
   const code = orderCodeOf(order) ?? payment?.orderCode;
@@ -311,32 +348,49 @@ export function buildSupplierOrderView({ order, customerId, payment = order?.pay
   const { unpaid, expiresAt, expired } = paymentState(order, payment);
   const waitingForSource = !unpaid && (order?.paymentStatus ?? order?.payment_status) === 'PAID'
     && order?.status === 'PROCESSING' && order?.deliveryStatus === 'WAITING_SUPPLIER_FUNDS';
-  const text = [`-# AutoBuy · ${sourceLabel(order?.provider)}`, '', publicOrderText({ ...order, orderCode: code }, 150, E, false),
+  const method = (order?.selectedMethod || payment?.method || (payment?.checkoutUrl ? 'PAYOS' : '')).toUpperCase();
+  const hasQr = method === 'PAYOS' && Boolean(payment?.qrCode || payment?.checkoutUrl || qrAttachmentName);
+  const terminal = ['REFUNDED','CANCELLED'].includes(order?.status);
+  const complete = order?.status === 'COMPLETED';
+  const canCollect = !terminal && !unpaid && (order?.hasDelivery ?? (complete || !order?.deliveryStatus));
+  const stage = terminal ? STATUSES[order.status] : complete ? 'Đã hoàn thành' : unpaid
+    ? expired ? 'QR hết hạn' : '02 · Thanh toán' : canCollect ? '03 · Nhận hàng' : '03 · Theo dõi giao hàng';
+  const text = [`-# ${E('icon_store')} AutoBuy · ${sourceLabel(order?.provider)} · ${stage}`, '', publicOrderText({ ...order, orderCode: code }, 150, E, false),
     order?.termLabel ? `${E('icon_duration')} Thời hạn: ${markdown(order.termLabel, 100)}` : null,
     order?.warrantyLabel ? `${E('panel_warranty')} Bảo hành: ${markdown(order.warrantyLabel, 160)}` : null, '',
-    waitingForSource ? 'Khoản thanh toán đã được ghi nhận. Hệ thống tự mua và giao khi shop bổ sung nguồn. Bạn không cần thanh toán lại hoặc tạo đơn mới; bấm Kiểm tra đơn để theo dõi.'
-      : !unpaid ? 'Thanh toán và trạng thái đơn được ghi nhận ở trên. Bấm Nhận hàng riêng khi đơn đã có kết quả.'
+    terminal ? `${E('order_cancel')} Đơn đã kết thúc. Không chuyển tiền vào mã QR cũ.`
+      : waitingForSource ? `${E('icon_clock')} Khoản thanh toán đã được ghi nhận. Hệ thống tự mua và giao khi shop bổ sung nguồn. Bạn không cần thanh toán lại hoặc tạo đơn mới; bấm Kiểm tra đơn để theo dõi.`
+        + (Date.parse(order.retryAt) > Date.now() ? `\n-# Hệ thống kiểm tra lại nguồn <t:${Math.floor(Date.parse(order.retryAt)/1000)}:R>.` : '')
+      : canCollect ? `${E('status_check')} Bấm **Nhận hàng riêng** để xem lại sản phẩm. Chỉ bạn thấy nội dung này.`
+      : !unpaid ? `${E('status_info')} Đã ghi nhận thanh toán. Kiểm tra tiến độ ngay tại đây, không cần đặt lại.`
+        + (['WAITING_STOCK','RECONCILING','PENDING'].includes(order.deliveryStatus) && Date.parse(order.retryAt) > Date.now() ? `\n-# Lần kiểm tra tiếp theo dự kiến <t:${Math.floor(Date.parse(order.retryAt)/1000)}:R>.` : '')
+      : method === 'PAYOS' && !hasQr && !expired ? `${E('status_warn')} Đang đối soát hóa đơn. Bấm **Kiểm tra đơn** hoặc liên hệ shop, đừng chuyển tiền lần nữa.`
       : expired ? 'Hóa đơn đã hết hạn. Vui lòng kiểm tra đơn hoặc tạo ticket hỗ trợ; không chuyển tiền vào mã QR cũ.'
       : qrAttachmentName ? 'Quét mã QR bên dưới hoặc bấm Mở trang thanh toán. Bot tự xác nhận khi nhận được tiền.'
       : qrUnavailable ? 'Chưa hiển thị được ảnh QR. Bạn có thể dùng trang thanh toán PayOS hoặc bấm Kiểm tra đơn để xem lại hóa đơn hiện có.'
       : 'Thanh toán cho đúng mã đơn. Mọi lần kiểm tra và nhận lại hàng đều sử dụng đơn này.',
     unpaid && expiresAt !== null ? `${E('icon_expire')} **${expired ? 'Đã hết hạn' : 'Hạn thanh toán'}:** <t:${Math.floor(expiresAt / 1000)}:f> · <t:${Math.floor(expiresAt / 1000)}:R>` : null,
     unpaid && !expired ? `\n${prepaymentDisclosure(E)}` : null,
+    order?.helpChannelId && !ticketContext ? `-# ${E('cenar_support')} Khi mở ticket, ghi mã **${code}** để shop tra đúng đơn.` : null,
   ].filter(line => line !== null).join('\n');
   const controls = [];
-  if (unpaid && !expired) controls.push(button(`supplier-autobuy:pay:${customerId}:${code}:payos`, 'Thanh toán QR / PayOS', 'payment_payos', ButtonStyle.Primary),
+  if (unpaid && !expired && !method) controls.push(
+    button(`supplier-autobuy:pay:${customerId}:${code}:payos`, 'Thanh toán QR / PayOS', 'payment_payos', ButtonStyle.Primary),
     button(`supplier-autobuy:pay:${customerId}:${code}:wallet`, 'Dùng ví Cenar', 'icon_wallet'));
   const link = unpaid && !expired ? payosUrl(payment?.checkoutUrl) : null;
   if (link) controls.push(withButtonEmoji(new ButtonBuilder().setLabel('Mở trang thanh toán').setStyle(ButtonStyle.Link).setURL(link), E('payment_payos')));
-  controls.push(button(`supplier-autobuy:order:${customerId}:${code}`, 'Kiểm tra đơn', 'icon_refresh'),
-    button(`supplier-autobuy:delivery:${customerId}:${code}`, 'Nhận hàng riêng', 'icon_gift'));
-  const container = containerWithTitle(`## ${E('panel_order')} Đơn ${code}`, text);
+  controls.push(button(`supplier-autobuy:order:${customerId}:${code}`, hasQr && unpaid && !expired ? 'Kiểm tra đơn · Xem lại QR' : 'Kiểm tra đơn', 'icon_refresh'));
+  if (canCollect) controls.push(button(`supplier-autobuy:delivery:${customerId}:${code}`, 'Nhận hàng riêng', 'icon_gift', ButtonStyle.Success));
+  if (unpaid && order.status === 'PENDING_PAYMENT' && !expired && (!method || hasQr))
+    controls.push(button(`supplier-autobuy:cancel:${customerId}:${code}`, 'Hủy đơn', 'order_cancel'));
+  const container = containerWithTitle(`## ${E('panel_order')} Đơn ${code}`, text,
+    terminal ? 0x747f8d : unpaid ? 0xe8b977 : canCollect ? 0x41b899 : palette(order?.provider));
   if (unpaid && !expired && qrAttachmentName === `payos-${code}.png`) {
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
     container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder()
       .setURL(`attachment://${qrAttachmentName}`).setDescription(`Mã QR thanh toán PayOS cho đơn ${code}`)));
   }
-  return privatePayload([container, row(...controls), ...(ticketContext === true ? ticketNavigation(order) : [nav(customerId)])]);
+  return privatePayload([container, row(...controls), ...assistance(order, code, E, ticketContext), ...(ticketContext === true ? ticketNavigation(order) : [nav(customerId)])]);
 }
 
 /** Render locally; payment data must already be resolved by the owned order. */
@@ -380,15 +434,16 @@ export function buildSupplierOrderListView({ orders, customerId, provider = 'cdk
   const text = safe.length ? safe.map(order => publicOrderText(order, 70, E)).join('\n\n') : 'Bạn chưa có đơn autobuy. Vào Danh mục để chọn gói và xem điều kiện.';
   const components = [containerWithTitle(`## ${E('icon_doc')} Đơn autobuy của tôi · ${sourceLabel(provider)}`, text)];
   if (safe.length) components.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`supplier-autobuy:orderselect:${customerId}`)
-    .setPlaceholder('Chọn đơn để kiểm tra hoặc nhận hàng').addOptions(safe.map(order => ({ label: orderCodeOf(order), value: orderCodeOf(order), description: productLabel(orderProductName(order), 100) })))));
+    .setPlaceholder('Chọn đơn để kiểm tra hoặc nhận hàng').addOptions(safe.map(order => ({ label: orderCodeOf(order), value: orderCodeOf(order), ...selectEmoji(E, productIcon(orderProductName(order))), description: productLabel(orderProductName(order), 100) })))));
   components.push(nav(customerId));
   return privatePayload(components);
 }
 
-export function buildSupplierNoticeView({ title = 'Thông tin autobuy', text, customerId, warning = false, ticketContext = false, order } = {}) {
+export function buildSupplierNoticeView({ title = 'Thông tin autobuy', text, customerId, warning = false, ticketContext = false, order, recoverOrderCode } = {}) {
   requireOwner(customerId);
   const E = createEmojiResolver(STORE_ONE_GUILD_ID);
   return privatePayload([containerWithTitle(`## ${E(warning ? 'status_warn' : 'status_check')} ${markdown(title, 100)}`, markdown(text, 1200), warning ? 0xDDAA55 : 0x41B899),
+    ...(/^CN_\d{6,12}$/.test(recoverOrderCode || '') ? [row(button(`supplier-autobuy:order:${customerId}:${recoverOrderCode}`, 'Kiểm tra đơn', 'icon_refresh'))] : []),
     ...(ticketContext === true ? ticketNavigation(order) : [nav(customerId)])]);
 }
 

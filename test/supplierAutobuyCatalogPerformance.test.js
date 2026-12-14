@@ -41,6 +41,19 @@ function fixture(size = 103, options = {}) {
 }
 
 describe('catalog navigation work and financial invalidation', () => {
+  it('retains expiry and current stock through a quote-only refresh with no database or network work in health', async () => {
+    const t = fixture(2);
+    await t.service.getOffers();
+    const before = t.service.getHealth();
+    t.products[1].stock = 0;
+    t.advance(31000);
+    const quote = await t.service.getQuote(t.products[0].productKey, 1, { force: true });
+    expect(quote.deliveryMode).toBe('automatic');
+    const reads = t.work.batchReads;
+    expect(t.service.getHealth()).toMatchObject({ availableCount: 1, pricingStatus: 'READY', nextReferenceExpiry: before.nextReferenceExpiry });
+    expect(t.work.batchReads).toBe(reads);
+    expect(t.getStock).toHaveBeenCalledTimes(2);
+  });
   it.each([103, 500])('bounds %s-product navigation to one batch read per view and prices the unchanged source once', async size => {
     const t = fixture(size);
     const first = await t.service.getOffers();
