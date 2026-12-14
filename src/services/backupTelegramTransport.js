@@ -1,4 +1,4 @@
-import { Agent } from 'undici';
+import { Agent, fetch as fetchWithAgent } from 'undici';
 
 // Scope the connection policy to Telegram. Do not change DNS or the global Discord client.
 const ipv4 = new Agent({ connect: { family: 4, timeout: 20_000 } });
@@ -17,17 +17,16 @@ function failure(error) {
 }
 
 async function request(url, options, timeoutMs) {
-  const send = dispatcher => fetch(url, {
-    redirect: 'error', ...options, signal: AbortSignal.timeout(timeoutMs), dispatcher,
-  });
+  const init = () => ({ redirect: 'error', ...options, signal: AbortSignal.timeout(timeoutMs) });
   try {
-    return await send(undefined);
+    return await fetch(url, init());
   } catch (error) {
     // Retry exactly once, only when no HTTP request could have reached Telegram.
     const first = failure(error);
     if (!first.beforeSend) throw new Error(first.code);
     try {
-      return await send(ipv4);
+      // Always pair an Agent with its own fetch. New Node versions use a different dispatcher ABI.
+      return await fetchWithAgent(url, { ...init(), dispatcher: ipv4 });
     } catch (retryError) {
       throw new Error(`${first.code}/IPV4_${failure(retryError).code}`);
     }

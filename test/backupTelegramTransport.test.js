@@ -1,14 +1,42 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createServer } from 'node:http';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetch as fallback } from 'undici';
 import { probeTelegramTransport, telegramBackupRequest } from '../src/services/backupTelegramTransport.js';
 import { scheduledBackupReason } from '../src/services/backupStartupPolicy.js';
 
-afterEach(() => vi.unstubAllGlobals());
+vi.mock('undici', async importOriginal => ({ ...await importOriginal(), fetch: vi.fn() }));
+beforeEach(() => fallback.mockImplementation((...args) => fetch(...args)));
+afterEach(() => {
+  fallback.mockReset();
+  vi.unstubAllGlobals();
+});
 const send = () => telegramBackupRequest('private-token', 'sendDocument', {}, Buffer.from('encrypted'));
 const networkError = (code, syscall) => Object.assign(new TypeError('fetch failed with private-token'), {
   cause: { code, syscall, message: 'private-token' },
 });
 
 describe('Telegram backup transport', () => {
+  it('sends the complete body through the actual fallback client to an IPv4 loopback server', async () => {
+    const { fetch: realFetch } = await vi.importActual('undici');
+    let received = '';
+    const server = createServer((req, res) => {
+      req.on('data', chunk => { received += chunk; });
+      req.on('end', () => res.end(JSON.stringify({ ok: true, result: { message_id: 99 } })));
+    });
+    await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(networkError('UND_ERR_CONNECT_TIMEOUT')));
+      fallback.mockImplementationOnce((_url, options) =>
+        realFetch(`http://127.0.0.1:${server.address().port}/`, options));
+      await expect(send()).resolves.toMatchObject({ result: { message_id: 99 } });
+      expect(received).toBe('encrypted');
+      expect(fallback).toHaveBeenCalledOnce();
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+
   it('uses one isolated IPv4 retry after a connection failure', async () => {
     const fetchMock = vi.fn().mockRejectedValueOnce(networkError('ENETUNREACH'))
       .mockResolvedValueOnce({ json: async () => ({ ok: true, result: { message_id: 42 } }) });
