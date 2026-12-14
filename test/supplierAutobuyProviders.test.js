@@ -181,7 +181,7 @@ describe('channel-authoritative provider routing', () => {
       await handle(interaction(value.client, provider, `pay:${userId}:CN_123456:wallet`));
       expect(deps.createPayment).toHaveBeenLastCalledWith({ client: value.client, guildId, customerId: userId, provider, orderCode: 'CN_123456', method: 'wallet' });
       await handle(interaction(value.client, provider, `orders:${userId}`));
-      expect(deps.listOrders).toHaveBeenLastCalledWith({ guildId, customerId: userId, provider, limit: 10 });
+      expect(deps.listOrders).toHaveBeenLastCalledWith({ guildId, customerId: userId, provider, limit: 11, offset: 0, filter: 'all' });
       await handle(interaction(value.client, provider, `delivery:${userId}:CN_123456`));
       expect(deps.getDelivery).toHaveBeenLastCalledWith({ guildId, customerId: userId, provider, orderCode: 'CN_123456' });
       expect(deps.acknowledgeDelivery).toHaveBeenLastCalledWith(expect.objectContaining({ provider, customerId: userId }));

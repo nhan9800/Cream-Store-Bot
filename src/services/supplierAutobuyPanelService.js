@@ -12,6 +12,7 @@ import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { isSupplierAutobuyProductKey } from '../utils/supplierAutobuyIdentifiers.js';
 import { stripPresentationEmoji, withUniqueCustomEmoji } from '../utils/uniqueCustomEmoji.js';
 import { isSupplierCategoryKey, supplierCategoryKey } from '../utils/supplierAutobuyCategory.js';
+import { filterSupplierOffers, historyPageSize, isOrderFilter, orderFilters } from '../utils/supplierAutobuyFinder.js';
 import { supplierDeliveryGuideSections } from './supplierAutobuyDeliveryGuide.js';
 
 const CATEGORY_ID = '1514606994256957600';
@@ -246,7 +247,7 @@ export function buildSupplierOperationsView({ report, customerId }) {
   return privatePayload([card, row(...controls)]);
 }
 
-export function buildSupplierCatalogView({ catalog, customerId, page = 0, category = 0, manager = false, provider = catalog?.provider || 'cdkvietnam' } = {}) {
+export function buildSupplierCatalogView({ catalog, customerId, page = 0, category = 0, manager = false, search = null, provider = catalog?.provider || 'cdkvietnam' } = {}) {
   requireOwner(customerId);
   const E = createEmojiResolver(STORE_ONE_GUILD_ID);
   const offers = Array.isArray(catalog?.offers) ? catalog.offers.filter(validOffer) : [];
@@ -260,20 +261,26 @@ export function buildSupplierCatalogView({ catalog, customerId, page = 0, catego
   const missingCategory = categoryToken !== 0 && !selectedCategory;
   let categories = allCategories.slice(0, 24);
   if (selectedCategory && !categories.includes(selectedCategory)) categories = [...categories.slice(0, 23), selectedCategory];
-  const filtered = categoryToken === 0 ? offers : selectedCategory
+  const filtered = search ? filterSupplierOffers(offers, search) : categoryToken === 0 ? offers : selectedCategory
     ? offers.filter(offer => (displayText(offer.category, 60) || 'Khác') === selectedCategory) : [];
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Number.isInteger(page) ? Math.max(0, Math.min(page, pages - 1)) : 0;
   const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const text = visible.length ? visible.map((offer, index) => `${E(productIcon(offer.name)) || E('order_product')} **${String(currentPage * PAGE_SIZE + index + 1).padStart(2, '0')} · ${markdown(productLabel(offer.name, 90), 90)}**\n${E('icon_price')} **${money(priceOf(offer))}** · ${markdown(offer.termLabel || 'Xem điều kiện gói', 65)}${offer.deliveryMode === 'manual' ? ' · **Thủ công**' : ''}`).join('\n\n')
+    : search ? 'Chưa có gói còn hàng phù hợp. Thử từ khóa ngắn hơn hoặc tăng ngân sách.'
     : missingCategory ? 'Nhóm vừa chọn đã thay đổi hoặc tạm hết hàng. Bấm Tất cả sản phẩm để chọn lại nhóm; bot chưa chuyển bạn sang nhóm khác.'
     : 'Chưa có gói phù hợp còn hàng. Bạn có thể quay lại sau hoặc tạo ticket để shop kiểm tra.';
   const sourceNote = Number.isSafeInteger(catalog?.sourceCount) && catalog.sourceCount > offers.length
     ? `\n-# Nguồn đang kết nối: ${catalog.sourceCount} gói. Những gói chưa đủ giá hoặc điều kiện được giữ lại để shop kiểm tra.` : '';
-  const container = containerWithTitle(`## ${E('icon_store')} Chọn gói bạn cần · ${sourceLabel(provider)}`, text, palette(provider));
+  const heading = search ? 'Kết quả tìm gói' : 'Chọn gói bạn cần';
+  const criteria = search ? [
+    search.query && `Từ khóa **${markdown(search.query, 65)}**`,
+    search.ceiling && `Tối đa **${money(search.ceiling)}**`, 'Giá thấp trước',
+  ].filter(Boolean).join(' · ') + '\n\n' : '';
+  const container = containerWithTitle(`## ${E('icon_store')} ${heading} · ${sourceLabel(provider)}`, criteria + text, palette(provider));
   section(container, `${E('icon_doc')} **Trang ${currentPage + 1}/${pages}** · ${filtered.length} gói đã duyệt còn hàng.\n-# Giá và tồn kho được kiểm tra lại trước khi tạo đơn.${sourceNote}`);
   const components = [container];
-  if (categories.length > 1) {
+  if (!search && categories.length > 1) {
     components.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
       .setCustomId(`supplier-autobuy:category:${customerId}`).setPlaceholder('Lọc theo nhu cầu')
       .addOptions([{ label: 'Tất cả sản phẩm', value: '0', default: categoryToken === 0, ...selectEmoji(E, 'icon_store') },
@@ -286,11 +293,15 @@ export function buildSupplierCatalogView({ catalog, customerId, page = 0, catego
         description: clipText(`${money(priceOf(offer))} · ${displayText(offer.warrantyLabel || 'Xem bảo hành', 55)}`, 100), ...selectEmoji(E, productIcon(offer.name)) })))));
   }
   const controls = [];
-  if (currentPage > 0) controls.push(button(`supplier-autobuy:page:${customerId}:${categoryToken}:${currentPage - 1}`, 'Trang trước', 'icon_prev'));
-  if (currentPage + 1 < pages) controls.push(button(`supplier-autobuy:page:${customerId}:${categoryToken}:${currentPage + 1}`, 'Trang sau', 'icon_next'));
+  const go = p => search ? `supplier-autobuy:result:${customerId}:${search.id}:${p}`
+    : `supplier-autobuy:page:${customerId}:${categoryToken}:${p}`;
+  if (currentPage > 0) controls.push(button(go(currentPage - 1), 'Trang trước', 'icon_prev'));
+  if (currentPage + 1 < pages) controls.push(button(go(currentPage + 1), 'Trang sau', 'icon_next'));
   if (missingCategory) controls.push(button(`supplier-autobuy:page:${customerId}:0:0`, 'Tất cả sản phẩm', 'icon_store'));
+  controls.push(button(`supplier-autobuy:find:${customerId}`, search ? 'Tìm lại' : 'Tìm gói', 'icon_search', ButtonStyle.Primary));
+  if (search) controls.push(button(`supplier-autobuy:page:${customerId}:0:0`, 'Danh mục', 'icon_store'));
   controls.push(button(`supplier-autobuy:orders:${customerId}`, 'Đơn của tôi', 'icon_doc'));
-  if (manager) controls.push(operationsButton(customerId));
+  if (manager && !search) controls.push(operationsButton(customerId));
   components.push(row(...controls));
   return privatePayload(components);
 }
@@ -332,10 +343,13 @@ function orderProductName(order) {
   const decoded = encoded.replace(/\\([\\`*_~|[\]()#])/g, '$1');
   return decoded.replace(/[\\`*_~|[\]()#]/g, '\\$&') === encoded ? decoded : raw;
 }
-function publicOrderText(order, nameLimit = 150, E = null, includeCode = true) {
+function orderStatusText(order) {
   const terminal = ['COMPLETED', 'CANCELLED', 'REFUNDED'].includes(order?.status);
   const paid = ['PAID', 'FREE'].includes(order?.paymentStatus ?? order?.payment_status);
-  const status = (terminal ? STATUSES[order.status] : paid ? STATUSES[order?.deliveryStatus] : null) || STATUSES[order?.status] || 'Đang cập nhật';
+  return (terminal ? STATUSES[order.status] : paid ? STATUSES[order?.deliveryStatus] : null) || STATUSES[order?.status] || 'Đang cập nhật';
+}
+function publicOrderText(order, nameLimit = 150, E = null, includeCode = true) {
+  const status = orderStatusText(order);
   const name = orderProductName(order);
   const amount = order?.totalPriceVnd ?? order?.totalAmount ?? order?.total_amount;
   const icon = slot => E ? `${E(slot)} ` : '';
@@ -496,15 +510,36 @@ export async function buildSupplierPaymentView({ order, customerId, payment = or
   return { ...buildSupplierOrderView({ order, customerId, payment, qrAttachmentName, qrUnavailable: payos && !qrAttachmentName, ticketContext }), ...(files ? { files } : {}) };
 }
 
-export function buildSupplierOrderListView({ orders, customerId, provider = 'cdkvietnam' } = {}) {
+export function buildSupplierOrderListView({ orders, customerId, provider = 'cdkvietnam', page = 0, filter = 'all' } = {}) {
   requireOwner(customerId);
+  if (!isOrderFilter(filter) || !Number.isInteger(page) || page < 0 || page > 9999) throw new Error('INVALID_HISTORY');
   const E = createEmojiResolver(STORE_ONE_GUILD_ID);
-  const safe = Array.isArray(orders) ? orders.filter(order => /^CN_\d{6,12}$/.test(orderCodeOf(order) || '')).slice(0, 10) : [];
-  const text = safe.length ? safe.map(order => publicOrderText(order, 70, E)).join('\n\n') : 'Bạn chưa có đơn autobuy. Vào Danh mục để chọn gói và xem điều kiện.';
-  const components = [containerWithTitle(`## ${E('icon_doc')} Đơn autobuy của tôi · ${sourceLabel(provider)}`, text)];
+  const cleanOrders = Array.isArray(orders) ? orders.filter(o => /^CN_\d{6,12}$/.test(orderCodeOf(o) || '')) : [];
+  const safe = cleanOrders.slice(0, historyPageSize);
+  const text = safe.length ? safe.map(order => {
+    const time = Date.parse(order.createdAt);
+    const date = Number.isFinite(time) ? ` · <t:${Math.floor(time / 1000)}:d>` : '';
+    const amount = money(order.totalPriceVnd ?? order.totalAmount ?? order.total_amount);
+    return `${E(productIcon(orderProductName(order)))} **${orderCodeOf(order)}** · **Sản phẩm:** ${markdown(productLabel(orderProductName(order), 70), 70)}\n`
+      + `${E('icon_price')} **${amount}** · ${orderStatusText(order)}${date}`;
+  }).join('\n\n') : page ? 'Danh sách vừa thay đổi. Quay lại trang trước để xem đơn.'
+    : filter !== 'all' ? 'Bạn chưa có đơn ở trạng thái này. Chọn Tất cả đơn để xem lại.'
+    : 'Bạn chưa có đơn autobuy. Vào Danh mục để chọn gói và xem điều kiện.';
+  const card = containerWithTitle(`## ${E('icon_doc')} Đơn autobuy của tôi · ${sourceLabel(provider)}`,
+    `**${orderFilters[filter]}** · Trang ${page + 1}\n\n${text}`, palette(provider));
+  const icons = { all: 'icon_folder', unpaid: 'icon_clock', processing: 'status_loading', completed: 'status_check', closed: 'order_cancel' };
+  const components = [card, row(new StringSelectMenuBuilder().setCustomId(`supplier-autobuy:filter:${customerId}`)
+    .setPlaceholder('Lọc theo trạng thái').addOptions(Object.entries(orderFilters).map(([value, label]) =>
+      ({ value, label, default: value === filter, ...selectEmoji(E, icons[value]) }))))];
   if (safe.length) components.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`supplier-autobuy:orderselect:${customerId}`)
     .setPlaceholder('Chọn đơn để kiểm tra hoặc nhận hàng').addOptions(safe.map(order => ({ label: orderCodeOf(order), value: orderCodeOf(order), ...selectEmoji(E, productIcon(orderProductName(order))), description: productLabel(orderProductName(order), 100) })))));
-  components.push(nav(customerId));
+  const go = next => `supplier-autobuy:history:${customerId}:${filter}:${next}`;
+  const controls = [];
+  if (page > 0) controls.push(button(go(page - 1), 'Trang trước', 'icon_prev'));
+  if (cleanOrders.length > historyPageSize && page < 9999) controls.push(button(go(page + 1), 'Trang sau', 'icon_next'));
+  controls.push(button(`supplier-autobuy:lookup:${customerId}`, 'Tra mã đơn', 'icon_search', ButtonStyle.Primary),
+    button(go(page), 'Làm mới', 'icon_refresh'), button(`supplier-autobuy:page:${customerId}:0:0`, 'Danh mục', 'icon_store'));
+  components.push(row(...controls));
   return privatePayload(components);
 }
 

@@ -6,6 +6,7 @@ import { supplierAutobuyRuntime } from '../services/supplierAutobuyRuntime.js';
 import * as presentation from '../services/supplierAutobuyPanelService.js';
 import { isSupplierAutobuyProductKey } from '../utils/supplierAutobuyIdentifiers.js';
 import { isSupplierCategoryKey, resolveSupplierCategorySelection } from '../utils/supplierAutobuyCategory.js';
+import { createSupplierSearches, historyPageSize, isOrderFilter, parseSupplierOrderCode, parseSupplierSearch } from '../utils/supplierAutobuyFinder.js';
 
 const PREFIX = 'supplier-autobuy:';
 const INVALID_PANEL = 'Bảng autobuy này không còn khả dụng. Vui lòng mở bảng mới nhất trong kênh autobuy của Cenar Store.';
@@ -15,10 +16,11 @@ const CUSTOMER_ID = /^\d{17,20}$/;
 const QUOTE_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const ORDER_CODE = /^CN_\d{6,12}$/;
 const INTEGER = /^(?:0|[1-9]\d{0,3})$/;
-const PRIVATE_ACTIONS = new Set(['page', 'category', 'select', 'qty', 'qtymodal', 'confirm', 'pay', 'orders', 'order', 'orderselect', 'delivery', 'cancel', 'void', 'editprice', 'pricemodal', 'ops']);
+const HISTORY_ACTIONS = new Set(['orders','history','filter','lookup','lookupmodal','order','orderselect','delivery','cancel','void','ops']);
+const PRIVATE_ACTIONS = new Set([...HISTORY_ACTIONS, 'page', 'category', 'select', 'qty', 'qtymodal', 'confirm', 'pay', 'editprice', 'pricemodal', 'find', 'findmodal', 'result']);
 const TICKET_ACTIONS = new Set(['pay', 'order', 'delivery', 'cancel', 'void']);
-const PRIVATE_VIEW_ACTIONS = new Set(['pay', 'page', 'category', 'select', 'orders', 'order', 'orderselect', 'cancel', 'void', 'ops']);
-const BROWSE_ACTIONS = new Set(['catalog', 'page', 'category', 'select', 'qtymodal']);
+const PRIVATE_VIEW_ACTIONS = new Set(['pay', 'page', 'category', 'select', 'orders', 'order', 'orderselect', 'cancel', 'void', 'ops', 'result', 'history', 'filter']);
+const BROWSE_ACTIONS = new Set(['catalog', 'page', 'category', 'select', 'qtymodal', 'findmodal', 'result']);
 
 async function replyInvalid(interaction) {
   if (interaction.deferred || interaction.replied) return;
@@ -111,7 +113,9 @@ function validPrivateOrigin(interaction, scope, owner, modal) {
 
 function validArguments(action, args) {
   if (action === 'ops') return args.length === 2 && ['1', '7'].includes(args[0]) && INTEGER.test(args[1]);
-  if (action === 'orders') return args.length === 0;
+  if (['orders','find','findmodal','lookup','lookupmodal','filter'].includes(action)) return args.length === 0;
+  if (action === 'history') return args.length === 2 && isOrderFilter(args[0]) && INTEGER.test(args[1]);
+  if (action === 'result') return args.length === 2 && QUOTE_ID.test(args[0]) && INTEGER.test(args[1]);
   if (action === 'page') return args.length === 2 && (INTEGER.test(args[0]) || isSupplierCategoryKey(args[0])) && INTEGER.test(args[1]);
   if (['select', 'category', 'orderselect'].includes(action)) return args.length === 0;
   if (['qty', 'qtymodal', 'editprice', 'pricemodal'].includes(action)) return args.length === 1 && isSupplierAutobuyProductKey(args[0]);
@@ -126,6 +130,10 @@ const inputError = code => Object.assign(new Error('Autobuy input is invalid.'),
 function errorText(error) {
   let code = '';
   try { code = safeText(error?.code); } catch { /* Never expose arbitrary exception accessors. */ }
+  if (code === 'INVALID_BUDGET') return 'Nhập giá tối đa bằng đồng, ví dụ 59000, 59.000đ hoặc 59k. Bỏ trống nếu không giới hạn giá.';
+  if (code === 'INVALID_SEARCH') return 'Nhập tên gói hoặc thời hạn, ví dụ Spotify 1 tháng. Bạn cũng có thể chỉ nhập ngân sách.';
+  if (code === 'SEARCH_EXPIRED') return 'Bộ lọc đã hết hạn. Vào Danh mục rồi bấm Tìm gói để tìm lại.';
+  if (code === 'INVALID_LOOKUP') return 'Nhập mã đơn dạng CN_123456 hoặc chỉ nhập phần số. Mỗi kênh tra cứu đơn riêng của nguồn đó.';
   if (code === 'INVALID_QUANTITY') return 'Số lượng hợp lệ từ 1 đến 10 sản phẩm. Vui lòng chọn lại số lượng trước khi xem báo giá.';
   if (code === 'TICKET_SCOPE_CHANGED') return 'Ticket đã đóng hoặc quyền truy cập thẻ đơn đã thay đổi. Vui lòng mở Đơn của tôi trong kênh AutoBuy để kiểm tra lại.';
   if (/QUOTE.*(?:EXPIRED|CHANGED)|PRICE_CHANGED|QUOTE_EXPIRED|QUOTE_CHANGED/.test(code)) return 'Báo giá đã hết hạn hoặc thay đổi. Vui lòng chọn lại sản phẩm và xác nhận giá mới; đơn đã thanh toán giữ nguyên số tiền được ghi nhận.';
@@ -203,6 +211,7 @@ const defaults = {
 /** Every commerce action resolves its durable quote/order by the current user. */
 export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
   const deps = { ...defaults, ...dependencies };
+  const searches = createSupplierSearches();
   const catalogReads = new WeakMap();
   const navigationViews = new WeakMap();
   function catalogFor(client, provider) {
@@ -244,7 +253,7 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
     const [action, owner, ...args] = customId.slice(PREFIX.length).split(':');
     let scope;
     const publicAction = ['catalog', 'status'].includes(action) && owner === undefined;
-    const modal = ['qtymodal', 'pricemodal'].includes(action);
+    const modal = ['qtymodal', 'pricemodal', 'findmodal', 'lookupmodal'].includes(action);
     try {
       // A namespaced provider key contains ':', the custom-ID separator. Only
       // the product argument is URI-encoded; validate its decoded identity.
@@ -254,7 +263,7 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
         && interaction.message?.id === scope?.panel.messageId && interaction.message?.author?.id === scope?.botId && !interaction.message?.webhookId;
       const privateValid = PRIVATE_ACTIONS.has(action) && validArguments(action, args)
         && scope && validPrivateOrigin(interaction, scope, owner, modal)
-        && (modal || (['select', 'category', 'orderselect'].includes(action) ? interaction.isStringSelectMenu?.() === true : interaction.isButton?.() === true));
+        && (modal || (['select', 'category', 'orderselect', 'filter'].includes(action) ? interaction.isStringSelectMenu?.() === true : interaction.isButton?.() === true));
       if (!scope || (!publicValid && !privateValid)) { await replyInvalid(interaction); return true; }
       if (interaction.deferred || interaction.replied) return true;
     } catch { await replyInvalid(interaction); return true; }
@@ -262,8 +271,21 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
     const snapshot = providerSnapshot(scope.provider);
     // Pausing sales cannot strand a previously issued invoice. The service
     // still validates ownership, source and zero receipts before any void.
-    const historical = ['orders', 'order', 'orderselect', 'delivery', 'cancel', 'void', 'ops'].includes(action);
-    if (!publicAction && !historical && snapshot?.purchasesEnabled !== true) { await replyInvalid(interaction); return true; }
+    if (!publicAction && !HISTORY_ACTIONS.has(action) && snapshot?.purchasesEnabled !== true) { await replyInvalid(interaction); return true; }
+
+    if (action === 'find' || action === 'lookup') {
+      const field = (id, label, placeholder, limit, required = false) => new ActionRowBuilder().addComponents(
+        new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(TextInputStyle.Short)
+          .setRequired(required).setMaxLength(limit).setPlaceholder(placeholder));
+      const lookup = action === 'lookup';
+      const form = new ModalBuilder().setCustomId(`${PREFIX}${action}modal:${owner}`)
+        .setTitle(lookup ? 'Tra đơn của tôi' : 'Tìm gói · Giá thấp trước');
+      if (lookup) form.addComponents(field('code', 'Mã đơn trong kênh này', 'CN_123456 hoặc 123456', 20, true));
+      else form.addComponents(field('term', 'Tên gói hoặc thời hạn', 'Ví dụ Spotify, ChatGPT hoặc 1 thang', 48),
+        field('budget', 'Giá tối đa mỗi gói', 'Ví dụ 100k hoặc 100.000đ', 20));
+      try { await interaction.showModal(form); } catch { await replyInvalid(interaction); }
+      return true;
+    }
 
     if (['qty', 'editprice'].includes(action)) {
       try {
@@ -333,7 +355,13 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
           ...(CUSTOMER_ID.test(interaction.user?.id || '') ? { customerId: interaction.user.id } : {}) });
       } else {
         const context = dataContext(interaction, scope.provider);
-        if (action === 'catalog' || action === 'page' || action === 'category') {
+        if (action === 'findmodal' || action === 'result') {
+          const search = action === 'findmodal'
+            ? searches.save(context, parseSupplierSearch(interaction.fields.getTextInputValue('term'), interaction.fields.getTextInputValue('budget')))
+            : searches.get(context, args[0]);
+          payload = presentation.buildSupplierCatalogView({ catalog: await catalogFor(interaction.client, scope.provider),
+            customerId: context.customerId, page: action === 'result' ? Number(args[1]) : 0, search, provider: scope.provider });
+        } else if (action === 'catalog' || action === 'page' || action === 'category') {
           let category = action === 'page' ? resolveSupplierCategorySelection(interaction.message, args[0], owner) : 0;
           const page = action === 'page' ? Number(args[1]) : 0;
           if (action === 'category') {
@@ -379,11 +407,15 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
             }));
             payload = await renderPayment({ order, customerId: context.customerId, payment, ticketContext: scope.kind === 'ticket' });
           }
-        } else if (action === 'orders') {
-          payload = presentation.buildSupplierOrderListView({ orders: await deps.listOrders({ ...context, limit: 10 }),
-            customerId: context.customerId, provider: scope.provider });
-        } else if (action === 'order' || action === 'orderselect') {
-          const orderCode = action === 'orderselect' ? interaction.values?.[0] : args[0];
+        } else if (['orders','history','filter'].includes(action)) {
+          const filter = action === 'filter' ? interaction.values?.[0] : args[0] ?? 'all';
+          if (!isOrderFilter(filter) || (action === 'filter' && interaction.values?.length !== 1)) throw inputError('INVALID_FILTER');
+          const page = action === 'history' ? Number(args[1]) : 0;
+          const orders = await deps.listOrders({ ...context, limit: historyPageSize + 1, offset: page * historyPageSize, filter });
+          payload = presentation.buildSupplierOrderListView({ orders, filter, page, customerId: context.customerId, provider: scope.provider });
+        } else if (action === 'order' || action === 'orderselect' || action === 'lookupmodal') {
+          const orderCode = action === 'lookupmodal' ? parseSupplierOrderCode(interaction.fields.getTextInputValue('code'))
+            : action === 'orderselect' ? interaction.values?.[0] : args[0];
           if ((action === 'orderselect' && interaction.values?.length !== 1) || !ORDER_CODE.test(orderCode || '')) throw new Error('INVALID_ORDER');
           payload = await renderPayment({ order: await deps.getOrder({ client: interaction.client, ...context, orderCode }), customerId: context.customerId, ticketContext: scope.kind === 'ticket' });
         } else if (action === 'delivery') {
