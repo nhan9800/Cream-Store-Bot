@@ -55,6 +55,21 @@ const createdNames = (guild) => guild.channels.create.mock.calls.map(([options])
 describe('Partner and CTV startup for Cenar Booking', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('leaves role icons untouched when a guild has lost the role icon feature', async () => {
+    const { client, guild } = createFixture(STORE_TWO_GUILD_ID);
+    const role = { id: PARTNER_CTV_IDS.partnerRole, name: 'Partner', editable: true, edit: vi.fn().mockResolvedValue({}), setIcon: vi.fn() };
+    guild.roles.cache.set(role.id, role);
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+    try {
+      await autoSetupPartnerAndCtv(client);
+      expect(role.edit).toHaveBeenCalled();
+      expect(role.setIcon).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   it('only provisions Partner in Store 2 and leaves Affiliate state untouched', async () => {
     const { client, guild, existingAffiliate } = createFixture(STORE_TWO_GUILD_ID);
 

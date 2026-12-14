@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import { db, nowIso } from '../database/db.js';
+import { prepareCardPost } from './cardForumMaintenance.js';
+import { STORE_SERVICE_FORUM } from '../config/storeServiceForum202611.js';
 import { addWalletBalance } from './walletService.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { applyCustomerRoles } from './roleService.js';
@@ -588,15 +590,18 @@ export async function autoUpdateDiscountBoard(client) {
   for (const row of rows) {
     try {
       const channel = await client.channels.fetch(row.discount_board_channel_id).catch(() => null);
-      if (!channel) continue;
-      
+      if (!channel || channel.locked || channel.guildId !== row.guild_id) continue;
+      if (row.guild_id === STORE_SERVICE_FORUM.guildId &&
+          (channel.id !== STORE_SERVICE_FORUM.posts.cards ||
+           row.discount_board_message_id !== STORE_SERVICE_FORUM.messageTargets['1530830079788060763'])) continue;
       const msg = await channel.messages.fetch(row.discount_board_message_id).catch(() => null);
-      if (!msg) continue;
-      
+      if (!msg || msg.author.id !== client.user.id) continue;
       const payload = await buildDiscountBoardComponents(row.guild_id);
-      await msg.edit(payload);
+      if (!await prepareCardPost(channel, row.guild_id)) continue;
+      await msg.edit({ ...payload, allowedMentions: { parse: [] } });
+      console.log('[DISCOUNT BOARD] Existing panel updated');
     } catch (e) {
-      console.error(`[DISCOUNT BOARD] Lỗi cập nhật bảng chiết khấu cho guild ${row.guild_id}:`, e);
+      console.error('[DISCOUNT BOARD] Update failed:', e.code ?? e.name);
     }
   }
 }

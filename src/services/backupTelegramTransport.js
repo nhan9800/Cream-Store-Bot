@@ -2,6 +2,7 @@ import { Agent, fetch as fetchWithAgent } from 'undici';
 
 // Scope the connection policy to Telegram. Do not change DNS or the global Discord client.
 const ipv4 = new Agent({ connect: { family: 4, timeout: 20_000 } });
+let preferIPv4Until = 0;
 const connectErrors = new Set(['ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
 const knownErrors = new Set([...connectErrors, 'ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE',
   'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ERR_TLS_CERT_ALTNAME_INVALID',
@@ -12,21 +13,42 @@ function failure(error) {
   const cause = error?.cause ?? error;
   const code = error?.name === 'TimeoutError' ? 'TIMEOUT'
     : knownErrors.has(cause?.code) ? cause.code : 'NETWORK_ERROR';
-  const beforeSend = connectErrors.has(code) || (code === 'ETIMEDOUT' && cause.syscall === 'connect');
+  // Node's dual-stack connect error carries the syscall only on its individual attempts.
+  const beforeSend = Array.isArray(cause?.errors)
+    ? cause.errors.length > 0 && cause.errors.every(attempt =>
+      attempt.syscall === 'connect' && (connectErrors.has(attempt.code) || attempt.code === 'ETIMEDOUT'))
+    : connectErrors.has(code) || (code === 'ETIMEDOUT' && cause.syscall === 'connect');
   return { code, beforeSend };
 }
 
 async function request(url, options, timeoutMs) {
   const init = () => ({ redirect: 'error', ...options, signal: AbortSignal.timeout(timeoutMs) });
+  const sendIPv4 = () => fetchWithAgent(url, { ...init(), dispatcher: ipv4 });
+  // Use a successful credential-free probe for the next scheduled upload, never replay
+  // an ambiguous write just to test connectivity.
+  if (options.method === 'POST' && Date.now() < preferIPv4Until) {
+    try {
+      return await sendIPv4();
+    } catch (error) {
+      preferIPv4Until = 0;
+      throw new Error(`IPV4_${failure(error).code}`);
+    }
+  }
   try {
     return await fetch(url, init());
   } catch (error) {
     // Retry exactly once, only when no HTTP request could have reached Telegram.
     const first = failure(error);
-    if (!first.beforeSend) throw new Error(first.code);
+    const safeProbe = options.method === 'HEAD' && ['TIMEOUT', 'ETIMEDOUT'].includes(first.code);
+    if (!first.beforeSend && !safeProbe) throw new Error(first.code);
     try {
       // Always pair an Agent with its own fetch. New Node versions use a different dispatcher ABI.
-      return await fetchWithAgent(url, { ...init(), dispatcher: ipv4 });
+      const response = await sendIPv4();
+      if (options.method === 'HEAD' && response.status >= 200 && response.status < 400) {
+        preferIPv4Until = Date.now() + 2 * 60 * 60 * 1000;
+        console.log('[BACKUP-TG] IPv4 probe reached HTTPS endpoint');
+      }
+      return response;
     } catch (retryError) {
       throw new Error(`${first.code}/IPV4_${failure(retryError).code}`);
     }

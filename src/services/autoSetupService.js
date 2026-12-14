@@ -139,7 +139,7 @@ async function ensureRole(guild, client, id, { name, colors, iconUrl, mentionabl
     await legacy.delete('Remove duplicate Cenar role').catch(() => null);
   }
   await role.edit({ name, colors, mentionable, reason: 'Cenar role naming and color standard' }).catch(() => null);
-  if (!role.icon && iconUrl) await setRoleIcon(role, iconUrl);
+  if (!role.icon && iconUrl && guild.features?.includes('ROLE_ICONS')) await setRoleIcon(role, iconUrl);
   return role;
 }
 
