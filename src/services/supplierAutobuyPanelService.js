@@ -177,7 +177,12 @@ const button = (id, label, slot = 'icon_doc', style = ButtonStyle.Secondary) => 
   return withButtonEmoji(new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style), E(slot));
 };
 const row = (...buttons) => new ActionRowBuilder().addComponents(buttons);
-const nav = customerId => row(button(`supplier-autobuy:page:${customerId}:0:0`, 'Danh mục', 'icon_store'), button(`supplier-autobuy:orders:${customerId}`, 'Đơn của tôi', 'icon_doc'));
+const nav = (customerId, retry) => row(
+  ...(retry === 'lookup' || retry === 'find'
+    ? [button(`supplier-autobuy:${retry}:${customerId}`, retry === 'lookup' ? 'Tra lại' : 'Tìm lại', 'icon_search', ButtonStyle.Primary)]
+    : []),
+  button(`supplier-autobuy:page:${customerId}:0:0`, 'Danh mục', 'icon_store'),
+  button(`supplier-autobuy:orders:${customerId}`, 'Đơn của tôi', 'icon_doc'));
 function requireOwner(customerId) { if (!ownerId(customerId)) throw new Error('INVALID_CUSTOMER'); }
 
 const operationsButton = customerId => button(`supplier-autobuy:ops:${customerId}:1:0`, 'Quản lý AutoBuy', 'icon_chart');
@@ -543,12 +548,12 @@ export function buildSupplierOrderListView({ orders, customerId, provider = 'cdk
   return privatePayload(components);
 }
 
-export function buildSupplierNoticeView({ title = 'Thông tin autobuy', text, customerId, warning = false, ticketContext = false, order, recoverOrderCode } = {}) {
+export function buildSupplierNoticeView({ title = 'Thông tin autobuy', text, customerId, warning = false, ticketContext = false, order, recoverOrderCode, retry } = {}) {
   requireOwner(customerId);
   const E = createEmojiResolver(STORE_ONE_GUILD_ID);
   return privatePayload([containerWithTitle(`## ${E(warning ? 'status_warn' : 'status_check')} ${markdown(title, 100)}`, markdown(text, 1200), warning ? 0xDDAA55 : 0x41B899),
     ...(/^CN_\d{6,12}$/.test(recoverOrderCode || '') ? [row(button(`supplier-autobuy:order:${customerId}:${recoverOrderCode}`, 'Kiểm tra đơn', 'icon_refresh'))] : []),
-    ...(ticketContext === true ? ticketNavigation(order) : [nav(customerId)])]);
+    ...(ticketContext === true ? ticketNavigation(order) : [nav(customerId, retry)])]);
 }
 
 export function buildSupplierDeliveryView({ delivery, orderCode, customerId, ticketContext = false } = {}) {
