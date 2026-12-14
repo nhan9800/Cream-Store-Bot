@@ -4,7 +4,7 @@ import { telegramBackupRequest } from './backupTelegramTransport.js';
 
 // Giữ số bản sao lưu ngoài host theo BACKUP_REMOTE_KEEP (mặc định 1 = chỉ bản mới nhất).
 // Telegram chỉ cho bot xóa tin nhắn gửi trong vòng 48 giờ, nên bot xóa bản cũ ngay sau
-// mỗi lần gửi thành công (mỗi ngày một lần) và ghi lại message_id vào file trạng thái.
+// mỗi lần gửi thành công và ghi lại message_id vào file trạng thái.
 export const TELEGRAM_DELETE_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 export function getRemoteKeepCount(env = process.env) {
@@ -38,14 +38,41 @@ async function telegramDeleteMessage(token, chatId, messageId) {
 
 // Ghi nhận bản vừa gửi rồi xóa các bản cũ hơn số lượng cần giữ.
 export async function pruneTelegramBackups({ statePath, token, chatId, newEntry, keep, now = Date.now() }) {
+  const valid = entry => {
+    const sent = Date.parse(entry?.sentAt);
+    return /^[1-9]\d*$/.test(String(entry?.messageId)) && Number.isSafeInteger(Number(entry.messageId))
+      && Number.isFinite(sent) && sent <= now;
+  };
+  if (!Number.isInteger(keep) || keep < 1 || !valid(newEntry)) throw new Error('INVALID_RETENTION_INPUT');
   const state = readRemoteState(statePath);
-  const entries = [...state.telegram.filter((entry) => entry && entry.messageId != null), newEntry]
-    .sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt));
+  // A duplicate receipt must never make the newly uploaded document a delete target.
+  const key = entry => JSON.stringify([String(entry.chatId ?? chatId), String(entry.messageId)]);
+  const seen = new Set([key(newEntry)]);
+  const entries = [newEntry];
+  const result = { deleted: 0, failed: [], expired: 0, invalid: 0 };
+  const previous = state.telegram.filter(entry => {
+    if (!valid(entry)) {
+      result.invalid++;
+      return false;
+    }
+    return true;
+  }).sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt));
+  for (const entry of previous) {
+    const id = key(entry);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    entries.push(entry);
+  }
   const retained = entries.slice(0, keep);
-  const result = { deleted: 0, failed: [] };
   // Persist the receipt before any network cleanup, including on a restart.
   writeRemoteState(statePath, { ...state, telegram: entries });
   for (const entry of entries.slice(keep)) {
+    // Telegram deleteMessage only accepts messages strictly younger than 48 hours.
+    // Leave older documents in the chat for manual review, without issuing a request.
+    if (now - Date.parse(entry.sentAt) >= TELEGRAM_DELETE_WINDOW_MS) {
+      result.expired++;
+      continue;
+    }
     let outcome;
     try {
       outcome = result.rateLimited ? { deleted: false, error: 'HTTP_429' }
@@ -61,10 +88,7 @@ export async function pruneTelegramBackups({ statePath, token, chatId, newEntry,
       result.deleted += 1;
       continue;
     }
-    const ageMs = now - Date.parse(entry.sentAt);
-    if (Number.isFinite(ageMs) && ageMs < TELEGRAM_DELETE_WINDOW_MS) {
-      retained.push(entry); // thử lại ở lần gửi sau
-    }
+    retained.push(entry); // thử lại ở lần gửi sau
     result.failed.push({ messageId: entry.messageId, error: outcome.error });
   }
   writeRemoteState(statePath, { ...state, telegram: retained });
