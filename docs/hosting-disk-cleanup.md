@@ -1,5 +1,26 @@
 # Bot hosting disk cleanup
 
+## Hosting checks and alerts
+
+Store 1 samples the shared VibeHost application directory with a 30-second bounded
+`du -skx .` after startup and once per hour. The estimate uses allocated blocks and
+the 3 GiB plan. Set `VIBEHOST_QUOTA_MIB` if the provider changes the quota. The
+provider panel remains authoritative. Public health returns a cached bucket only
+and never initiates disk I/O. Warning starts at 80% and critical at 90%. A failed
+or expired sample raises a monitoring failure without taking checkout offline.
+
+The read-only `production-health.yml` workflow checks the website revision, both
+dependencies, catalog and Discord connections every 15 minutes and on manual
+dispatch from main. Only failed probes repeat after 20 and 40 seconds. A sustained
+failure produces a GitHub Actions error. Notification delivery follows the
+repository user's Actions preferences. No Discord notifications or customer writes.
+
+Supervised installs now use a fresh, randomly named npm download cache inside
+their private staging directory. The installer drops that cache on normal exit
+or failure. Existing shared caches, current modules, unknown directories, rollback
+copies and customer data are outside this operation. A killed process may leave
+an incomplete stage requiring separate inspection.
+
 The VibeHost supervisor previously retained every dependency stage after `npm ci`. Each completed stage can contain a whole `previous-node_modules` installation. These are rollback snapshots, so retaining all of them can fill the3GiB hosting quota.
 
 `scripts/cleanup-dependency-stages.mjs` measures allocated bytes without following symlinks and audits before deleting. The exclusively locked supervisor invokes it only after a validated source revision and native runtime are ready, before starting the stores. Cleanup failure does not prevent bot startup.

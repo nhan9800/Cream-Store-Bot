@@ -1,4 +1,5 @@
 import { getMarketingPauseStatus } from './marketingPauseService.js';
+import { startHostingDiskMonitor } from './hostingDiskMonitor.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
 /**
  * ╔══════════════════════════════════════════════════════╗
@@ -551,6 +552,7 @@ function enrichFeedbackAuthor(feedback, req) {
  * Register all /api/bot/* routes lên app Express
  */
 export function registerBotApiRoutes(app) {
+    const diskStatus = startHostingDiskMonitor();
     // CORS — allowlist (server-to-server callers không gửi Origin nên không bị chặn)
     const corsHandler = (req, res, next) => {
         if (applyCors(req, res, {
@@ -568,6 +570,7 @@ export function registerBotApiRoutes(app) {
         res.status(discordReady ? 200 : 503).json({
             ok: discordReady,
             service: 'cenar-store-bot',
+            hostingDisk: diskStatus(),
             commitSha: runtimeCommitSha,
             discordReady,
             discordRateLimits: getDiscordRateLimitHealth(),
