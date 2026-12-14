@@ -127,12 +127,13 @@ function validArguments(action, args) {
 const dataContext = (interaction, provider) => ({ guildId: interaction.guildId, customerId: interaction.user.id, provider });
 const safeText = value => typeof value === 'string' && value.length <= 200 ? value : '';
 const inputError = code => Object.assign(new Error('Autobuy input is invalid.'), { code });
-function errorText(error) {
-  let code = '';
-  try { code = safeText(error?.code); } catch { /* Never expose arbitrary exception accessors. */ }
+function errorCode(error) {
+  try { return safeText(error?.code); } catch { return ''; }
+}
+function errorText(code) {
   if (code === 'INVALID_BUDGET') return 'Nhập giá tối đa bằng đồng, ví dụ 59000, 59.000đ hoặc 59k. Bỏ trống nếu không giới hạn giá.';
   if (code === 'INVALID_SEARCH') return 'Nhập tên gói hoặc thời hạn, ví dụ Spotify 1 tháng. Bạn cũng có thể chỉ nhập ngân sách.';
-  if (code === 'SEARCH_EXPIRED') return 'Bộ lọc đã hết hạn. Vào Danh mục rồi bấm Tìm gói để tìm lại.';
+  if (code === 'SEARCH_EXPIRED') return 'Bộ lọc đã hết hạn. Bấm Tìm lại để xem các gói còn hàng với giá mới nhất.';
   if (code === 'INVALID_LOOKUP') return 'Nhập mã đơn dạng CN_123456 hoặc chỉ nhập phần số. Mỗi kênh tra cứu đơn riêng của nguồn đó.';
   if (code === 'INVALID_QUANTITY') return 'Số lượng hợp lệ từ 1 đến 10 sản phẩm. Vui lòng chọn lại số lượng trước khi xem báo giá.';
   if (code === 'TICKET_SCOPE_CHANGED') return 'Ticket đã đóng hoặc quyền truy cập thẻ đơn đã thay đổi. Vui lòng mở Đơn của tôi trong kênh AutoBuy để kiểm tra lại.';
@@ -326,7 +327,7 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
     };
     const renderPayment = options => { paymentRenderInputs = options; return presentation.buildSupplierPaymentView(options); };
     const changedTicketNotice = () => presentation.buildSupplierNoticeView({ title: 'Cần mở lại thẻ đơn',
-      text: errorText(inputError('TICKET_SCOPE_CHANGED')), customerId: owner, warning: true, ticketContext: true });
+      text: errorText('TICKET_SCOPE_CHANGED'), customerId: owner, warning: true, ticketContext: true });
     const paidTicketReceipt = () => {
       const amount = Number.isSafeInteger(knownPayment?.totalAmount) && knownPayment.totalAmount > 0
         ? `${new Intl.NumberFormat('vi-VN').format(knownPayment.totalAmount)}đ` : 'Đã ghi nhận';
@@ -441,7 +442,16 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
           navigation?.finish();
           return true;
         }
-        payload = presentation.buildSupplierNoticeView({ title: 'Cần kiểm tra lại', text: errorText(error), customerId: interaction.user.id,
+        const code = errorCode(error);
+        const missing = action === 'lookupmodal' && ['ORDER_NOT_FOUND', 'PROVIDER_MISMATCH'].includes(code);
+        let retry = null;
+        if (missing || (action === 'lookupmodal' && code === 'INVALID_LOOKUP')) retry = 'lookup';
+        if ((action === 'findmodal' && ['INVALID_SEARCH', 'INVALID_BUDGET'].includes(code))
+          || (action === 'result' && code === 'SEARCH_EXPIRED')) retry = 'find';
+        payload = presentation.buildSupplierNoticeView({
+          title: missing ? 'Chưa tìm thấy đơn trong kênh này' : 'Cần kiểm tra lại',
+          text: missing ? 'Kiểm tra lại mã đơn và tài khoản Discord bạn dùng khi mua. Nếu đặt ở kênh AutoBuy khác, hãy mở Đơn của tôi trong kênh đó.' : errorText(code),
+          retry, customerId: interaction.user.id,
           warning: true, ticketContext: scope.kind === 'ticket',
           recoverOrderCode: ['pay','cancel','void'].includes(action) ? args[0] : null });
       } catch { navigation?.finish(); return true; }
@@ -464,7 +474,7 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
             currentPayload = presentation.buildSupplierDeliveryView({ delivery: currentDelivery, orderCode: args[0],
               customerId: owner, ticketContext: scope.kind === 'ticket' });
           } catch (error) {
-            currentPayload = presentation.buildSupplierNoticeView({ title: 'Không thể hiển thị hàng', text: errorText(error),
+            currentPayload = presentation.buildSupplierNoticeView({ title: 'Không thể hiển thị hàng', text: errorText(errorCode(error)),
               customerId: owner, warning: true, ticketContext: scope.kind === 'ticket' });
             currentFiles = undefined;
           }

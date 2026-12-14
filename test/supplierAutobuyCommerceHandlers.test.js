@@ -85,6 +85,29 @@ describe('supplier autobuy customer commerce interactions', () => {
     expect(deps.prepareCheckout).not.toHaveBeenCalled();
     expect(deps.createPayment).not.toHaveBeenCalled();
   });
+  it.each(['ORDER_NOT_FOUND', 'PROVIDER_MISMATCH'])('offers the same private retry without disclosing an order for %s', async code => {
+    const deps = dependencies({ getOrder: vi.fn().mockRejectedValue(Object.assign(new Error('secret'), { code })) });
+    const lookup = modal('lookupmodal', { code: 'CN_123456' });
+    await createSupplierAutobuyInteractionHandler(deps)(lookup);
+    const wire = JSON.stringify(lookup.editReply.mock.calls);
+    expect(wire).toContain('Chưa tìm thấy đơn trong kênh này');
+    expect(wire).toContain('kênh AutoBuy khác');
+    expect(wire).toContain(privateId('lookup'));
+    expect(wire).toContain('Tra lại');
+    expect(wire).not.toMatch(/secret|CN_123456|PROVIDER_MISMATCH|ORDER_NOT_FOUND|thanh toán/);
+    expect(deps.createPayment).not.toHaveBeenCalled();
+    expect(deps.getDelivery).not.toHaveBeenCalled();
+  });
+  it('reopens search from a budget warning without repeating private input', async () => {
+    const deps = dependencies();
+    const search = modal('findmodal', { term: 'secret', budget: '25kk' });
+    await createSupplierAutobuyInteractionHandler(deps)(search);
+    const wire = JSON.stringify(search.editReply.mock.calls);
+    expect(wire).toContain('Tìm lại');
+    expect(wire).toContain(privateId('find'));
+    expect(wire).not.toMatch(/secret|25kk/);
+    expect(deps.getCatalog).not.toHaveBeenCalled();
+  });
   it('keeps history filters and direct code lookups scoped and usable during a sales pause', async () => {
     state.snapshot.purchasesEnabled = false;
     const deps = dependencies(), handle = createSupplierAutobuyInteractionHandler(deps);
