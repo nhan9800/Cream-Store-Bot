@@ -5,7 +5,9 @@ import { probeTelegramTransport, telegramBackupRequest } from '../src/services/b
 import { scheduledBackupReason } from '../src/services/backupStartupPolicy.js';
 
 vi.mock('undici', async importOriginal => ({ ...await importOriginal(), fetch: vi.fn() }));
-beforeEach(() => fallback.mockImplementation((...args) => fetch(...args)));
+beforeEach(() => {
+  fallback.mockImplementation((...args) => fetch(...args));
+});
 afterEach(() => {
   fallback.mockReset();
   vi.unstubAllGlobals();
@@ -59,6 +61,30 @@ describe('Telegram backup transport', () => {
       expect(mock).toHaveBeenCalledOnce();
     });
 
+  it('retries a dual-stack aggregate only when every attempt failed during connect', async () => {
+    const cause = { code: 'ETIMEDOUT', errors: [
+      { code: 'ETIMEDOUT', syscall: 'connect' }, { code: 'ENETUNREACH', syscall: 'connect' },
+    ] };
+    const mock = vi.fn().mockRejectedValueOnce(new Error('fetch failed', { cause }))
+      .mockResolvedValueOnce({ json: async () => ({ ok: true, result: { message_id: 33 } }) });
+    vi.stubGlobal('fetch', mock);
+    await expect(send()).resolves.toMatchObject({ result: { message_id: 33 } });
+    expect(mock).toHaveBeenCalledTimes(2);
+    cause.errors[1] = { code: 'ECONNRESET', syscall: 'read' };
+    mock.mockRejectedValueOnce(new Error('fetch failed', { cause }));
+    await expect(send()).rejects.toThrow('ETIMEDOUT');
+    expect(mock).toHaveBeenCalledTimes(3);
+  });
+
+  it('allows an ambiguous timeout to be retried only on the credential-free probe', async () => {
+    const mock = vi.fn().mockRejectedValue(networkError('ETIMEDOUT'));
+    vi.stubGlobal('fetch', mock);
+    expect(await probeTelegramTransport()).toBe('ETIMEDOUT/IPV4_ETIMEDOUT');
+    expect(mock).toHaveBeenCalledTimes(2);
+    await expect(send()).rejects.toThrow('ETIMEDOUT');
+    expect(mock).toHaveBeenCalledTimes(3);
+  });
+
   it('bounds unavailable connections and probes without credentials or body', async () => {
     const mock = vi.fn().mockRejectedValue(networkError('ETIMEDOUT', 'connect'));
     vi.stubGlobal('fetch', mock);
@@ -70,6 +96,17 @@ describe('Telegram backup transport', () => {
       expect(opts.body).toBeUndefined();
       expect(opts.headers).toBeUndefined();
     }
+  });
+
+  it('uses a proven IPv4 route on the next upload and never blindly resends it', async () => {
+    const mock = vi.fn().mockRejectedValue(networkError('ETIMEDOUT'));
+    vi.stubGlobal('fetch', mock);
+    fallback.mockResolvedValueOnce({ status: 302 }).mockRejectedValueOnce(networkError('ECONNRESET'));
+    expect(await probeTelegramTransport()).toBe('HTTP_302');
+    await expect(send()).rejects.toThrow('IPV4_ECONNRESET');
+    expect(mock).toHaveBeenCalledOnce();
+    expect(fallback).toHaveBeenCalledTimes(2);
+    expect(fallback.mock.calls[1][1].method).toBe('POST');
   });
 
   it('persists an upstream wait longer than the normal hourly retry window', async () => {
