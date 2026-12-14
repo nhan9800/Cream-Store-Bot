@@ -10,8 +10,11 @@ and never initiates disk I/O. Warning starts at 80% and critical at 90%. A faile
 or expired sample raises a monitoring failure without taking checkout offline.
 
 The read-only `production-health.yml` workflow checks the website revision, both
-dependencies, catalog and Discord connections every 15 minutes and on manual
-dispatch from main. Only failed probes repeat after 20 and 40 seconds. A sustained
+dependencies, catalog and Discord connections. GitHub schedules it at minutes
+09, 24, 39 and 54 of each hour. It also runs on manual dispatch from main and
+on pushes to main that change the monitor or its workflow. Check the event
+type in Actions to verify scheduled delivery. A manual or push run cannot
+confirm that the schedule fired. Only failed probes repeat after 20 and 40 seconds. A sustained
 failure produces a GitHub Actions error. Notification delivery follows the
 repository user's Actions preferences. No Discord notifications or customer writes.
 An initial website HTTP 403 is an explicit warning with unknown status. A partial
@@ -22,6 +25,17 @@ This gives an independent signal when the public HTML check is denied. Older
 web releases explicitly report that this extra check is unavailable. A 403
 stops retries for that endpoint. Match a logged Ray ID and UTC timestamp
 against Cloudflare security events and origin logs before changing any rule.
+
+The monitoring log splits time to response headers from body processing and
+reports web process uptime in seconds when present. A successful request
+taking at least five seconds or succeeding on retry raises a warning. These
+timings include the network path. Compare uptime across samples before
+attributing a delay to an application restart.
+
+After the full release tests, promotion compares the verified commit with
+`origin/bot-production`. If only the monitor, its test, this guide or the two
+associated Actions workflows differ, VibeHost keeps the deployed revision.
+Any pending runtime difference still requires a normal promotion.
 
 Supervised installs now use a fresh, randomly named npm download cache inside
 their private staging directory. The installer drops that cache on normal exit
