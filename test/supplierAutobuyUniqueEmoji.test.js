@@ -74,6 +74,21 @@ const order = { orderCode: 'CN_123456', productName: 'ChatGPT Plus', totalPriceV
   status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID' };
 
 describe('unique sourced custom artwork for AutoBuy', () => {
+  it('keeps search and paginated history within component limits and deduplicates every icon', () => {
+    const search = { id: 'b9d30c1d-cb9a-4321-95dc-2994ac587ac1', query: '', ceiling: 150000 };
+    const catalog = { offers: Array.from({ length: 25 }, (_, i) => ({ ...offers[i%12], productKey: 'cdkvietnam:'+(i+1) })) };
+    const orders = Array.from({length:11}, (_,i)=> ({...order,orderCode:'CN_'+(100000+i), productName:'*'.repeat(100),
+      createdAt:'2026-01-01T00:00:00Z',status:'PROCESSING',paymentStatus:'PAID',deliveryStatus:'WAITING_SUPPLIER_FUNDS'}));
+    for (const view of [buildSupplierCatalogView({ customerId:user, catalog, page:1, search }),
+      buildSupplierCatalogView({customerId:user, catalog, page:1, manager:true}),
+      buildSupplierOrderListView({orders,customerId:user,filter:'processing',page:1})]) {
+      const { strings, controls }=verified(view);
+      expect(strings.join('').length).toBeLessThanOrEqual(4000);
+      expect(controls.every(id=>id.length<=100)).toBe(true);
+      expect(new Set(controls).size).toBe(controls.length);
+      for (const row of view.components.filter(c=>c.type===1)) expect(row.components.length).toBeLessThanOrEqual(5);
+    }
+  });
   it('decorates manager controls and the operations view without exposing raw status or source details', () => {
     const list = verified(buildSupplierCatalogView({ customerId: user, catalog: { offers }, manager: true }));
     expect(list.controls).toContain(`supplier-autobuy:ops:${user}:1:0`);
@@ -237,7 +252,8 @@ describe('unique sourced custom artwork for AutoBuy', () => {
       { ...order, orderCode: 'CN_123457', productName: '<:merchant_logo:1999999999999999999>' },
     ] });
     verified(payload);
-    const menu = payload.components.filter(node => node.type === 1).flatMap(node => node.components).find(node => node.type === 3);
+    const menu = payload.components.filter(node => node.type === 1).flatMap(node => node.components)
+      .find(node => node.type === 3 && node.custom_id === `supplier-autobuy:orderselect:${user}`);
     expect(menu.options).toHaveLength(2);
     expect(menu.options.every(option => option.description === 'Sản phẩm AutoBuy')).toBe(true);
   });

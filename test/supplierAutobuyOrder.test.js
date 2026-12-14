@@ -152,6 +152,22 @@ describe('durable provider isolation', () => {
     expect(t.cdk.createOrder).not.toHaveBeenCalled(); expect(t.provider.createOrder).toHaveBeenCalledOnce();
     expect(t.factory.mock.calls.map(([provider]) => provider)).toEqual(['cdkvietnam', 'cdkvietnam', 'dopermind']);
   });
+  it('paginates private history after source, owner and state filtering', async () => {
+    const t = sources(), rows = [];
+    for (let n = 0; n < 12; n++) rows.push((await t.create()).order_code);
+    await t.createCdk();
+    t.pay(rows[0]); t.pay(rows[1]); t.markOrderCompleted(rows[1]);
+    t.database.prepare("UPDATE orders SET status='CANCELLED' WHERE order_code=?").run(rows[2]);
+    const history = opts => t.service.listSupplierOrdersForCustomer({ ...t.context, provider: 'dopermind', ...opts }).map(o => o.orderCode);
+    expect(history({ offset: 10 })).toEqual([rows[1],rows[0]]);
+    expect(history({ filter: 'processing' })).toEqual([rows[0]]);
+    expect(history({ filter: 'completed' })).toEqual([rows[1]]);
+    expect(history({ filter: 'closed' })).toEqual([rows[2]]);
+    expect(history({ filter: 'unpaid', offset: 7 })).toEqual([rows[4],rows[3]]);
+    expect(history({ customerId: OTHER })).toEqual([]);
+    expect(() => history({ filter: 'constructor' })).toThrow();
+    expect(() => history({ offset: -1 })).toThrow();
+  });
   it('filters history and blocks cross-source delivery retrieval and acknowledgment', async () => {
     const t = sources(); const c = await t.createCdk(), d = await t.create();
     expect(t.service.listSupplierOrdersForCustomer({ ...t.context, provider: 'cdkvietnam' })).toMatchObject([{ orderCode: c.order_code, provider: 'cdkvietnam' }]);

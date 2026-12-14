@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
+import { isOrderFilter } from '../utils/supplierAutobuyFinder.js';
 import { createDopermindClient, DopermindError } from './dopermindClient.js';
 import { createCdkVietnamClient, CdkVietnamError } from './cdkVietnamClient.js';
 import { isSupplierProvider, SUPPLIER_PROVIDERS, supplierProviderForProductKey } from '../utils/supplierProvider.js';
@@ -233,12 +234,21 @@ export function createSupplierAutobuyOrderService({
   function getSupplierOrderForCustomer({ guildId, customerId, orderCode, provider } = {}) {
     const { order, intent } = owned(guildId, customerId, orderCode, provider); return safeOrder(order, intent);
   }
-  function listSupplierOrdersForCustomer({ guildId, customerId, limit = 10, provider } = {}) {
+  function listSupplierOrdersForCustomer({ guildId, customerId, limit = 10, provider, offset = 0, filter = 'all' } = {}) {
     context(guildId, customerId, false, provider); init();
-    if (!integer(limit, 1) || limit > 25) fail('INVALID_LIMIT');
-    return db.prepare(`SELECT order_code FROM supplier_autobuy_intents WHERE guild_id=? AND customer_id=?
-      ${provider ? 'AND provider=?' : ''} ORDER BY created_at DESC,rowid DESC LIMIT ?`)
-      .all(...(provider ? [guildId, customerId, provider, limit] : [guildId, customerId, limit]))
+    if (!integer(limit, 1) || limit > 25 || !integer(offset) || offset > 99999) fail('INVALID_LIMIT');
+    if (!isOrderFilter(filter)) fail('INVALID_FILTER');
+    const where = {
+      all: '', unpaid: "AND o.status='PENDING_PAYMENT' AND o.payment_status='UNPAID'",
+      processing: "AND o.status='PROCESSING' AND o.payment_status='PAID'",
+      completed: "AND o.status='COMPLETED'", closed: "AND o.status IN ('CANCELLED','REFUNDED')",
+    }[filter];
+    return db.prepare(`SELECT i.order_code FROM supplier_autobuy_intents i JOIN orders o
+      ON o.order_code=i.order_code AND o.guild_id=i.guild_id AND o.customer_id=i.customer_id
+      WHERE i.guild_id=? AND i.customer_id=? AND o.fulfillment_mode='SUPPLIER'
+      ${provider ? 'AND i.provider=?' : ''} ${where}
+      ORDER BY i.created_at DESC,i.rowid DESC LIMIT ? OFFSET ?`)
+      .all(guildId, customerId, ...(provider ? [provider] : []), limit, offset)
       .map(row => getSupplierOrderForCustomer({ guildId, customerId, orderCode: row.order_code, provider }));
   }
   function getSupplierDeliveryForCustomer({ guildId, customerId, orderCode, provider } = {}) {

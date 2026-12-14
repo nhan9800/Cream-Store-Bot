@@ -55,6 +55,56 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('supplier autobuy customer commerce interactions', () => {
+  function modal(action, inputs) {
+    return fixture(privateId(action), { isButton: () => false, isModalSubmit: () => true,
+      fields: { getTextInputValue: key => inputs[key] ?? '' } });
+  }
+  it('opens private search, filters live data on each page and never asks for payment', async () => {
+    const offers = Array.from({length: 13}, (_, i) => ({ productKey: 'cdkvietnam:' + (i+1),
+      name: 'Spotify ' + (i+1), priceVnd: (i+1)*10000, available: i !== 0, termLabel: '1 tháng' }));
+    const deps = dependencies({ getCatalog: vi.fn(async () => ({ offers })) });
+    const handle = createSupplierAutobuyInteractionHandler(deps);
+    const open = fixture(privateId('find'));
+    await handle(open);
+    expect(open.showModal.mock.calls[0][0].toJSON().custom_id).toBe(privateId('findmodal'));
+    const search = modal('findmodal', { term: 'spo 1 thang', budget: '110k' });
+    await handle(search);
+    const wire = JSON.stringify(search.editReply.mock.calls);
+    expect(wire).toContain('10 gói đã duyệt còn hàng');
+    expect(wire).not.toContain('Spotify 12');
+    const next = wire.match(/supplier-autobuy:result:\d+:[a-f0-9-]+:1/)[0];
+    expect(next.length).toBeLessThanOrEqual(100);
+    offers[10].available = false;
+    const second = fixture(next);
+    await handle(second);
+    expect(JSON.stringify(second.editReply.mock.calls)).toContain('9 gói đã duyệt còn hàng');
+    expect(JSON.stringify(second.editReply.mock.calls)).not.toContain('Spotify 11');
+    await handle(fixture(next, { user: { id: otherId } }));
+    await handle(modal('findmodal',{ budget: '-20000' }));
+    expect(deps.getCatalog).toHaveBeenCalledTimes(2);
+    expect(deps.prepareCheckout).not.toHaveBeenCalled();
+    expect(deps.createPayment).not.toHaveBeenCalled();
+  });
+  it('keeps history filters and direct code lookups scoped and usable during a sales pause', async () => {
+    state.snapshot.purchasesEnabled = false;
+    const deps = dependencies(), handle = createSupplierAutobuyInteractionHandler(deps);
+    const open = fixture(privateId('lookup'));
+    await handle(open);
+    expect(open.showModal.mock.calls[0][0].toJSON().custom_id).toBe(privateId('lookupmodal'));
+    await handle(modal('lookupmodal',{code:'CN_123456:wallet'}));
+    expect(deps.getOrder).not.toHaveBeenCalled();
+    await handle(modal('lookupmodal',{code:'cn-123456'}));
+    expect(deps.getOrder).toHaveBeenCalledOnce();
+    expect(deps.getOrder.mock.calls[0][0]).toMatchObject({ ...context, orderCode: 'CN_123456' });
+    await handle(fixture(privateId('filter'), { isButton:()=>false, isStringSelectMenu:()=>true, values:['unpaid'] }));
+    expect(deps.listOrders).toHaveBeenLastCalledWith({ ...context, filter:'unpaid', offset:0, limit:11 });
+    await handle(fixture(privateId('history','completed:2')));
+    expect(deps.listOrders).toHaveBeenLastCalledWith({ ...context, filter:'completed', offset:20, limit:11 });
+    await handle(fixture(privateId('history','constructor:0')));
+    expect(deps.listOrders).toHaveBeenCalledTimes(2);
+    expect(deps.createPayment).not.toHaveBeenCalled();
+    expect(deps.getDelivery).not.toHaveBeenCalled();
+  });
   it.each(['catalog','status'])('shows the manager shortcut privately only for eligible %s viewers', async action => {
     const deps = dependencies({ getOperations: vi.fn() }), handler = createSupplierAutobuyInteractionHandler(deps);
     const regular = fixture('supplier-autobuy:' + action);
@@ -434,7 +484,7 @@ describe('supplier autobuy customer commerce interactions', () => {
     const deps = dependencies(), handler = createSupplierAutobuyInteractionHandler(deps);
     const history = fixture(privateId('orders'));
     await handler(history);
-    expect(deps.listOrders).toHaveBeenCalledExactlyOnceWith({ ...context, limit: 10 });
+    expect(deps.listOrders).toHaveBeenCalledExactlyOnceWith({ ...context, limit: 11, offset: 0, filter: 'all' });
     const pay = fixture(privateId('pay', 'CN_123456:wallet'));
     await handler(pay);
     expect(deps.createPayment).not.toHaveBeenCalled();
