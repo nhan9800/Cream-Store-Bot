@@ -778,6 +778,13 @@ export async function handleDeliveryClaim(interaction, orderCode) {
     return;
   }
 
+  if ((interaction.guildId && (order.guild_id !== interaction.guildId || interaction.channelId !== order.ticket_channel_id))
+      || order.fulfillment_mode === 'SUPPLIER' || !['COMPLETED', 'WARRANTY_OPEN', 'PROCESSING'].includes(order.status)
+      || !['PAID', 'FREE'].includes(order.payment_status)) {
+    await safeReply(interaction, { content: 'Đơn đã thay đổi hoặc không thể nhận ở đây. Vui lòng kiểm tra ticket của đơn.', ephemeral: true });
+    return;
+  }
+
   if (!order.credential_email || !order.credential_password) {
     await safeReply(interaction, {
       content: `${E('status_info')} Đơn này không có Gmail để nhận. Hãy liên hệ shop trong ticket nếu cần.`,

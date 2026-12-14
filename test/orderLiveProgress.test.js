@@ -231,6 +231,7 @@ describe('Discord paid-order refund', () => {
     const refunded = fixture();
     await manage(refunded, 'REFUND_PENDING');
     await manage(refunded, 'REFUNDED', { amount: 100_000 });
+    expect(await manage(refunded, 'CANCELLED')).toContain('Chỉ đóng ticket');
     expect(await manage(refunded, 'PAID')).toContain('100.000');
     expect(getOrderByCode(refunded.order_code).status).toBe('REFUNDED');
     const reopened = await manage(refunded, 'PAID', { confirm: true });

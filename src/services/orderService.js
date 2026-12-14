@@ -561,6 +561,12 @@ export function cancelOrderForManager({ orderCode, guildId, actorId, reason = nu
     const order = getOrderByCode(orderCode);
     const unpaid = canCancelUnpaidOrder(order);
     assertManagerCanChange(order, guildId, { blockSupplier: !unpaid });
+    if (order.status === 'REFUNDED' || order.payment_status === 'REFUNDED') {
+      throw new OrderPaymentError('REFUND_CONFIRM_REQUIRED', 'Đơn đã hoàn tiền. Mở lại bằng thao tác có xác nhận hoặc chọn Chỉ đóng ticket.');
+    }
+    if (order.status === 'REFUND_PENDING') {
+      throw new OrderPaymentError('REFUND_HOLD', 'Đơn đang chờ hoàn. Chọn Chỉ đóng ticket để giữ nguyên hồ sơ hoặc rút yêu cầu hoàn trước khi hủy.');
+    }
     if (order.status === 'CANCELLED') return { order, updated: order, changed: false, warnings: [], keptPayment: false };
     const warnings = managerOrderWarnings(order);
     const timestamp = nowIso();
