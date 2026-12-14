@@ -24,6 +24,20 @@ function setup() {
   return dir;
 }
 describe('supervisor dependency recovery', () => {
+  it.each([0, 23])('discards only this install cache on npm exit %i', code => {
+    const dir = setup();
+    const result = spawnSync(bash, ['-c', [
+      'export VIBEHOST_APP_ROOT="$PWD"',
+      'source functions.sh',
+      'mkdir -p stage/previous-node_modules shared-cache',
+      'export npm_config_cache="$PWD/shared-cache"',
+      'timeout() { [[ "$npm_config_cache" == "$PWD"/./npm-downloads-* ]] || return 99; touch "$npm_config_cache/archive"; return ' + code + '; }',
+      'run_staged_npm stage',
+    ].join('; ')], { cwd: dir, encoding: 'utf8' });
+    expect(result.status).toBe(code);
+    expect(fs.readdirSync(path.join(dir, 'stage'))).toEqual(['previous-node_modules']);
+    expect(fs.readdirSync(path.join(dir, 'shared-cache'))).toEqual([]);
+  });
   it('periodic cleanup is throttled and requires the exclusive supervisor lock', () => {
     const dir = setup();
     fs.writeFileSync(path.join(dir, 'scripts', 'cleanup-dependency-stages.mjs'), '// fixture');

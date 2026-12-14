@@ -31,6 +31,19 @@ try {
   for (const name of ['discord.js', '@google/genai', 'express', 'dotenv', 'sharp']) {
     await import(pathToFileURL(requireFromRoot.resolve(name)).href);
   }
+  // Exercise the extractor's CommonJS -> ESM selector path on the actual
+  // hosting Node version before replacing working modules. No network I/O.
+  const fromExtractor = createRequire(requireFromRoot.resolve('@discord-player/extractor'));
+  const { parse } = fromExtractor('node-html-parser');
+  const song = parse('<div class="song-subtitles__artists"><a href="/artist">Cenar</a></div>');
+  if (song.querySelector('.song-subtitles__artists>a[href]')?.textContent !== 'Cenar') {
+    throw new Error('Music metadata selector failed');
+  }
+  const protobuf = createRequire(requireFromRoot.resolve('@google/genai'))('protobufjs');
+  const { Track } = protobuf.parse('message Track { optional string title = 1; }').root.nested;
+  if (Track.decode(Track.encode({ title: 'Cenar' }).finish()).title !== 'Cenar') {
+    throw new Error('Protobuf runtime failed');
+  }
   const Database = requireFromRoot('better-sqlite3');
   const db = new Database(':memory:');
   try { db.prepare('SELECT 1').get(); } finally { db.close(); }

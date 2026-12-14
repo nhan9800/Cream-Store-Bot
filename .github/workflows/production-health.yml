@@ -1,0 +1,27 @@
+name: Cenar uptime and hosting alerts
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cenar-uptime
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check-production-health.mjs
+          sparse-checkout-cone-mode: false
+      - name: Check website, Discord connectivity and VibeHost usage
+        run: node scripts/check-production-health.mjs

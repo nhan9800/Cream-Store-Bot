@@ -83,6 +83,17 @@ validate_environment() {
   ENV_FILE=.env.store2 npm run check:env || return 1
 }
 
+run_staged_npm() (
+  # The caller just created this private directory under .vibehost. Never
+  # reuse or purge a user's npm cache. Keep rollback modules outside the cache.
+  cd "$1" || exit 1
+  local cache
+  cache="$(mktemp -d ./npm-downloads-XXXXXXXX)" || exit 1
+  [[ "$cache" =~ ^\./npm-downloads-[a-zA-Z0-9]{8}$ && -d "$cache" && ! -L "$cache" ]] || exit 1
+  trap 'if [[ -d "$cache" && ! -L "$cache" ]]; then rm -rf --one-file-system -- "$cache" || log "Temporary npm cache retained"; fi' EXIT
+  npm_config_cache="$PWD/$cache" timeout --foreground 5m npm ci --omit=dev --no-audit --no-fund 9>&-
+)
+
 install_dependencies() {
   local stage=""
   stage="$(mktemp -d "${STATE_DIR}/dependencies-XXXXXXXX")" || return 1
@@ -100,7 +111,7 @@ install_dependencies() {
   mkdir -p "$stage/scripts" || return 1
   cp scripts/patch-dependency-compat.js "$stage/scripts/" || return 1
   log 'Installing dependencies in an isolated staging directory'
-  if ! (cd "$stage" && timeout --foreground 5m npm ci --omit=dev --no-audit --no-fund 9>&-); then
+  if ! run_staged_npm "$stage"; then
     log "Dependency staging failed; existing node_modules preserved (stage: ${stage})"
     return 1
   fi

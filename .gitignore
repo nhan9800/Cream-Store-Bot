@@ -83,5 +83,6 @@ scripts/*
 !scripts/check-runtime-dependencies.mjs
 !scripts/check-staged-runtime.mjs
 !scripts/check-agent-harness.mjs
+!scripts/check-production-health.mjs
 !scripts/cleanup-dependency-stages.mjs
 !scripts/payment-incident-audit.js

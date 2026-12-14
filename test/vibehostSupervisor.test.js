@@ -9,7 +9,8 @@ describe('VibeHost supervisor dependency staging', () => {
 
     expect(source).toContain('cp vendor/discord-voip-7.2.0-cenar.1.tgz "$stage/vendor/" || return 1');
     expect(source.indexOf('cp vendor/discord-voip-7.2.0-cenar.1.tgz')).toBeLessThan(
-      source.indexOf("npm ci --omit=dev --no-audit --no-fund"),
+      source.indexOf('if ! run_staged_npm "$stage"'),
     );
+    expect(source).toContain('npm ci --omit=dev --no-audit --no-fund');
   });
 });

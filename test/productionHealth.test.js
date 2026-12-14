@@ -1,0 +1,58 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createDiskMonitor } from '../src/services/hostingDiskMonitor.js';
+import { checkProduction, endpoints, probe } from '../scripts/check-production-health.mjs';
+
+describe('hosting disk snapshot', () => {
+  it.each([[79, 'ok'], [80, 'warning'], [90, 'critical'], [119, 'critical']])('buckets %i percent without triggering a scan on read', async (percent, expected) => {
+    const measure = vi.fn(async () => percent * 1024);
+    let time = 0;
+    const monitor = createDiskMonitor({ quotaMiB: 100, measure, log: vi.fn(), now: () => time });
+    expect(monitor.read()).toBe('pending');
+    await Promise.all([monitor.sample(), monitor.sample()]);
+    expect(monitor.read()).toBe(expected);
+    time = 7_200_001;
+    expect(monitor.read()).toBe('stale');
+    expect(measure).toHaveBeenCalledTimes(1);
+  });
+  it('hides scan errors and retries on the next cycle', async () => {
+    const log = vi.fn();
+    const measure = vi.fn().mockRejectedValueOnce(new Error('private path')).mockResolvedValueOnce(500);
+    const monitor = createDiskMonitor({ measure, log });
+    await monitor.sample();
+    expect(monitor.read()).toBe('unknown');
+    expect(log.mock.calls.flat().join('')).not.toContain('private path');
+    await monitor.sample();
+    expect(monitor.read()).toBe('ok');
+  });
+});
+
+describe('external probes', () => {
+  const json = data => async () => Response.json({ ok: true, ...data });
+  it('checks the actual upstream, Discord, build, and disk signals', async () => {
+    expect(await probe('live', json({ revisionReady: false }))).toBe('revision mismatch');
+    expect(await probe('ready', json({ revisionReady: true, dependencies: { store1: true, store2: false } }))).toBe('upstream unavailable');
+    expect(await probe('store2', json({ discordReady: false }))).toBe('Discord disconnected');
+    expect(await probe('store2', json({ discordReady: true }))).toBe('ok');
+    for (const [hostingDisk, result] of [['warning', 'disk >=80%'], ['critical', 'disk >=90%'], ['stale', 'disk sample unavailable'], ['ok', 'ok']]) {
+      expect(await probe('store1', json({ discordReady: true, hostingDisk }))).toBe(result);
+    }
+  });
+  it('rejects outages, invalid pages and timeouts without revealing response data', async () => {
+    expect(await probe('catalog', async () => new Response('private', { status: 503 }))).toBe('HTTP 503');
+    expect(await probe('catalog', async () => new Response('error'))).toBe('catalog unavailable');
+    expect(await probe('catalog', async () => new Response('Cenar /products/178'))).toBe('ok');
+    expect(await probe('ready', async () => new Response('private'))).toBe('connection or format error');
+    expect(await probe('ready', async () => { throw new DOMException('private', 'TimeoutError'); })).toBe('timeout');
+  });
+  it('retries only failed probes and reports persistent problems', async () => {
+    const wait = vi.fn();
+    let readyCount = 0;
+    const check = vi.fn(async name => {
+      if (name === 'ready' && readyCount++ === 0) return 'HTTP 503';
+      return name === 'store2' ? 'Discord disconnected' : 'ok';
+    });
+    expect(await checkProduction({ check, wait, log: vi.fn() })).toEqual(['store2']);
+    expect(check.mock.calls.flat()).toEqual([...Object.keys(endpoints), 'ready', 'store2', 'store2']);
+    expect(wait.mock.calls.flat()).toEqual([20_000, 40_000]);
+  });
+});
