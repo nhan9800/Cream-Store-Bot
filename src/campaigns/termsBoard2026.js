@@ -178,6 +178,19 @@ export function buildGeminiTermsAddendum() {
   };
 }
 
+async function pinnedMessages(channel) {
+  const messages = [];
+  let before;
+  for (;;) {
+    const { items, hasMore } = await channel.messages.fetchPins({ limit: 50, before });
+    messages.push(...items.map(item => item.message));
+    if (!hasMore) return messages;
+    const next = items.at(-1)?.pinnedTimestamp;
+    if (!Number.isFinite(next) || next >= before) throw new Error('Invalid pin cursor');
+    before = next;
+  }
+}
+
 export async function publishGeminiTermsAddendum(client) {
   const channel = await client.channels.fetch(TERMS_BOARD.channelId);
   if (!channel?.isTextBased?.() || channel.guildId !== TERMS_BOARD.guildId) {
@@ -185,9 +198,9 @@ export async function publishGeminiTermsAddendum(client) {
   }
   const [recent, pinned] = await Promise.all([
     channel.messages.fetch({ limit: 100 }),
-    channel.messages.fetchPins(),
+    pinnedMessages(channel),
   ]);
-  const existing = [...pinned.items.map(item => item.message), ...recent.values()].find(message =>
+  const existing = [...pinned, ...recent.values()].find(message =>
     message.author.id === client.user.id && messageContains(message, line => line.includes(GEMINI_TERMS_MARKER)));
   if (existing?.pinned) return existing.id;
   const message = existing ?? await channel.send({
@@ -237,11 +250,11 @@ export async function publishTermsBoard(client) {
 
   const [recent, pinned] = await Promise.all([
     channel.messages.fetch({ limit: 100 }),
-    channel.messages.fetchPinned().catch(() => null),
+    pinnedMessages(channel),
   ]);
   const candidates = new Map();
   for (const message of recent.values()) candidates.set(message.id, message);
-  for (const message of pinned?.values?.() || []) candidates.set(message.id, message);
+  for (const message of pinned) candidates.set(message.id, message);
 
   const boards = [...candidates.values()]
     .filter((message) => isTermsBoardMessage(message, client.user.id));

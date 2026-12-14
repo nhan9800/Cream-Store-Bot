@@ -4,7 +4,7 @@ import { buildOtpPanel } from '../commands/setup-otp.js';
 import { STORE_SERVICE_FORUM } from '../config/storeServiceForum202611.js';
 
 function containsOtpButton(message) {
-  return JSON.stringify(message.components.map((component) => component.toJSON())).includes('otp:open_menu');
+  return JSON.stringify(message.components?.map(component => component.toJSON()) ?? []).includes('"otp:open_menu"');
 }
 
 export async function autoRefreshOtpPanel(client) {
@@ -23,14 +23,28 @@ export async function autoRefreshOtpPanel(client) {
       || item.name.includes('otp')
     ));
     if (!channel?.messages?.fetch) continue;
-    const messages = await channel.messages.fetch({ limit: 30 }).catch(() => null);
-    const existing = messages?.find((message) => message.author.id === client.user.id && containsOtpButton(message));
-    const payload = buildOtpPanel(guild.id);
-    if (existing?.flags?.has(MessageFlags.IsComponentsV2)) {
-      await existing.edit(payload).catch((error) => console.error('[AUTO-OTP] Không thể cập nhật panel:', error.message));
-    } else {
-      if (existing) await existing.delete('Thay panel OTP cũ bằng Components V2').catch(() => null);
-      await channel.send(payload).catch((error) => console.error('[AUTO-OTP] Không thể gửi panel:', error.message));
+    const isStorePost = guild.id === STORE_SERVICE_FORUM.guildId && channel.id === STORE_SERVICE_FORUM.posts.sim;
+    if (channel.locked || (channel.archived && !isStorePost)) continue;
+    try {
+      // Startup maintenance edits an existing panel only. /setup-otp owns creation.
+      const ours = message => message?.author?.id === client.user.id && containsOtpButton(message);
+      const messages = await channel.messages.fetch({ limit: 30 });
+      let existing = messages.find(ours);
+      if (!existing && isStorePost && channel.fetchStarterMessage) {
+        const starter = await channel.fetchStarterMessage();
+        if (ours(starter)) existing = starter;
+      }
+      if (!existing) continue;
+      const payload = buildOtpPanel(guild.id);
+      if (!existing.flags?.has(MessageFlags.IsComponentsV2)) {
+        payload.content = null;
+        payload.embeds = [];
+      }
+      if (channel.archived) await channel.setArchived(false, 'Cập nhật bảng thuê SIM Cenar');
+      await existing.edit(payload);
+      console.log('[AUTO-OTP] Existing panel updated');
+    } catch (error) {
+      console.warn('[AUTO-OTP] Panel unchanged:', error.code ?? error.name);
     }
   }
 }

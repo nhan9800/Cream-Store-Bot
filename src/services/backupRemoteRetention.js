@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { telegramBackupRequest } from './backupTelegramTransport.js';
 
 // Giữ số bản sao lưu ngoài host theo BACKUP_REMOTE_KEEP (mặc định 1 = chỉ bản mới nhất).
 // Telegram chỉ cho bot xóa tin nhắn gửi trong vòng 48 giờ, nên bot xóa bản cũ ngay sau
@@ -30,16 +31,9 @@ export function writeRemoteState(statePath, state) {
 }
 
 async function telegramDeleteMessage(token, chatId, messageId) {
-  const res = await fetch(`https://api.telegram.org/bot${token}/deleteMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
-  });
-  const data = await res.json();
-  if (data.ok) return { deleted: true };
-  // Tin đã bị xóa tay thì coi như đã dọn xong.
-  if (/message to delete not found/i.test(String(data.description || ''))) return { deleted: true };
-  return { deleted: false, error: String(data.description || 'Telegram deleteMessage error') };
+  await telegramBackupRequest(token, 'deleteMessage', { 'Content-Type': 'application/json' },
+    JSON.stringify({ chat_id: chatId, message_id: messageId }));
+  return { deleted: true };
 }
 
 // Ghi nhận bản vừa gửi rồi xóa các bản cũ hơn số lượng cần giữ.
@@ -49,11 +43,18 @@ export async function pruneTelegramBackups({ statePath, token, chatId, newEntry,
     .sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt));
   const retained = entries.slice(0, keep);
   const result = { deleted: 0, failed: [] };
+  // Persist the receipt before any network cleanup, including on a restart.
+  writeRemoteState(statePath, { ...state, telegram: entries });
   for (const entry of entries.slice(keep)) {
     let outcome;
     try {
-      outcome = await telegramDeleteMessage(token, entry.chatId ?? chatId, entry.messageId);
+      outcome = result.rateLimited ? { deleted: false, error: 'HTTP_429' }
+        : await telegramDeleteMessage(token, entry.chatId ?? chatId, entry.messageId);
     } catch (error) {
+      if (error.message === 'HTTP_429') {
+        result.rateLimited = true;
+        result.retryAt = error.retryAt;
+      }
       outcome = { deleted: false, error: String(error.message || error) };
     }
     if (outcome.deleted) {

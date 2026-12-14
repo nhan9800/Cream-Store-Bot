@@ -47,6 +47,7 @@ export function scheduledBackupReason(status, {
   if (!Number.isFinite(completedAt)) return 'no_previous_backup';
   if (now - completedAt >= intervalMs) return 'previous_backup_stale';
   if (telegramConfigured(env)) {
+    if (Date.parse(status?.telegram?.retryAt) > now) return null;
     // Telegram lỗi (mạng, giới hạn API): thử lại mỗi giờ thay vì mỗi lần kiểm tra 10 phút.
     if (status?.telegram?.status === 'failed' && now - completedAt < TELEGRAM_RETRY_AFTER_FAILURE_MS) return null;
     const due = telegramSlotKey(now);
