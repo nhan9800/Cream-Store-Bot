@@ -15,6 +15,7 @@ import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 import { publishPriceBoard } from './autoSetupPriceBoardService.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
 import { CORE_UI_EMOJI_SLOTS } from '../config/coreEmojiPack2026.js';
+import { sendWithAnnouncementArtwork } from './announcementArtwork.js';
 
 const ANNOUNCEMENT_IMAGE_TTL_MS = 10 * 60 * 1000;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
@@ -136,6 +137,7 @@ export function buildAnnouncementMessageV2({
   content,
   image = null,
   requireCustomEmoji = false,
+  artwork = null,
 }) {
   const E = createEmojiResolver(guildId);
   const emojiStatus = getAnnouncementEmojiReadiness(guildId);
@@ -144,40 +146,40 @@ export function buildAnnouncementMessageV2({
       code: 'ANNOUNCEMENT_EMOJI_NOT_READY', requestNotSent: true, missing: emojiStatus.missing,
     });
   }
-  const announceEmoji = emojiStatus.emojis.announce;
-  const adminEmoji = emojiStatus.emojis.signature;
-  const header = `${announceEmoji ? `${announceEmoji} ` : ''}THÔNG BÁO TỪ BAN QUẢN TRỊ`;
-  const footer = `${adminEmoji ? `${adminEmoji} ` : ''}Trân trọng,\n**Ban Quản Trị Hệ Thống**`;
+  const announceEmoji = artwork?.announce || emojiStatus.emojis.announce;
+  const adminEmoji = artwork?.sign || emojiStatus.emojis.signature;
+  const header = `${announceEmoji ? `${announceEmoji} ` : ''}${artwork?.title || 'THÔNG BÁO TỪ BAN QUẢN TRỊ'}`;
+  const footer = artwork ? `${adminEmoji} **${artwork.signature}**`
+    : `${adminEmoji ? `${adminEmoji} ` : ''}Trân trọng,\n**Ban Quản Trị Hệ Thống**`;
   const normalizedImage = normalizeAnnouncementImage(image);
 
   const container = new ContainerBuilder()
-    .setAccentColor(0x2b2d31)
+    .setAccentColor(artwork?.color ?? 0x2b2d31)
     .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`# ${header}`),
+      new TextDisplayBuilder().setContent(`${artwork?.compact ? '##' : '#'} ${header}`),
     )
     .addSeparatorComponents(
-      new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
-    )
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(String(content || '').trim()),
+      new SeparatorBuilder().setDivider(!artwork?.compact).setSpacing(SeparatorSpacingSize.Small),
     );
 
+  const body = new TextDisplayBuilder().setContent(String(content || '').trim());
+  if (!artwork?.imageFirst) container.addTextDisplayComponents(body);
   if (normalizedImage) {
-    container
-      .addSeparatorComponents(
-        new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
-      )
-      .addMediaGalleryComponents(
-        new MediaGalleryBuilder().addItems(
-          new MediaGalleryItemBuilder()
-            .setURL(`attachment://${normalizedImage.name}`)
-            .setDescription('Hình ảnh đính kèm thông báo từ Ban Quản Trị.'),
-        ),
-      );
+    if (!artwork?.imageFirst) container.addSeparatorComponents(
+      new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
+    );
+    container.addMediaGalleryComponents(
+      new MediaGalleryBuilder().addItems(
+        new MediaGalleryItemBuilder()
+          .setURL(`attachment://${normalizedImage.name}`)
+          .setDescription('Hình ảnh đính kèm thông báo từ Ban Quản Trị.'),
+      ),
+    );
   }
 
+  if (artwork?.imageFirst) container.addTextDisplayComponents(body);
   container.addSeparatorComponents(
-      new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small),
+      new SeparatorBuilder().setDivider(artwork?.footerRule ?? false).setSpacing(SeparatorSpacingSize.Small),
     )
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(footer));
 
@@ -186,6 +188,7 @@ export function buildAnnouncementMessageV2({
       .setCustomId('announce_dummy_1')
       .setLabel('Quy Định Chung')
       .setStyle(ButtonStyle.Primary),
+    artwork?.rules,
     E.component('partner_rules'),
     E.component('icon_store'),
   );
@@ -195,6 +198,7 @@ export function buildAnnouncementMessageV2({
       .setCustomId('announce_dummy_2')
       .setLabel('Chính Sách Bảo Hành')
       .setStyle(ButtonStyle.Secondary),
+    artwork?.warranty,
     E.component('warranty_shield'),
     E.component('panel_warranty'),
   );
@@ -243,18 +247,20 @@ export async function publishAnnouncement({ guild, channelId, nonce, onSend, req
     throw new Error('Bot không có quyền Đính Kèm Tệp tại kênh đăng thông báo.');
   }
 
-  const payload = buildAnnouncementMessageV2({
-    guildId: guild.id,
-    ...messageOptions,
-    image: normalizedImage,
-    requireCustomEmoji,
-  });
-  if (nonce) {
-    payload.nonce = String(nonce);
-    payload.enforceNonce = true;
-  }
-  onSend?.();
-  const message = await channel.send(payload);
+  const send = artwork => {
+    const payload = buildAnnouncementMessageV2({
+      ...messageOptions, guildId: guild.id, image: normalizedImage, requireCustomEmoji, artwork,
+    });
+    if (nonce) {
+      payload.nonce = String(nonce);
+      payload.enforceNonce = true;
+    }
+    onSend?.();
+    return channel.send(payload);
+  };
+  const message = requireCustomEmoji
+    ? await sendWithAnnouncementArtwork(guild.id, messageOptions.content, send)
+    : await send(null);
   if (!message?.id) throw new Error('Discord không trả về tin nhắn sau khi gửi.');
 
   const priceBoard = await refreshPricingAnnouncementBoard(

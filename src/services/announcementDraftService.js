@@ -100,6 +100,7 @@ function successPayload(draft) {
 }
 
 function publicationError(error) {
+  if (error?.code === 'ANNOUNCEMENT_BUSY') return 'Shop đang đăng một thông báo khác. Chờ tin đó đăng xong rồi bấm Đăng thông báo lại nhé.';
   if (error?.code === 'ANNOUNCEMENT_EMOJI_NOT_READY') return 'Bộ emoji thông báo đang đồng bộ. Thông báo chưa được gửi; vui lòng thử lại sau ít phút.';
   if (error?.code === 'MARKETING_PAUSED') return 'Kênh đang tạm dừng marketing tự động. Thông báo chưa được gửi; bạn có thể sửa bản nháp hoặc thử đăng lại.';
   if (error?.code === 50013 || error?.code === 50001) return 'Bot thiếu quyền truy cập hoặc gửi tin nhắn tại kênh này.';
