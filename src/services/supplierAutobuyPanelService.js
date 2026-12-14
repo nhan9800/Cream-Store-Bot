@@ -96,7 +96,7 @@ export function buildSupplierAutobuyPanel({ client, snapshot, supportChannelId, 
   return decorate({ components: [container, row], flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications, allowedMentions: { ...NO_MENTIONS } }, 'autobuy:public');
 }
 
-export function buildSupplierAutobuyReply({ client, snapshot, action, customerId, provider = snapshot?.provider || 'cdkvietnam' } = {}) {
+export function buildSupplierAutobuyReply({ client, snapshot, action, customerId, manager = false, provider = snapshot?.provider || 'cdkvietnam' } = {}) {
   const E = createEmojiResolver(STORE_ONE_GUILD_ID);
   const catalog = action === 'catalog';
   const title = catalog ? `## ${E('icon_doc')} Danh mục đang được chuẩn bị` : `## ${E(snapshot?.purchasesEnabled === true ? 'status_check' : 'status_loading')} Tình trạng autobuy`;
@@ -106,7 +106,8 @@ export function buildSupplierAutobuyReply({ client, snapshot, action, customerId
     ? `${count}Shop chưa công bố sản phẩm hoặc giá bán autobuy. Giá, thời hạn và bảo hành sẽ hiển thị rõ trước khi khách xác nhận mua.\n\n**Hiện chưa nhận tiền hoặc tạo đơn ở kênh này.**`
     : `${stateLine(snapshot)}\n\n${checkedLine(snapshot)}\nĐây là kết quả kiểm tra đã lưu; thao tác này không tạo giao dịch.\n\n**${snapshot?.purchasesEnabled === true ? 'Autobuy đã sẵn sàng. Xem giá và điều kiện trước khi mua.' : 'Autobuy chưa mở bán.'}**`);
   const components = [containerWithTitle(title, text)];
-  if (ownerId(customerId)) components.push(row(button(`supplier-autobuy:orders:${customerId}`, 'Đơn của tôi', 'icon_doc')));
+  if (ownerId(customerId)) components.push(row(button(`supplier-autobuy:orders:${customerId}`, 'Đơn của tôi', 'icon_doc'),
+    ...(manager ? [operationsButton(customerId)] : [])));
   return decorate({ components, flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral, allowedMentions: { ...NO_MENTIONS } }, `autobuy:reply:${action}`);
 }
 
@@ -178,7 +179,74 @@ const row = (...buttons) => new ActionRowBuilder().addComponents(buttons);
 const nav = customerId => row(button(`supplier-autobuy:page:${customerId}:0:0`, 'Danh mục', 'icon_store'), button(`supplier-autobuy:orders:${customerId}`, 'Đơn của tôi', 'icon_doc'));
 function requireOwner(customerId) { if (!ownerId(customerId)) throw new Error('INVALID_CUSTOMER'); }
 
-export function buildSupplierCatalogView({ catalog, customerId, page = 0, category = 0, provider = catalog?.provider || 'cdkvietnam' } = {}) {
+const operationsButton = customerId => button(`supplier-autobuy:ops:${customerId}:1:0`, 'Quản lý AutoBuy', 'icon_chart');
+
+function catalogSummary(catalog) {
+  if (!catalog?.enabled) return 'Tạm dừng mở bán';
+  if (catalog.status === 'UNAVAILABLE') return 'Không kết nối được nguồn';
+  if (catalog.status !== 'READY') return 'Chờ kiểm tra danh mục';
+  const checked = Date.parse(catalog.checkedAt);
+  const expiry = Date.parse(catalog.nextReferenceExpiry);
+  const lines = [
+    `**${catalog.availableCount}** đang bán · ${catalog.outOfStockCount} hết hàng · ${catalog.blockedCount} tạm ẩn`,
+    Number.isFinite(checked) && `Cập nhật kho <t:${Math.floor(checked / 1000)}:R>`,
+    catalog.pricingStatus === 'NO_OFFERS' && 'Cần kiểm tra lại giá và tồn kho.',
+    Number.isFinite(expiry) && `Rà giá trước <t:${Math.floor(expiry / 1000)}:d>`,
+  ];
+  return lines.filter(Boolean).join('\n');
+}
+const queueLabels = new Map([
+  ['WAITING_SUPPLIER_FUNDS', 'Chờ nạp nguồn'], ['WAITING_STOCK', 'Chờ hàng'],
+  ['REVIEW', 'Cần kiểm tra'], ['BLOCKED', 'Cần kiểm tra'], ['UNKNOWN', 'Cần đối soát'],
+  ['RECONCILING', 'Đang đối soát'], ['DELIVERY_PENDING', 'Chờ nhận riêng'], ['DELIVERING', 'Đang giao'],
+]);
+
+export function buildSupplierOperationsView({ report, customerId }) {
+  requireOwner(customerId);
+  const E = createEmojiResolver(STORE_ONE_GUILD_ID);
+  const { sources, queue, days, page, pages, count } = report;
+  const total = key => sources.reduce((n, s) => n + s[key], 0);
+  const warning = !report.workerRunning || report.monitor !== 'READY' || total('overdue') ||
+    sources.some(s => s.catalog?.pricingStatus !== 'READY' || !s.catalog?.enabled);
+  const period = days === 1 ? 'Hôm nay' : '7 ngày qua';
+  const card = containerWithTitle(`## ${E('icon_chart')} AutoBuy · ${period}`, [
+    `${E('icon_wallet')} **${money(total('value'))}** · ${total('orders')} đơn đã trả tiền · ${total('completed')} hoàn thành`,
+    '-# Tính theo ngày thanh toán giờ Việt Nam, chỉ gồm đơn đang xử lý và hoàn thành.',
+    `${E('status_info')} Xử lý tự động **${report.workerRunning ? 'đang chạy' : 'đang dừng'}** · <t:${Math.floor(report.now / 1000)}:T>`,
+    report.monitor === 'NO_PRIVATE_ADMIN_CHANNEL' ? 'Chưa có kênh riêng đủ điều kiện nhận cảnh báo.'
+      : report.monitor === 'CHECK_PREVIOUS_SEND' ? 'Cần đối chiếu cảnh báo đã gửi trước đó.'
+      : report.monitor !== 'READY' ? 'Cần kiểm tra bộ cảnh báo.' : '',
+  ].filter(Boolean).join('\n'), warning ? 0xe8b977 : 0x41b899);
+  for (const s of sources) {
+    section(card, [
+      `### ${E(s.provider === 'dopermind' ? 'icon_store' : 'icon_key')} ${sourceLabel(s.provider)}`,
+      `**${money(s.value)}** · ${s.orders} đơn đã trả tiền · ${s.completed} hoàn thành`,
+      catalogSummary(s.catalog),
+      `${E('icon_clock')} **${s.waiting}** đang chờ · ${s.funding} chờ nạp · ${s.review} cần kiểm tra`,
+    ].join('\n'));
+  }
+  section(card, [
+    `### ${E('panel_order')} Đơn đang chờ · Mọi thời điểm`,
+    count ? `**${count}** đơn đã trả tiền · **${total('overdue')}** chờ từ 15 phút · Trang ${page + 1}/${pages}`
+      : 'Không có đơn đã thanh toán đang chờ xử lý.',
+    ...queue.map(item => {
+      const code = /^CN_\d{6,12}$/.test(item.code) ? item.code : 'Kiểm tra mã đơn';
+      const time = Date.parse(item.paidAt);
+      const since = Number.isFinite(time) ? `<t:${Math.floor(time / 1000)}:R>` : 'Chưa rõ thời gian';
+      return `**${code}** · ${sourceLabel(item.provider)} · ${queueLabels.get(item.status) || 'Đang xử lý'} · ${since}`;
+    }),
+    count ? '-# Kiểm tra giao dịch gốc trước khi xử lý. Không mua lại đơn đang đối soát.' : '',
+  ].filter(Boolean).join('\n'));
+  const go = (d, p, label, icon) => button(`supplier-autobuy:ops:${customerId}:${d}:${p}`, label, icon);
+  const controls = [go(days === 1 ? 7 : 1, 0, days === 1 ? '7 ngày qua' : 'Hôm nay', 'icon_doc'),
+    go(days, page, 'Làm mới', 'icon_refresh')];
+  if (page > 0) controls.push(go(days, page - 1, 'Trang trước', 'icon_prev'));
+  if (page + 1 < pages) controls.push(go(days, page + 1, 'Trang sau', 'icon_next'));
+  controls.push(button(`supplier-autobuy:page:${customerId}:0:0`, 'Danh mục', 'icon_cart'));
+  return privatePayload([card, row(...controls)]);
+}
+
+export function buildSupplierCatalogView({ catalog, customerId, page = 0, category = 0, manager = false, provider = catalog?.provider || 'cdkvietnam' } = {}) {
   requireOwner(customerId);
   const E = createEmojiResolver(STORE_ONE_GUILD_ID);
   const offers = Array.isArray(catalog?.offers) ? catalog.offers.filter(validOffer) : [];
@@ -222,6 +290,7 @@ export function buildSupplierCatalogView({ catalog, customerId, page = 0, catego
   if (currentPage + 1 < pages) controls.push(button(`supplier-autobuy:page:${customerId}:${categoryToken}:${currentPage + 1}`, 'Trang sau', 'icon_next'));
   if (missingCategory) controls.push(button(`supplier-autobuy:page:${customerId}:0:0`, 'Tất cả sản phẩm', 'icon_store'));
   controls.push(button(`supplier-autobuy:orders:${customerId}`, 'Đơn của tôi', 'icon_doc'));
+  if (manager) controls.push(operationsButton(customerId));
   components.push(row(...controls));
   return privatePayload(components);
 }
