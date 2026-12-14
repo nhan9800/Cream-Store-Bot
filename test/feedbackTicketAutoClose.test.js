@@ -9,13 +9,16 @@ const fixture = vi.hoisted(() => {
   process.env.GUILD_ID = '900000000000000040';
   process.env.AUTO_CLOSE_COMPLETED_TICKET_MINUTES = '2';
   return { previous, database: process.env.DATABASE_PATH, archive: vi.fn(), metadata: vi.fn(),
-    log: vi.fn(), reconcile: vi.fn(), backup: vi.fn(), noop: vi.fn() };
+    log: vi.fn(), reconcile: vi.fn(), backup: vi.fn(), status: vi.fn(), noop: vi.fn() };
 });
 vi.mock('../src/services/ticketClosureService.js', () => ({ archiveTicketConversation: fixture.archive }));
 vi.mock('../src/services/transcriptService.js', async original => ({ ...await original(), getLatestTicketTranscriptMetadata: fixture.metadata }));
 vi.mock('../src/services/staffLogService.js', async original => ({ ...await original(), emitStaffLog: fixture.log }));
 vi.mock('../src/services/paymentService.js', async original => ({ ...await original(), reconcileRecentPayOSPayments: fixture.reconcile }));
-vi.mock('../src/services/backupService.js', async original => ({ ...await original(), backupDatabase: fixture.backup }));
+vi.mock('../src/services/backupService.js', () => ({
+  backupDatabase: fixture.backup, readLatestBackupStatus: fixture.status,
+  latestTelegramSentAt: () => new Date().toISOString(),
+}));
 vi.mock('../src/services/customerRoleSyncService.js', async original => ({ ...await original(), processPendingCustomerRoles: fixture.noop }));
 
 import { db, initDatabase } from '../src/database/db.js';
@@ -66,6 +69,7 @@ beforeEach(() => {
   fixture.metadata.mockReset().mockReturnValue(null);
   fixture.log.mockResolvedValue({});
   fixture.backup.mockResolvedValue({ overallStatus: 'ok', telegram: { status: 'skipped' }, googleDrive: { status: 'skipped' } });
+  fixture.status.mockReset().mockImplementation(() => ({ completedAt: new Date().toISOString() }));
   fixture.noop.mockResolvedValue({ scanned: 0 });
 });
 afterEach(() => {
@@ -77,6 +81,33 @@ afterEach(() => {
 afterAll(() => {
   db.close();for (const suffix of ['', '-wal', '-shm']) fs.rmSync(path.resolve(fixture.database + suffix), { force: true });
   for (const [key,value] of Object.entries(fixture.previous)) { if (value === undefined) delete process.env[key];else process.env[key]=value; }
+});
+
+describe('scheduler startup and recovery slots', () => {
+  it('keeps a fresh backup after restart and runs one maintenance loop', async () => {
+    fixture.reconcile.mockReturnValue(new Promise(() => {}));
+    startScheduler(client);
+    stopScheduler();
+    startScheduler(client);
+    startScheduler(client);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(fixture.reconcile).toHaveBeenCalledOnce();
+    expect(fixture.backup).not.toHaveBeenCalled();
+    expect(fixture.status).toHaveBeenCalledTimes(4);
+  });
+
+  it('waits for the independent three-minute catch-up, then rechecks before another backup', async () => {
+    fixture.reconcile.mockReturnValue(new Promise(() => {}));
+    fixture.status.mockReturnValue(null);
+    startScheduler(client);
+    await vi.advanceTimersByTimeAsync(179_999);
+    expect(fixture.backup).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fixture.backup).toHaveBeenCalledOnce();
+    fixture.status.mockReturnValue({ completedAt: new Date().toISOString() });
+    await vi.advanceTimersByTimeAsync(420_000);
+    expect(fixture.backup).toHaveBeenCalledOnce();
+  });
 });
 
 describe('feedback closure deadlines and safety', () => {

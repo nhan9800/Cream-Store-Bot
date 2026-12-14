@@ -181,15 +181,6 @@ export function readLatestBackupStatus() {
   }
 }
 
-export async function diagnosePreviousBackup() {
-  const report = readLatestBackupStatus();
-  if (report?.telegram?.status !== 'failed' || !process.env.TELEGRAM_BACKUP_TOKEN
-      || !process.env.TELEGRAM_BACKUP_CHAT_ID || report.encryption?.status !== 'success'
-      || Date.parse(report.telegram.retryAt) > Date.now()) return;
-  const status = await probeTelegramTransport();
-  console.log(`[BACKUP-TG] ${getBackupPrefix()} HTTPS probe=${status} (no upload)`);
-}
-
 function writeStatusFile(targetPath, report) {
   const temporaryPath = `${targetPath}.${process.pid}.tmp`;
   fs.writeFileSync(temporaryPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
@@ -325,6 +316,10 @@ export async function backupDatabase({ snapshot = true } = {}) {
       console.error('[BACKUP-TG] Bản mã hóa vượt giới hạn 50 MB của Telegram Bot API.');
     } else {
       try {
+        // A healthy route at boot can expire before the next 03:00/15:00 slot.
+        // Probe only a due, verified encrypted upload, before sending any data.
+        const status = await probeTelegramTransport();
+        console.log(`[BACKUP-TG] ${backupPrefix} HTTPS probe=${status} (no upload)`);
         const result = await sendBackupToTelegram(encryptedPath);
         lastTelegramSentSlot = slotKey;
         const messageId = result?.result?.message_id ?? null;

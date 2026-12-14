@@ -1,5 +1,5 @@
 import { runDeepNotifications, runSubscriptionNotifications } from './deepNotificationService.js';
-import { backupDatabase, diagnosePreviousBackup, latestTelegramSentAt, readLatestBackupStatus } from './backupService.js';
+import { backupDatabase, latestTelegramSentAt, readLatestBackupStatus } from './backupService.js';
 import { BACKUP_CHECK_INTERVAL_MS, STARTUP_BACKUP_DELAY_MS, scheduledBackupReason } from './backupStartupPolicy.js';
 import { config } from '../config.js';
 import { startFeedbackTicketAutoClose, stopFeedbackTicketAutoClose } from './feedbackTicketAutoCloseService.js';
@@ -25,7 +25,6 @@ let startupBackupHandle = null;
 let backupInFlight = false;
 let dailyPromotionHandle = null;
 let customerRoleHandle = null;
-let bootstrapped = false;
 let lastVinhDanhRun = 0;
 let lastDiscountBoardRun = 0;
 let lastYoutubeWarrantySync = 0;
@@ -67,7 +66,6 @@ function runBackupCheck() {
 
 function scheduleStartupBackup() {
   if (startupBackupHandle) return;
-  void diagnosePreviousBackup().catch(() => console.warn('[BACKUP-TG] Probe unavailable'));
   const reason = backupReasonNow();
   if (reason) console.log(`[BACKUP] Sẽ sao lưu sau khởi động (${reason}) trong ${Math.round(STARTUP_BACKUP_DELAY_MS / 1000)} giây.`);
   startupBackupHandle = setTimeout(() => {
@@ -201,18 +199,11 @@ export function startScheduler(client) {
 
   };
 
-  if (!bootstrapped) {
-    bootstrapped = true;
-    setTimeout(() => {
-      runSchedulerLoop();
-      autoBackupDatabase();
-    }, 5000);
-  }
-
   const intervalMs = Math.max(1, intervalMinutes) * 60 * 1000;
 
   async function runDailyPromotionLoop() {
     if (!dailyPromotionHandle) return;
+    const current = dailyPromotionHandle;
     try {
       const promotionDate = dailySaleDateKey(new Date());
       if (promotionDate !== lastDailyFlashSaleDate) {
@@ -225,7 +216,7 @@ export function startScheduler(client) {
     } catch (error) {
       console.error('[DAILY-FLASH-SALE] Lỗi đăng bài hằng ngày; sẽ thử lại sau 1 phút:', error);
     } finally {
-      if (dailyPromotionHandle) {
+      if (dailyPromotionHandle === current) {
         dailyPromotionHandle = setTimeout(runDailyPromotionLoop, 60 * 1000);
       }
     }
@@ -233,6 +224,7 @@ export function startScheduler(client) {
   
   async function runSchedulerLoop() {
     if (!schedulerHandle) return; // Stopped
+    const current = schedulerHandle;
     
     try {
       await tick();
@@ -240,25 +232,25 @@ export function startScheduler(client) {
       console.error('[SCHEDULER] Lỗi ngoài ý muốn trong tick():', e);
     }
     
-    if (schedulerHandle) {
+    if (schedulerHandle === current) {
       schedulerHandle = setTimeout(runSchedulerLoop, intervalMs);
     }
   }
 
-  // Khởi tạo handle để cờ chạy
-  schedulerHandle = setTimeout(() => {}, 0); 
-  clearTimeout(schedulerHandle);
-  schedulerHandle = true; // Use boolean flag or actual handle to track status
+  // Backup checks have their own due-time and retry policy. A restart must not
+  // consume another recovery slot or trigger an unscheduled upload.
+  schedulerHandle = setTimeout(runSchedulerLoop, 5000);
 
   async function runCustomerRoleLoop() {
     if (!customerRoleHandle) return;
+    const current = customerRoleHandle;
     try {
       const result = await processPendingCustomerRoles(client);
       if (result.scanned) console.log(`[CUSTOMER-ROLE-SYNC] scanned=${result.scanned} synced=${result.synced} pending=${result.pending}`);
     } catch (error) {
       console.error('[CUSTOMER-ROLE-SYNC] Retry deferred:', error.code || error.name);
     } finally {
-      if (customerRoleHandle) customerRoleHandle = setTimeout(runCustomerRoleLoop, 60_000);
+      if (customerRoleHandle === current) customerRoleHandle = setTimeout(runCustomerRoleLoop, 60_000);
     }
   }
   customerRoleHandle = setTimeout(runCustomerRoleLoop, 10_000);
@@ -281,9 +273,7 @@ export function stopScheduler() {
   stopFeedbackTicketAutoClose();
   if (customerRoleHandle) clearTimeout(customerRoleHandle);
   customerRoleHandle = null;
-  if (schedulerHandle && typeof schedulerHandle !== 'boolean') {
-    clearTimeout(schedulerHandle);
-  }
+  if (schedulerHandle) clearTimeout(schedulerHandle);
   schedulerHandle = null;
   
   if (backupHandle) {
