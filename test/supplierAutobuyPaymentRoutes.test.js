@@ -60,9 +60,17 @@ describe('supplier payment lower route protections', () => {
   });
   it.each(['EXPIRED', 'CANCELLED'])('releases an unpaid reservation only after matching PayOS %s', async status => {
     const order = fixture();
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ code: '00', data: { id: order.payment_link_id, orderCode: order.payos_order_code, status } }));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ code: '00', data: { id: order.payment_link_id, orderCode: order.payos_order_code, status, amount: order.total_amount, amountPaid: 0, transactions: [] } }));
     expect(await syncPaymentStatusFromPayOS({ client: {}, orderCode: order.order_code })).toMatchObject({ state: status, synced: true });
     expect(getOrderByCode(order.order_code)).toMatchObject({ status: 'CANCELLED', payment_status: 'UNPAID' });
+  });
+  it.each([{ status: 'EXPIRED' }, { status: 'PENDING', amountPaid: 5000 }, { status: 'CANCELLED', amountPaid: 0, transactions: [{ amount: 1 }] },
+    { status: 'EXPIRED', amountPaid: 0, amount: 1 }])('holds ambiguous AutoBuy invoices for review %j', async info => {
+    const order = fixture();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ code: '00', data: {
+      id: order.payment_link_id, orderCode: order.payos_order_code, amount: order.total_amount, ...info } }));
+    expect(await syncPaymentStatusFromPayOS({ client: {}, orderCode: order.order_code })).toMatchObject({ synced: false, needsReview: true });
+    expect(getOrderByCode(order.order_code).status).toBe('PENDING_PAYMENT');
   });
   it('retains a pending reservation on a mismatched expired invoice', async () => {
     const order = fixture();

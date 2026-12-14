@@ -360,6 +360,22 @@ describe('supplier autobuy customer commerce interactions', () => {
     expect(deps.getOrder).not.toHaveBeenCalled();
     expect(deps.confirmCheckout).not.toHaveBeenCalled();
   });
+  it('previews cancellation privately and only mutates the owned order on confirmation', async () => {
+    const deps = dependencies({ getOrder: vi.fn(async () => order), cancelOrder: vi.fn(async () => ({ ...order, status: 'CANCELLED' })) });
+    const handle = createSupplierAutobuyInteractionHandler(deps);
+    const ask = fixture(privateId('cancel', order.orderCode));
+    await handle(ask);
+    expect(JSON.stringify(ask.editReply.mock.calls)).toContain('Xác nhận hủy');
+    expect(deps.cancelOrder).not.toHaveBeenCalled();
+    const wrongOwner = fixture(privateId('void', order.orderCode), { user: { id: otherId } });
+    await handle(wrongOwner);
+    expect(deps.cancelOrder).not.toHaveBeenCalled();
+    const approve = fixture(privateId('void', order.orderCode));
+    await handle(approve);
+    expect(deps.cancelOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ guildId, customerId, provider: 'cdkvietnam', orderCode: order.orderCode }));
+    expect(JSON.stringify(approve.editReply.mock.calls)).toContain('Đã hủy');
+    expect(deps.createPayment).not.toHaveBeenCalled();
+  });
   it('permits existing owned history and delivery while new sales are paused', async () => {
     state.snapshot.purchasesEnabled = false;
     const deps = dependencies(), handler = createSupplierAutobuyInteractionHandler(deps);

@@ -1,7 +1,7 @@
 import { Collection } from 'discord.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../src/config.js', () => ({ config: { guildId: '1282637033340403754' } }));
+vi.mock('../src/config.js', () => ({ config: { guildId: '1282637033340403754', storeWebsiteUrl: 'https://cenarstore.xyz' } }));
 vi.mock('../src/database/db.js', async () => {
   const { default: Database } = await import('better-sqlite3');
   const db = new Database(':memory:');
@@ -16,7 +16,7 @@ import { normalizeMessagePresentation } from '../src/utils/discordEmojiBoundary.
 import { createUniqueCustomEmojiResolver, withUniqueCustomEmoji } from '../src/utils/uniqueCustomEmoji.js';
 import { buildSupplierAutobuyPanel, buildSupplierAutobuyReply, buildSupplierCatalogView,
   buildSupplierQuoteView, buildSupplierOrderView, buildSupplierPaymentView,
-  buildSupplierOrderListView, buildSupplierNoticeView } from '../src/services/supplierAutobuyPanelService.js';
+  buildSupplierCancelView, buildSupplierOrderListView, buildSupplierNoticeView } from '../src/services/supplierAutobuyPanelService.js';
 
 const guildId = '1282637033340403754', user = '111111111111111111';
 const quoteId = 'b9d30c1d-cb9a-4321-95dc-2994ac587ac1';
@@ -96,6 +96,14 @@ describe('unique sourced custom artwork for AutoBuy', () => {
       buildSupplierOrderListView({ orders: [order], customerId: user }),
       buildSupplierNoticeView({ title: 'Thông tin đơn', text: 'Kiểm tra đơn trước khi thanh toán lại.', customerId: user }),
     ];
+    payloads.push(buildSupplierCancelView({ order, customerId: user }));
+    const completed = buildSupplierOrderView({ order: { ...order, ticketChannelId: guildId, paymentStatus: 'PAID', status: 'COMPLETED', hasDelivery: true }, customerId: user });
+    payloads.push(completed);
+    expect(JSON.stringify(completed)).toContain('/orders/CN_123456#danh-gia');
+    expect(JSON.stringify(completed)).toContain('Hỗ trợ · CN_123456');
+    expect(JSON.stringify(payloads[4])).not.toMatch(/:wallet|:delivery:|:pay:/);
+    expect(JSON.stringify(payloads[4])).toContain('Xem lại QR');
+    expect(JSON.stringify(payloads[4])).toContain(':cancel:');
     payloads.forEach(verified);
     expect(collect(payloads[2]).controls).toContain(`supplier-autobuy:confirm:${user}:${quoteId}`);
     expect(payloads[4].files).toHaveLength(1);

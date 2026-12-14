@@ -154,7 +154,7 @@ describe('supplier autobuy commerce presentation', () => {
     const payload = buildSupplierOrderView({ order, customerId: user, payment: { checkoutUrl: 'https://pay.payos.vn/web/safe' } });
     expect(nodes(payload).filter(node => node.type === 1).every(node => node.components.length <= 5)).toBe(true);
     expect(nodes(payload).some(node => node.url === 'https://pay.payos.vn/web/safe')).toBe(true);
-    expect(ids(payload)).toContain('supplier-autobuy:pay:' + user + ':CN_123456:wallet');
+    expect(ids(payload)).not.toContain('supplier-autobuy:pay:' + user + ':CN_123456:wallet');
     expect(nodes(buildSupplierOrderView({ order, customerId: user, payment: { checkoutUrl: 'https://attacker.invalid' } })).some(node => node.url)).toBe(false);
     expect(nodes(buildSupplierOrderView({ order, customerId: user, payment: { checkoutUrl: 'https://user:pass@pay.payos.vn/web/id' } })).some(node => node.url)).toBe(false);
   });

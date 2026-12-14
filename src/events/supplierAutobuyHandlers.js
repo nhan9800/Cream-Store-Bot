@@ -15,9 +15,9 @@ const CUSTOMER_ID = /^\d{17,20}$/;
 const QUOTE_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const ORDER_CODE = /^CN_\d{6,12}$/;
 const INTEGER = /^(?:0|[1-9]\d{0,3})$/;
-const PRIVATE_ACTIONS = new Set(['page', 'category', 'select', 'qty', 'qtymodal', 'confirm', 'pay', 'orders', 'order', 'orderselect', 'delivery', 'editprice', 'pricemodal']);
-const TICKET_ACTIONS = new Set(['pay', 'order', 'delivery']);
-const PRIVATE_VIEW_ACTIONS = new Set(['page', 'category', 'select', 'orders', 'order', 'orderselect']);
+const PRIVATE_ACTIONS = new Set(['page', 'category', 'select', 'qty', 'qtymodal', 'confirm', 'pay', 'orders', 'order', 'orderselect', 'delivery', 'cancel', 'void', 'editprice', 'pricemodal']);
+const TICKET_ACTIONS = new Set(['pay', 'order', 'delivery', 'cancel', 'void']);
+const PRIVATE_VIEW_ACTIONS = new Set(['pay', 'page', 'category', 'select', 'orders', 'order', 'orderselect', 'cancel', 'void']);
 const BROWSE_ACTIONS = new Set(['catalog', 'page', 'category', 'select', 'qtymodal']);
 
 async function replyInvalid(interaction) {
@@ -115,7 +115,7 @@ function validArguments(action, args) {
   if (['select', 'category', 'orderselect'].includes(action)) return args.length === 0;
   if (['qty', 'qtymodal', 'editprice', 'pricemodal'].includes(action)) return args.length === 1 && isSupplierAutobuyProductKey(args[0]);
   if (action === 'confirm') return args.length === 1 && QUOTE_ID.test(args[0]);
-  if (['order', 'delivery'].includes(action)) return args.length === 1 && ORDER_CODE.test(args[0]);
+  if (['order', 'delivery', 'cancel', 'void'].includes(action)) return args.length === 1 && ORDER_CODE.test(args[0]);
   return action === 'pay' && args.length === 2 && ORDER_CODE.test(args[0]) && ['payos', 'wallet'].includes(args[1]);
 }
 
@@ -131,6 +131,7 @@ function errorText(error) {
   if (/STOCK|PRODUCT_UNAVAILABLE|PRODUCT_NOT_FOUND|NOT_AVAILABLE/.test(code)) return 'Gói vừa hết hàng hoặc tạm dừng bán. Vui lòng quay lại Danh mục để chọn gói khác.';
   if (code === 'SUPPLIER_UNFUNDED') return 'Đơn có thể đang chờ shop bổ sung nguồn. Nếu đã thanh toán, hệ thống ghi nhận khoản thanh toán và tự tiếp tục khi nguồn sẵn sàng. Bấm Kiểm tra đơn để theo dõi; không thanh toán lại.';
   if (code === 'PAYMENT_METHOD_LOCKED') return 'Đơn đã chọn một phương thức thanh toán. Vui lòng dùng phương thức đó hoặc bấm Kiểm tra đơn; tránh thanh toán lại qua phương thức khác.';
+  if (['ORDER_NOT_PAYABLE', 'ORDER_CHANGED'].includes(code)) return 'Trạng thái đơn vừa thay đổi. Mở Đơn của tôi để kiểm tra trước khi thao tác tiếp.';
   if (code === 'PAYMENT_RECONCILIATION_REQUIRED') return 'Hóa đơn cũ cần cập nhật trạng thái. Bấm Kiểm tra đơn trước khi tiếp tục; không thanh toán lại bằng QR cũ.';
   if (/INSUFFICIENT.*BALANCE|WALLET.*(?:LOW|INSUFFICIENT)|INSUFFICIENT_FUNDS/.test(code)) return 'Số dư ví chưa đủ hoặc nguồn hàng chưa thể xử lý. Bạn có thể kiểm tra đơn, chọn phương thức thanh toán phù hợp hoặc tạo ticket hỗ trợ.';
   if (/NOT_READY|NOT_DELIVERED|DELIVERY_PENDING|DELIVERY_UNAVAILABLE|FULFILLMENT_PENDING|PAYMENT_REQUIRED|UNPAID/.test(code)) return 'Đơn chưa có hàng để nhận. Nếu đã thanh toán, hệ thống đang xử lý hoặc đối soát; bấm Kiểm tra đơn để xem trạng thái. Không cần tạo đơn mới cho cùng lần thanh toán.';
@@ -180,6 +181,7 @@ const defaults = {
   getCatalog: async options => (await import('../services/supplierAutobuyCatalogService.js')).getSupplierOffers(options),
   prepareCheckout: async options => (await import('../services/supplierAutobuyOrderService.js')).prepareSupplierCheckout(options),
   confirmCheckout: async options => (await import('../services/supplierAutobuyCheckoutService.js')).confirmSupplierCheckoutWithTicket(options),
+  cancelOrder: async options => (await import('../services/supplierAutobuyCheckoutService.js')).cancelSupplierCheckout(options),
   createPayment: async options => (await import('../services/supplierAutobuyCheckoutService.js')).createSupplierPayment(options),
   getOrder: async options => (await import('../services/supplierAutobuyCheckoutService.js')).getSupplierCheckoutStatus(options),
   listOrders: async options => (await import('../services/supplierAutobuyOrderService.js')).listSupplierOrdersForCustomer(options),
@@ -274,7 +276,7 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
       return true;
     }
 
-    const inPlace = !publicAction && !modal && canUpdatePrivateView(interaction, action, owner);
+    const inPlace = !publicAction && !modal && (action !== 'pay' || args[1] === 'payos') && canUpdatePrivateView(interaction, action, owner);
     // Reserve click order before Discord acknowledges it: a slower older ACK
     // must not become a new revision after the newer view already completed.
     const navigation = inPlace ? beginNavigation(interaction, scope.provider) : null;
@@ -338,7 +340,13 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
           payload = presentation.buildSupplierQuoteView({ quote, customerId: context.customerId, manager: managerPresentationHint(interaction) });
         } else if (action === 'confirm') {
           const order = await deps.confirmCheckout({ client: interaction.client, ...context, quoteId: args[0] });
-          payload = presentation.buildSupplierOrderView({ order, customerId: context.customerId, ticketContext: scope.kind === 'ticket' });
+          payload = await renderPayment({ order, customerId: context.customerId, ticketContext: scope.kind === 'ticket' });
+        } else if (action === 'cancel' || action === 'void') {
+          const request = { client: interaction.client, ...context, orderCode: args[0] };
+          const order = action === 'cancel' ? await deps.getOrder(request) : await deps.cancelOrder(request);
+          const view = { order, customerId: context.customerId, ticketContext: scope.kind === 'ticket' };
+          payload = action === 'cancel' && order.status === 'PENDING_PAYMENT' && order.paymentStatus === 'UNPAID'
+            ? presentation.buildSupplierCancelView(view) : await renderPayment(view);
         } else if (action === 'pay') {
           const orderCode = args[0];
           if (!presentation.hasSupplierPrepayDisclosure(interaction.message)) {
@@ -390,7 +398,8 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
           return true;
         }
         payload = presentation.buildSupplierNoticeView({ title: 'Cần kiểm tra lại', text: errorText(error), customerId: interaction.user.id,
-          warning: true, ticketContext: scope.kind === 'ticket' });
+          warning: true, ticketContext: scope.kind === 'ticket',
+          recoverOrderCode: ['pay','cancel','void'].includes(action) ? args[0] : null });
       } catch { navigation?.finish(); return true; }
       files = undefined;
     }

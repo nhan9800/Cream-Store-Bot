@@ -117,7 +117,7 @@ export function createSupplierAutobuyCatalog({
     policies.set(item.productKey, item);
   }
   let initialized = false, products = [], checkedAtMs = 0, flight = null, reviewedRows = [];
-  let productsByKey = new Map(), sourceRevision = 0, readModel = null, readOverridesStatement;
+  let productsByKey = new Map(), sourceRevision = 0, readModel = null, lastOverrides = null, readOverridesStatement;
   let status = 'NOT_STARTED', availableCount = 0, reviewedCount = 0;
   let coverage = { sourceCount: 0, blockedCount: 0, unreviewedCount: 0, outOfStockCount: 0,
     lockedCount: 0, manualDeliveryCount: 0, policyCount: policies.size, blockedReasons: {} };
@@ -163,7 +163,8 @@ export function createSupplierAutobuyCatalog({
     // One live batch read also catches same-connection or external edits that
     // bypass this service, including a changed price with an unchanged revision.
     const rows = readOverridesStatement.all();
-    return { byKey: new Map(rows.map(row => [row.product_key, row])), signature: JSON.stringify(rows) };
+    lastOverrides = { byKey: new Map(rows.map(row => [row.product_key, row])), signature: JSON.stringify(rows) };
+    return lastOverrides;
   }
   function nextReferenceBoundary(nowMs) {
     let boundary = Infinity;
@@ -186,7 +187,7 @@ export function createSupplierAutobuyCatalog({
     const offers = rows.filter(row => row.price.ok).map(({ product, price }) => ({
       productKey: product.productKey, name: product.name, priceVnd: price.priceVnd, unitPriceVnd: price.priceVnd,
       available: product.unlimited || product.stock > 0, stock: product.stock, unlimited: product.unlimited,
-      category: price.category, termLabel: price.termLabel, warrantyLabel: price.warrantyLabel, accountForm: price.accountForm,
+      deliveryMode: product.delivery, category: price.category, termLabel: price.termLabel, warrantyLabel: price.warrantyLabel, accountForm: price.accountForm,
       comparisonDisclosure: price.comparisonDisclosure, referenceKind: price.referenceKind, referenceUrl: price.referenceUrl,
     }));
     reviewedCount = offers.length;
@@ -236,7 +237,8 @@ export function createSupplierAutobuyCatalog({
       category: price.category, durationDays: price.durationDays, durationMonths: price.durationMonths,
       feeReserveVnd: price.feeReserveVnd, minProfitVnd: price.minProfitVnd,
       comparisonDisclosure: price.comparisonDisclosure };
-    return { ok: true, ...terms, termsFingerprint: createHash('sha256').update(JSON.stringify(terms)).digest('hex'),
+    // Keep pre-upgrade price fingerprints valid. The fulfillment guard compares the stored mode separately.
+    return { ok: true, ...terms, deliveryMode: product.delivery, termsFingerprint: createHash('sha256').update(JSON.stringify(terms)).digest('hex'),
       createdAt: new Date(now()).toISOString(), checkedAt: new Date(checkedAtMs).toISOString(),
       expiresAt: new Date(Math.min(now() + 120000, checkedAtMs + 60000)).toISOString() };
   }
@@ -260,12 +262,14 @@ export function createSupplierAutobuyCatalog({
         .run(productKey, old?.price_vnd ?? null, priceVnd, actorId, timestamp);
     }).immediate();
     readModel = null;
+    currentReadModel(readOverrides());
     return { productKey, priceVnd, revision };
   }
   function getHealth() {
     // Age the last snapshot even when no customer has opened the catalog.
     // Never contact a provider or read the database from a health request.
-    const model = readModel && currentReadModel(readModel.overrides);
+    // A quote can refresh stock without browsing. Rebuild lazily without SQL or HTTP.
+    const model = lastOverrides && currentReadModel(lastOverrides);
     const expiry = model?.nextExpiry;
     const pricingStatus = status !== 'READY' || !model ? 'NOT_READY'
       : availableCount === 0 ? 'NO_OFFERS'
@@ -293,7 +297,12 @@ export function createSupplierAutobuyCatalog({
       ...(reviewReason === 'NOT_REVIEWED' ? recommendUnreviewedPricing(product.priceVnd) : {}),
     }; }) };
   }
-  return Object.freeze({ getOffers, getQuote, setPriceOverride, getHealth, getReviewSnapshot });
+  function legacyDeliveryMode(quote) {
+    const rule = policies.get(quote.productKey);
+    if (!rule || rule.expectedName !== quote.productName || !quote.pricingVersion?.startsWith(policy.version + ':')) return null;
+    return rule.deliveryMode;
+  }
+  return Object.freeze({ getOffers, getQuote, setPriceOverride, getHealth, getReviewSnapshot, legacyDeliveryMode });
 }
 
 const catalogs = new Map();
@@ -306,6 +315,9 @@ function catalog(provider = activeProvider()) {
       enabled: () => supplierSalesConfigured(process.env, config.guildId, provider) }));
   }
   return catalogs.get(provider);
+}
+export function legacyCdkDeliveryMode(quote) {
+  return catalog('cdkvietnam').legacyDeliveryMode(quote);
 }
 export const getSupplierOffers = async (options = {}) => {
   const provider = options.provider ?? activeProvider();

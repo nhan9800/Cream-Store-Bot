@@ -36,7 +36,7 @@ function publicOrderProductName(name) {
 function publicQuote(quoteId, quote) {
   return { quoteId, provider: quote.provider ?? supplierProviderForProductKey(quote.productKey), productKey: quote.productKey, productName: quote.productName, quantity: quote.quantity,
     unitPriceVnd: quote.unitPriceVnd, totalPriceVnd: quote.totalPriceVnd, expiresAt: quote.expiresAt,
-    termLabel: quote.termText, warrantyLabel: quote.warrantyText, accountForm: quote.accountForm, category: quote.category,
+    deliveryMode: quote.deliveryMode, termLabel: quote.termText, warrantyLabel: quote.warrantyText, accountForm: quote.accountForm, category: quote.category,
     comparisonDisclosure: typeof quote.comparisonDisclosure === 'string' ? quote.comparisonDisclosure : null };
 }
 
@@ -59,6 +59,7 @@ function safeOrder(order, intent) {
   return { provider: intent.provider, orderCode: order.order_code, productName: intent.product_name, quantity: intent.quantity,
     totalAmount: order.total_amount, totalPriceVnd: order.total_amount, status: order.status,
     paymentStatus: order.payment_status, deliveryStatus: intent.status, createdAt: order.created_at,
+    paidAt: order.paid_at, feedbackSubmitted: Boolean(order.feedback_submitted_at),
     termLabel: intent.term_text, warrantyLabel: intent.warranty_text,
     hasDelivery: ['PURCHASED', 'DELIVERY_PENDING', 'DELIVERING', 'DELIVERED'].includes(intent.status) && Boolean(intent.encrypted_payload),
     retryAt: intent.retry_at, errorCode: intent.last_error };
@@ -69,7 +70,7 @@ export function createSupplierAutobuyOrderService({
   db, getQuote, createOrder, markOrderCompleted, saveDelivery = () => {}, encrypt, decrypt,
   providerFactory = createDopermindClient, enabled = () => false, customerBlocked = () => false,
   sendDelivery = sendSupplierDeliveryDm, now = Date.now, id = randomUUID,
-  notifyCompletion = async () => {},
+  notifyCompletion = async () => {}, monitor = null, legacyCdkDeliveryMode = () => null,
   reconcileInvoices = async client => (await import('./supplierAutobuyInvoiceService.js')).reconcileSupplierInvoices(client),
 } = {}) {
   if (!db?.prepare || !db?.transaction || [getQuote, createOrder, markOrderCompleted, encrypt, decrypt,
@@ -192,7 +193,7 @@ export function createSupplierAutobuyOrderService({
     if (saved.productKey !== quoteRow.product_key || (saved.provider !== undefined && saved.provider !== provider)) fail('PROVIDER_MISMATCH');
     const current = validateQuote(await getQuote(quoteRow.product_key, quoteRow.quantity, { force: true, provider }), quoteRow.product_key, quoteRow.quantity, now());
     if (current.provider !== undefined && current.provider !== provider) fail('PROVIDER_MISMATCH');
-    if (current.termsFingerprint !== saved.termsFingerprint) fail('QUOTE_CHANGED');
+    if ((saved.deliveryMode && current.deliveryMode !== saved.deliveryMode) || current.termsFingerprint !== saved.termsFingerprint) fail('QUOTE_CHANGED');
     return db.transaction(() => {
       const row = db.prepare('SELECT * FROM supplier_autobuy_quotes WHERE quote_id=?').get(quoteId);
       assertSource(row, provider);
@@ -313,11 +314,13 @@ export function createSupplierAutobuyOrderService({
     const row = db.prepare('SELECT quote_json FROM supplier_autobuy_quotes WHERE quote_id=?').get(intent.quote_id);
     const quote = await getQuote(intent.product_key, intent.quantity, { force: true, provider: intent.provider });
     if (quote?.provider !== undefined && quote.provider !== intent.provider) fail('PROVIDER_MISMATCH');
-    if (quote?.termsFingerprint !== JSON.parse(row.quote_json).termsFingerprint) fail('QUOTE_CHANGED');
+    const agreed = JSON.parse(row.quote_json);
+    if (quote?.termsFingerprint !== agreed.termsFingerprint || (agreed.deliveryMode && quote.deliveryMode !== agreed.deliveryMode)) fail('QUOTE_CHANGED');
     const source = providerFactory(intent.provider);
     const products = await source.getStock({ productKey: intent.product_key });
     const product = Array.isArray(products) && products.find(item => item.productKey === intent.product_key);
     if (product?.locked === true) fail('PRODUCT_UNAVAILABLE');
+    if (quote.deliveryMode && product?.delivery !== quote.deliveryMode) fail('QUOTE_CHANGED');
     if (!product || product.name !== quote.productName || !integer(product.priceVnd, 1)
       || product.priceVnd !== quote.unitCostVnd || product.priceVnd > intent.max_unit_cost) fail('QUOTE_CHANGED');
     const hasMethods = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_autobuy_payment_methods'").get());
@@ -462,6 +465,18 @@ export function createSupplierAutobuyOrderService({
           // Supplier IDs can be reused for a different activation platform while
           // a paid order waits for stock or funding. Never substitute that SKU.
           if (product.name !== initial.product_name) return pending('REVIEW', 'SOURCE_CHANGED');
+          // Same-ID retries may be the first actual POST. Never switch from
+          // a code to manual fulfillment on the customer's account.
+          if (initial.provider === 'cdkvietnam') {
+            const row = db.prepare('SELECT quote_json FROM supplier_autobuy_quotes WHERE quote_id=? AND order_code=?').get(initial.quote_id, code);
+            let agreed;
+            try { agreed = JSON.parse(row?.quote_json); } catch { return pending('REVIEW', 'REQUEST_INTEGRITY_FAILED'); }
+            if (agreed?.productKey !== initial.product_key || agreed.productName !== initial.product_name)
+              return pending('REVIEW', 'REQUEST_INTEGRITY_FAILED');
+            const expected = agreed.deliveryMode ?? legacyCdkDeliveryMode(agreed);
+            if (!['automatic', 'manual'].includes(expected) || product.delivery !== expected)
+              return pending('REVIEW', 'DELIVERY_MODE_CHANGED');
+          }
           if (product.locked === true) return pending('REVIEW', 'PRODUCT_LOCKED');
           if (product.priceVnd > initial.max_unit_cost || !integer(product.priceVnd, 1)) return pending('REVIEW', 'PRICE_CHANGED');
           if (!reconcile) {
@@ -599,6 +614,7 @@ export function createSupplierAutobuyOrderService({
         try { await reconcileInvoices(workerClient); } catch { /* Uncertain invoices retain their durable reservations. */ }
       }
       try { await processPendingSupplierOrders(workerClient, 3); } catch { /* No raw financial/provider logs. */ }
+      if (workerRunning && monitor) void monitor.inspect(workerClient);
       if (workerRunning) { workerTimer = setTimeout(tick, 60000); workerTimer.unref?.(); }
     };
     workerTimer = setTimeout(tick, 0); workerTimer.unref?.();
@@ -611,7 +627,7 @@ export function createSupplierAutobuyOrderService({
   return Object.freeze({ init, prepareSupplierCheckout, confirmSupplierCheckout, getSupplierQuoteForCustomer, getSupplierOrderForCustomer,
     listSupplierOrdersForCustomer, getSupplierDeliveryForCustomer, acknowledgeSupplierDeliveryRetrieval,
     validateSupplierOrderForPayment, fulfillSupplierOrder, processPendingSupplierOrders,
-    startSupplierAutobuyWorker, stopSupplierAutobuyWorker, processCompletionNotices, getHealth: () => health });
+    startSupplierAutobuyWorker, stopSupplierAutobuyWorker, processCompletionNotices, getHealth: () => monitor ? { ...health, monitor: monitor.getHealth() } : health });
 }
 
 let defaultServicePromise;
@@ -619,9 +635,10 @@ let defaultServiceInstance;
 async function defaultService() {
   if (!defaultServicePromise) defaultServicePromise = Promise.all([
     import('../database/db.js'), import('../config.js'), import('./supplierAutobuyCatalogService.js'),
-    import('./orderService.js'), import('../utils/crypto.js'), import('./blacklistService.js'),
-  ]).then(([{ db }, { config }, catalog, orders, crypto, blacklist]) => {
-    defaultServiceInstance = createSupplierAutobuyOrderService({ db, getQuote: catalog.getSupplierQuote,
+    import('./orderService.js'), import('../utils/crypto.js'), import('./blacklistService.js'), import('./supplierAutobuyAlertService.js'),
+  ]).then(([{ db }, { config }, catalog, orders, crypto, blacklist, alerts]) => {
+    defaultServiceInstance = createSupplierAutobuyOrderService({ db, getQuote: catalog.getSupplierQuote, legacyCdkDeliveryMode: catalog.legacyCdkDeliveryMode,
+      monitor: alerts.createSupplierMonitor({ db, health: catalog.getSupplierCatalogHealth }),
       createOrder: orders.createOrder, markOrderCompleted: orders.markOrderCompleted, saveDelivery: orders.saveDelivery,
       encrypt: crypto.encrypt, decrypt: crypto.decrypt,
       providerFactory: provider => provider === 'cdkvietnam'

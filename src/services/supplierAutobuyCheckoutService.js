@@ -5,8 +5,9 @@ import { TICKET_MEMBER_PERMISSIONS } from '../utils/permissions.js';
 import { getGuildConfig } from './guildConfigService.js';
 import { getCustomerFlag, getTicketMuteStatus } from './blacklistService.js';
 import { createTicket, getOpenTicketByCustomer } from './ticketService.js';
-import { getOrderByCode, payOrderWithWallet, saveOrderLogMessage } from './orderService.js';
-import { createOrLoadPayOSLink, syncPaymentStatusFromPayOS } from './paymentService.js';
+import { cancelOrder, getOrderByCode, payOrderWithWallet, saveOrderLogMessage } from './orderService.js';
+import { canCancelUnpaidOrder } from './orderStateMachine.js';
+import { createOrLoadPayOSLink, syncPaymentStatusFromPayOS, verifyUnpaidPayOSCancellation } from './paymentService.js';
 import { supplierSalesConfigured } from './supplierAutobuyCatalogService.js';
 import { buildOrderLogV2Update } from '../utils/embeds.js';
 import { registerSupplierTicketOrderOrigin, sendSupplierTicketOrderNotice } from './supplierAutobuyTicketNoticeService.js';
@@ -66,7 +67,8 @@ export function createSupplierAutobuyCheckout({
   guildConfig = getGuildConfig, customerFlag = getCustomerFlag, ticketMute = getTicketMuteStatus,
   findOpenTicket = getOpenTicketByCustomer, insertTicket = createTicket,
   readOrder = getOrderByCode, debitWallet = payOrderWithWallet, payosLink = createOrLoadPayOSLink,
-  syncPayos = syncPaymentStatusFromPayOS, publishOrder = publishSupplierOrderLog,
+  syncPayos = syncPaymentStatusFromPayOS, verifyCancellation = verifyUnpaidPayOSCancellation, cancelUnpaid = cancelOrder,
+  publishOrder = publishSupplierOrderLog,
   publishTicketOrder = sendSupplierTicketOrderNotice,
   registerTicketOrder = registerSupplierTicketOrderOrigin,
 } = {}) {
@@ -199,7 +201,7 @@ export function createSupplierAutobuyCheckout({
       const owned = await orders.getSupplierOrderForCustomer({ guildId, customerId, orderCode: quote.orderCode, ...providerScope(provider) });
       checkedProvider(provider, owned);
       await notifyCreated(client, quote.orderCode);
-      return owned;
+      return status({ guildId, customerId, orderCode: quote.orderCode, provider });
     }
     const { ticket, settings, historyAfterMessageId } = await ensureTicket(client, guildId, customerId, quoteId);
     guard(guildId, customerId, true, provider);
@@ -213,7 +215,8 @@ export function createSupplierAutobuyCheckout({
       } catch { /* Missing origin metadata keeps the conservative full-history repair. */ }
     }
     await notifyCreated(client, confirmed.orderCode);
-    return confirmed;
+    if (confirmed.reused) return status({ guildId, customerId, orderCode: confirmed.orderCode, provider });
+    return { ...confirmed, ticketChannelId: ticket.channel_id };
   }
   async function payment({ client, guildId, customerId, orderCode, method, provider }) {
     guard(guildId, customerId, true, provider);
@@ -315,7 +318,8 @@ export function createSupplierAutobuyCheckout({
     provider = checkedProvider(provider, first);
     const current = readOrder(orderCode);
     if (client && current?.status === 'PENDING_PAYMENT' && current.payment_link_id) {
-      await syncPayos({ client, orderCode }).catch(() => null);
+      const sync = await syncPayos({ client, orderCode }).catch(() => null);
+      if (sync?.needsReview) deny('PAYMENT_RECONCILIATION_REQUIRED');
     }
     const owned = await orders.getSupplierOrderForCustomer({ guildId, customerId, orderCode, ...providerScope(provider) });
     checkedProvider(provider, owned);
@@ -324,13 +328,71 @@ export function createSupplierAutobuyCheckout({
     const chosen = database.prepare('SELECT method FROM supplier_autobuy_payment_methods WHERE order_code=?').get(orderCode);
     // Recover only the customer's already-created invoice. This path never
     // creates a link, debits a wallet, or reads the supplier to buy anything.
+    if (fresh.status === 'PENDING_PAYMENT' && Number(fresh.amount_paid) > 0) deny('PAYMENT_RECONCILIATION_REQUIRED');
     const payment = fresh.status === 'PENDING_PAYMENT' && fresh.payment_status === 'UNPAID'
       && chosen?.method === 'PAYOS' && fresh.payment_link_id ? privatePaymentMetadata(fresh, provider) : null;
-    return { ...owned, ...(payment ? { payment } : {}) };
+    const selectedMethod = chosen?.method || (fresh.payment_link_id ? 'PAYOS' : null);
+    const result = { ...owned, ...(selectedMethod ? { selectedMethod } : {}), ...(payment ? { payment } : {}) };
+    if (snowflake(fresh.ticket_channel_id) && database.prepare("SELECT 1 FROM tickets WHERE id=? AND guild_id=? AND customer_id=? AND channel_id=? AND status='OPEN'")
+      .get(fresh.ticket_id, guildId, customerId, fresh.ticket_channel_id)) result.ticketChannelId = fresh.ticket_channel_id;
+    if (!result.ticketChannelId) {
+      const help = guildConfig(guildId)?.ticket_panel_channel_id;
+      if (snowflake(help)) result.helpChannelId = help;
+    }
+    return result;
   }
-  return { confirm, payment, status };
+  // Same queue as QR issuance and wallet debit. Local cancellation is only
+  // allowed before a method claim or after a verified zero-receipt void.
+  async function cancel({ client, guildId, customerId, orderCode, provider }) {
+    guard(guildId, customerId, false, provider);
+    if (!providers.has(provider)) deny('PROVIDER_MISMATCH');
+    return serialize(orderTurns, `${guildId}:${orderCode}`, async () => {
+      const args = { guildId, customerId, orderCode, provider };
+      const orders = await service();
+      const owned = await orders.getSupplierOrderForCustomer(args);
+      checkedProvider(provider, owned);
+      const reason = 'Khách xác nhận hủy đơn AutoBuy chưa thanh toán';
+      const snapshot = () => {
+        const order = readOrder(orderCode);
+        const intent = ownedPaymentIntent(guildId, customerId, orderCode, provider);
+        if (!order || order.customer_id !== customerId || order.guild_id !== guildId || order.fulfillment_mode !== 'SUPPLIER') deny('ORDER_NOT_FOUND');
+        if (order.status === 'CANCELLED') return null;
+        if (order.status !== 'PENDING_PAYMENT' || order.payment_status !== 'UNPAID' || !canCancelUnpaidOrder(order)
+          || intent.status !== 'PENDING' || intent.attempts !== 0 || intent.lease_token || intent.encrypted_payload
+          || intent.supplier_order_code || intent.sale_amount !== order.total_amount) deny('ORDER_NOT_PAYABLE');
+        const method = database.prepare('SELECT method FROM supplier_autobuy_payment_methods WHERE order_code=?').get(orderCode)?.method;
+        if ((method || order.payment_link_id || order.payment_checkout_url || order.payment_qr_code || order.payment_qr_text)
+          && (method !== 'PAYOS' || !order.payment_link_id)) deny('PAYMENT_RECONCILIATION_REQUIRED');
+        return { order, identity: [...paymentIdentity(order, intent), method, order.payment_link_id, order.payment_provider] };
+      };
+      const initial = snapshot();
+      if (!initial) return status(args);
+      if (initial.order.payment_link_id) {
+        try { await verifyCancellation(initial.order, reason); }
+        catch {
+          await syncPayos({ client, orderCode }).catch(() => null);
+          const latest = readOrder(orderCode);
+          if (latest?.payment_status === 'PAID' || latest?.status === 'CANCELLED') return status(args);
+          deny('PAYMENT_RECONCILIATION_REQUIRED');
+        }
+      }
+      const current = snapshot();
+      if (!current) return status(args);
+      if (current.identity.some((v, i) => v !== initial.identity[i])) deny('ORDER_CHANGED');
+      const updated = cancelUnpaid(orderCode, reason, { actorId: customerId, expectedOrder: initial.order });
+      if (!updated) deny('ORDER_CHANGED');
+      const guild = client?.guilds?.cache?.get(guildId);
+      if (guild && updated.order_log_message_id) {
+        try { await (await import('./notificationService.js')).updateOrderLogMessage(guild, updated); }
+        catch { /* Cancellation is durable. Never replay it for a presentation failure. */ }
+      }
+      return status(args);
+    });
+  }
+  return { confirm, payment, status, cancel };
 }
 const singleton = createSupplierAutobuyCheckout();
 export const confirmSupplierCheckoutWithTicket = args => singleton.confirm(args);
+export const cancelSupplierCheckout = args => singleton.cancel(args);
 export const createSupplierPayment = args => singleton.payment(args);
 export const getSupplierCheckoutStatus = args => singleton.status(args);

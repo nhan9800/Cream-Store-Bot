@@ -66,10 +66,18 @@ describe('recovery of one original PayOS invoice after uncertain creation', () =
     expect(saved).toMatchObject({ payment_link_id: `link-${order.order_code}`, status: 'PENDING_PAYMENT', payment_status: 'UNPAID' });
     expect(fetch).toHaveBeenCalledTimes(2); noPaymentEffects(order);
   });
+  it.each(['CANCELLED','EXPIRED'])('keeps a recovered %s AutoBuy reservation if receipts are missing', async status => {
+    const order = fixture();
+    const fetch = duplicateLookup(order, { status });
+    await expect(createOrLoadPayOSLink(order)).rejects.toMatchObject({ code: 'PAYMENT_RECONCILIATION_REQUIRED' });
+    expect(getOrderByCode(order.order_code)).toMatchObject({ status: 'PENDING_PAYMENT', payment_status: 'UNPAID',
+      payment_link_id: `link-${order.order_code}`, payment_checkout_url: null });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
   it.each(['EXPIRED', 'CANCELLED'])('does not offer a recovered %s invoice as payable or create another one', async status => {
     const order = fixture(), expiry = new Date(Date.now() - 3600000).toISOString();
     db.prepare('UPDATE orders SET payment_expired_at=? WHERE order_code=?').run(expiry, order.order_code);
-    const fetch = duplicateLookup(order, { status });
+    const fetch = duplicateLookup(order, { status, amountPaid: 0, transactions: [] });
     await expect(createOrLoadPayOSLink(getOrderByCode(order.order_code))).rejects.toMatchObject({ code: 'PAYMENT_RECONCILIATION_REQUIRED' });
     expect(getOrderByCode(order.order_code)).toMatchObject({ status: 'CANCELLED', payment_status: 'UNPAID',
       payment_link_id: `link-${order.order_code}`, payment_checkout_url: null, payment_qr_code: null, payment_expired_at: expiry });

@@ -321,3 +321,71 @@ describe('provider-bound checkout from separate supplier channels', () => {
     await expect(t.facade.payment({ ...payment, provider: 'unknown-provider' })).rejects.toMatchObject({ code: 'PROVIDER_MISMATCH' });
   });
 });
+
+describe('AutoBuy unpaid cancellation', () => {
+  const args = { guildId, customerId, orderCode: payment.orderCode, provider: 'dopermind' };
+  function purchase() {
+    const verifyCancellation = vi.fn().mockResolvedValue(undefined);
+    const syncPayos = vi.fn().mockResolvedValue(null);
+    const cancelUnpaid = vi.fn(code => {
+      t.database.prepare("UPDATE orders SET status='CANCELLED',payment_status='CANCELLED' WHERE order_code=?").run(code);
+      return t.readOrder(code);
+    });
+    const t = fixture({ cancelUnpaid, verifyCancellation, syncPayos });
+    t.database.exec(`ALTER TABLE supplier_autobuy_intents ADD COLUMN status TEXT DEFAULT 'PENDING';
+      ALTER TABLE supplier_autobuy_intents ADD COLUMN attempts INTEGER DEFAULT 0;
+      ALTER TABLE supplier_autobuy_intents ADD COLUMN sale_amount INTEGER DEFAULT 61000;
+      ALTER TABLE orders ADD COLUMN amount_paid INTEGER DEFAULT 0;`);
+    const invoice = async () => {
+      await t.facade.status(args);
+      t.database.exec(`INSERT INTO supplier_autobuy_payment_methods VALUES ('CN_123456','PAYOS','2026-12-14');
+        UPDATE orders SET payment_link_id='original-link'`);
+    };
+    return { ...t, verifyCancellation, syncPayos, cancelUnpaid, invoice };
+  }
+  it('cancels untouched orders once, without contacting PayOS or a supplier', async () => {
+    const t = purchase();
+    await Promise.all([t.facade.cancel(args), t.facade.cancel(args)]);
+    expect(t.cancelUnpaid).toHaveBeenCalledOnce();
+    expect(t.verifyCancellation).not.toHaveBeenCalled();
+    expect(t.payosLink).not.toHaveBeenCalled();
+    expect(t.engine.fulfillSupplierOrder).not.toHaveBeenCalled();
+  });
+  it('requires the original owner, correct source and a verified zero-receipt cancellation', async () => {
+    const t = purchase(); await t.invoice();
+    await expect(t.facade.cancel({ ...args, customerId: botId })).rejects.toThrow();
+    await expect(t.facade.cancel({ ...args, provider: 'cdkvietnam' })).rejects.toThrow();
+    expect(t.verifyCancellation).not.toHaveBeenCalled();
+    await expect(t.facade.cancel(args)).resolves.toMatchObject({ status: 'CANCELLED' });
+    expect(t.verifyCancellation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ payment_link_id: 'original-link' }), expect.any(String));
+    expect(t.cancelUnpaid).toHaveBeenCalledOnce();
+  });
+  it.each(["amount_paid=1", "payment_link_id='replaced'", "payment_status='PAID'"])('protects a concurrent webhook or invoice change (%s)', async update => {
+    const t = purchase(); await t.invoice();
+    t.verifyCancellation.mockImplementation(async () => t.database.exec('UPDATE orders SET ' + update));
+    await expect(t.facade.cancel(args)).rejects.toThrow();
+    expect(t.cancelUnpaid).not.toHaveBeenCalled();
+  });
+  it('keeps the order if a provider void timed out, and refuses to guess when link creation is uncertain', async () => {
+    const t = purchase(); await t.invoice();
+    t.verifyCancellation.mockRejectedValue(new Error('timeout'));
+    await expect(t.facade.cancel(args)).rejects.toMatchObject({ code: 'PAYMENT_RECONCILIATION_REQUIRED' });
+    t.database.exec('UPDATE orders SET payment_link_id=NULL');
+    await expect(t.facade.cancel(args)).rejects.toMatchObject({ code: 'PAYMENT_RECONCILIATION_REQUIRED' });
+    expect(t.verifyCancellation).toHaveBeenCalledOnce();
+    expect(t.cancelUnpaid).not.toHaveBeenCalled();
+  });
+  it('serializes QR creation with cancellation so a late paid invoice survives', async () => {
+    const t = purchase();
+    t.payosLink.mockImplementationOnce(async o => {
+      t.database.exec("UPDATE orders SET payment_link_id='original-link'");
+      return { ...o, payment_link_id: 'original-link', payment_checkout_url: 'https://pay.payos.vn/web/original-link' };
+    });
+    t.verifyCancellation.mockRejectedValue(new Error('already paid'));
+    t.syncPayos.mockImplementation(async () => t.database.exec("UPDATE orders SET status='PROCESSING',payment_status='PAID'"));
+    const [qr, result] = await Promise.all([t.facade.payment({ ...args, method: 'payos' }), t.facade.cancel(args)]);
+    expect(qr.method).toBe('PAYOS');
+    expect(result.status).toBe('PROCESSING');
+    expect(t.cancelUnpaid).not.toHaveBeenCalled();
+  });
+});

@@ -222,6 +222,12 @@ function assertInvoiceOrderSnapshot(expected, fresh, invoiceId) {
   }
 }
 
+function verifiedZeroReceipt(order, info) {
+  const receipts = info?.transactions;
+  const noTransactions = receipts == null || (typeof receipts === 'object' && Object.keys(receipts).length === 0);
+  return noTransactions && info?.amount === order.total_amount && getPayOSReceivedAmount(info) === 0;
+}
+
 function applyPayOSTerminalInfo(order, info, state) {
   // A webhook or replacement invoice may have committed during the lookup.
   return db.transaction(() => {
@@ -230,6 +236,7 @@ function applyPayOSTerminalInfo(order, info, state) {
       && Number(fresh.payos_order_code) === Number(info.orderCode)
       && (!fresh.payment_link_id || String(fresh.payment_link_id) === String(info.id || ''));
     if (!matches) return null;
+    if (fresh.fulfillment_mode === 'SUPPLIER' && !verifiedZeroReceipt(fresh, info)) return null;
     if (Number(getPayOSReceivedAmount(info)) > 0) return null;
     if (state === 'EXPIRED' && fresh.fulfillment_mode !== 'SUPPLIER' && !getBookingInvoiceForOrder(db, fresh)?.checkout_expires_at) {
       const created = Date.parse(fresh.created_at);
@@ -440,13 +447,10 @@ export async function verifyPayOSInvoiceCancellation(order, reason) {
   }
 }
 
-async function verifyRepriceCancellation(order, reason) {
+export async function verifyUnpaidPayOSCancellation(order, reason) {
   const verify = (info) => {
     assertPayOSLookupIdentity(order, info);
-    const received = getPayOSReceivedAmount(info);
-    const hasReceipts = Array.isArray(info.transactions) ? info.transactions.length > 0
-      : info.transactions != null && (typeof info.transactions !== 'object' || Object.keys(info.transactions).length > 0);
-    if (info.amount !== order.total_amount || typeof received !== 'number' || received !== 0 || hasReceipts) {
+    if (!verifiedZeroReceipt(order, info)) {
       throw new OrderPaymentError('PAYMENT_RECONCILIATION_REQUIRED', 'Hóa đơn cũ có tiền đã nhận hoặc dữ liệu chưa khớp. Chưa đổi giá; hãy đối soát PayOS.');
     }
     return String(info.status ?? '').toUpperCase();
@@ -465,7 +469,7 @@ async function verifyRepriceCancellation(order, reason) {
 
 export async function repriceOrderPaymentQr({ guild, orderCode, amount, actorId, provider = 'payos' }) {
   return withOrderPaymentLock(orderCode, async () => {
-    const result = await repriceUnpaidOrder({guildId:guild.id,actorId,orderCode,amount,provider,verifyCancellation:verifyRepriceCancellation});
+    const result = await repriceUnpaidOrder({guildId:guild.id,actorId,orderCode,amount,provider,verifyCancellation:verifyUnpaidPayOSCancellation});
     const order = result.order;
     // Retire the old image/buttons even if the subsequent provider creation fails.
     // On retry, finish a failed retirement before creating another invoice.
@@ -1065,6 +1069,10 @@ export async function syncPaymentStatusFromPayOS({ client, orderCode = null, pay
   const state = String(info.status ?? '').toUpperCase();
   assertPayOSLookupIdentity(order, info);
 
+  if (order.fulfillment_mode === 'SUPPLIER' && order.payment_status === 'UNPAID' && state !== 'PAID'
+    && (!['PENDING', 'CANCELLED', 'EXPIRED'].includes(state) || !verifiedZeroReceipt(order, info))) {
+    return { order: getOrderByCode(order.order_code), state, synced: false, needsReview: true };
+  }
   const booking = getBookingInvoiceForOrder(db, order);
   const needsNotificationRepair = order.payment_status === 'PAID'
     && (booking ? booking.status === 'PENDING' : !hasPaymentConfirmationLog(order.order_code));
