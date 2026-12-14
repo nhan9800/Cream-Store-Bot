@@ -10,15 +10,19 @@ export const endpoints = {
   store2: 'https://api.cenarstore.xyz/store2/api/health',
 };
 
-export async function probe(name, request = fetch, log = () => {}) {
+export async function probe(name, request = fetch, log = () => {}, now = Date.now) {
+  const start = now();
+  const signal = AbortSignal.timeout(12_000);
+  let headersMs;
   try {
     const response = await request(endpoints[name], {
-      signal: AbortSignal.timeout(12_000), redirect: 'manual',
+      signal, redirect: 'manual',
       headers: {
         'cache-control': 'no-cache', 'user-agent': 'Cenar-Health/1.0',
         ...(name === 'ready' ? { 'x-cenar-check': 'catalog' } : {}),
       },
     });
+    headersMs = now() - start;
     if (response.status !== 200) {
       if (response.status === 403) {
         // Ray IDs let the owner find the matching event. A Ray alone does not
@@ -35,6 +39,9 @@ export async function probe(name, request = fetch, log = () => {}) {
       return /href=["']\/products\/[1-9]\d*["']/.test(html) && html.includes('Cenar') ? 'ok' : 'catalog unavailable';
     }
     const data = await response.json();
+    if ((name === 'ready' || name === 'live') && Number.isFinite(data?.uptime) && data.uptime >= 0) {
+      log(`${name} web process uptime ${Math.floor(data.uptime)}s.`);
+    }
     if (data?.ok !== true) return 'unhealthy';
     if (name === 'store1' || name === 'store2') {
       if (data.discordReady !== true) return 'Discord disconnected';
@@ -56,11 +63,19 @@ export async function probe(name, request = fetch, log = () => {}) {
     }
     return 'ok';
   } catch (error) {
-    return error.name === 'TimeoutError' ? 'timeout' : 'connection or format error';
+    if (signal.aborted || error?.name === 'TimeoutError') {
+      log(`${name} timeout ${headersMs === undefined ? 'before headers' : 'reading body'}.`);
+      return 'timeout';
+    }
+    return 'connection or format error';
+  } finally {
+    if (headersMs !== undefined) {
+      log(`${name} headers ${headersMs} ms, body ${Math.max(0, now() - start - headersMs)} ms.`);
+    }
   }
 }
 
-export async function checkProduction({ wait = delay, log = console.log, check = name => probe(name, fetch, log) } = {}) {
+export async function checkProduction({ wait = delay, log = console.log, now = Date.now, check = name => probe(name, fetch, log, now) } = {}) {
   let pending = Object.keys(endpoints);
   const web = ['live', 'ready', 'catalog'];
   const denied = new Set();
@@ -71,10 +86,13 @@ export async function checkProduction({ wait = delay, log = console.log, check =
     const failures = [];
     // Sequential across the shared hosting. Retry only the failing checks.
     for (const name of pending) {
-      const start = Date.now();
+      const start = now();
       const result = await check(name);
-      log(`${name} ${Date.now() - start} ms — ${result}`);
+      const elapsed = now() - start;
+      log(`${name} ${elapsed} ms — ${result}`);
       if (result === 'ok') {
+        if (pause) log(`::warning::${name} recovered on retry. Check the earlier failure in this run.`);
+        if (elapsed >= 5000) log(`::warning::${name} slow response (${elapsed} ms).`);
         confirmed.add(name);
       } else if (result === 'HTTP 403') {
         // A denied runner cannot determine health. Do not retry an access

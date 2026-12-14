@@ -28,6 +28,39 @@ describe('hosting disk snapshot', () => {
 
 describe('external probes', () => {
   const json = data => async () => Response.json({ ok: true, ...data });
+  it('separates response timings and logs only numeric web uptime', async () => {
+    const log = vi.fn();
+    const clock = vi.fn().mockReturnValueOnce(100).mockReturnValueOnce(375).mockReturnValueOnce(625);
+    expect(await probe('live', json({ revisionReady: true, uptime: 327.6, extra: 'private' }), log, clock)).toBe('ok');
+    expect(log).toHaveBeenCalledWith('live web process uptime 327s.');
+    expect(log).toHaveBeenCalledWith('live headers 275 ms, body 250 ms.');
+    await probe('live', json({ revisionReady: true, uptime: 'private' }), log);
+    expect(log.mock.calls.flat().join('')).not.toContain('private');
+  });
+  it('distinguishes waiting for headers from a stalled body without logging the payload', async () => {
+    const log = vi.fn();
+    const stall = async () => { throw new DOMException('private', 'TimeoutError'); };
+    expect(await probe('live', stall, log)).toBe('timeout');
+    expect(await probe('catalog', async () => ({ status: 200, text: stall }), log)).toBe('timeout');
+    expect(log).toHaveBeenCalledWith('live timeout before headers.');
+    expect(log).toHaveBeenCalledWith('catalog timeout reading body.');
+    expect(log.mock.calls.flat().join('')).not.toContain('private');
+  });
+  it('warns for slow success and recovered failures without repeating healthy requests', async () => {
+    let time = 0;
+    let live = 0;
+    const log = vi.fn();
+    const check = vi.fn(name => {
+      time += name === 'ready' ? 5000 : 4999;
+      return name === 'live' && live++ === 0 ? 'timeout' : 'ok';
+    });
+    expect(await checkProduction({ check, now: () => time, wait: vi.fn(), log })).toEqual([]);
+    expect(check.mock.calls.flat()).toEqual([...Object.keys(endpoints), 'live']);
+    expect(log.mock.calls.filter(([line]) => line.startsWith('::warning::')).flat()).toEqual([
+      '::warning::ready slow response (5000 ms).',
+      '::warning::live recovered on retry. Check the earlier failure in this run.',
+    ]);
+  });
   it('checks the actual upstream, Discord, build, and disk signals', async () => {
     expect(await probe('live', json({ revisionReady: false }))).toBe('revision mismatch');
     expect(await probe('ready', json({ revisionReady: true, dependencies: { store1: true, store2: false } }))).toBe('upstream unavailable');

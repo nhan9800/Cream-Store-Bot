@@ -81,4 +81,19 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$VERIFIED_SHA"
+          # Compare with the deployed branch, not HEAD~1: a previous release may
+          # still be waiting for promotion. Do not restart both stores merely
+          # to change GitHub's read-only monitoring or its release guard.
+          deployed=refs/remotes/origin/bot-production
+          if git show-ref --verify --quiet "$deployed" &&
+             git merge-base --is-ancestor "$deployed" "$VERIFIED_SHA" &&
+             git diff --quiet "$deployed" "$VERIFIED_SHA" -- . \
+               ':(exclude).github/workflows/deploy-production.yml' \
+               ':(exclude).github/workflows/production-health.yml' \
+               ':(exclude)scripts/check-production-health.mjs' \
+               ':(exclude)test/productionHealth.test.js' \
+               ':(exclude)docs/hosting-disk-cleanup.md'; then
+            echo 'No runtime change since bot-production. Keeping both stores online.'
+            exit 0
+          fi
           git push origin "$VERIFIED_SHA:refs/heads/bot-production"

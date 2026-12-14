@@ -2,8 +2,13 @@ name: Cenar uptime and hosting alerts
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/production-health.yml'
+      - 'scripts/check-production-health.mjs'
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '9-54/15 * * * *'
 
 permissions:
   contents: read
@@ -24,4 +29,6 @@ jobs:
           sparse-checkout: scripts/check-production-health.mjs
           sparse-checkout-cone-mode: false
       - name: Check website, Discord connectivity and VibeHost usage
-        run: node scripts/check-production-health.mjs
+        run: |
+          echo "Triggered by ${{ github.event_name }} at $(date -u +%FT%TZ)"
+          node scripts/check-production-health.mjs
