@@ -1,10 +1,11 @@
-import { Collection } from 'discord.js';
+import { Collection, ChannelType, Client, TextChannel } from 'discord.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../src/config.js', () => ({ config: { guildId: 'announcement-emoji-guild' } }));
+vi.mock('../src/config.js', () => ({ config: { guildId: 'announcement-emoji-guild', storeOneGuildId: '1282637033340403754' } }));
 vi.mock('../src/database/db.js', async () => {
   const { default: Database } = await import('better-sqlite3');
   const db = new Database(':memory:');
+  db.exec('CREATE TABLE announcement_role_cooldowns(guild_id TEXT PRIMARY KEY, draft_id TEXT, attempted_at INTEGER)');
   db.exec('CREATE TABLE system_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)');
   db.exec(`CREATE TABLE guild_settings (
     guild_id TEXT PRIMARY KEY, custom_emojis TEXT, updated_at TEXT,
@@ -19,12 +20,14 @@ import { resetAllEmojis } from '../src/services/emojiService.js';
 import { buildAnnouncementMessageV2, getAnnouncementEmojiReadiness, publishAnnouncement } from '../src/services/announcementService.js';
 import { buildAnnouncementModal, buildAnnouncementPreview, createAnnouncementDraft,
   handleAnnouncementDraftInteraction } from '../src/services/announcementDraftService.js';
-import { normalizeMessagePresentation } from '../src/utils/discordEmojiBoundary.js';
+import { installDiscordEmojiBoundary, normalizeMessagePresentation } from '../src/utils/discordEmojiBoundary.js';
+import { installDiscordSafetyBoundary, refreshDiscordSafetyState } from '../src/services/discordSafetyService.js';
 
 const guildId = 'announcement-emoji-guild';
 const priorClient = global.discordClient;
 let applicationEmojis;
 beforeEach(() => {
+  db.prepare('DELETE FROM announcement_role_cooldowns').run();
   db.prepare('DELETE FROM system_settings').run();
   db.prepare('DELETE FROM guild_settings').run();
   resetAllEmojis(guildId);
@@ -37,6 +40,54 @@ beforeEach(() => {
 });
 afterEach(() => { global.discordClient = priorClient; });
 afterAll(() => db.close());
+
+describe('Cenar /thongbao through the production REST wrappers', () => {
+  it.each([0,1,2,'quarantine'])('delivers the exact confirmed role list or fails closed (%s)', async count => {
+    const id='1282637033340403754', channelId='1515008584549797979', app='1382729296724099132';
+    const ids=['1282638730812854345','1282637103045279820'].slice(0,count==='quarantine'?2:count);
+    const client=new Client({ intents:[] });
+    const guild={ id,client,roles:{cache:new Map(ids.map(x=>[x,{id:x,mentionable:false}]))},
+      members:{me:null,fetchMe:async()=>null},channels:{fetch:async()=>channel} };
+    const channel=new TextChannel(guild,{id:channelId,type:ChannelType.GuildText,name:'sale'},client);
+    client.channels.cache.set(channelId,channel);
+    const message={id:'1581933410065186836'};
+    channel.messages.cache.set(message.id,message);
+    const request=vi.fn(async()=>message);
+    client.rest.request=request;
+    client.user={id:app};
+    installDiscordEmojiBoundary(client);
+    installDiscordSafetyBoundary(client,{applicationId:app});
+    try {
+      if(count==='quarantine'){
+        request.mockResolvedValueOnce({id:app,bot_quarantined:true});
+        await refreshDiscordSafetyState(client);
+        request.mockClear();
+      }
+      const event={id:'1581933410065186837',guildId:id,guild,channelId,user:{id:'owner'},
+        memberPermissions:{has:()=>true},appPermissions:{has:()=>true},
+        isModalSubmit:()=>false,reply:vi.fn(),update:vi.fn(),deferUpdate:vi.fn(),editReply:vi.fn(async()=>{}),deferred:true};
+      const draft=createAnnouncementDraft(event);
+      draft.content='Hẹn gặp các bạn!';
+      await handleAnnouncementDraftInteraction({...event,customId:`announcement:roleselect:${draft.id}:0`,
+        isButton:()=>false,isRoleSelectMenu:()=>true,values:ids});
+      expect(draft.roles).toEqual(ids);
+      await handleAnnouncementDraftInteraction({...event,customId:`announcement:confirm:${draft.id}:1`,isButton:()=>true});
+      if(count==='quarantine'){
+        expect(request).not.toHaveBeenCalled();
+        expect(event.editReply.mock.calls[0][0].content).toContain('Chưa thể tag');
+        expect(db.prepare('SELECT * FROM announcement_role_cooldowns').get()).toBeUndefined();
+        return;
+      }
+      expect(request).toHaveBeenCalledOnce();
+      const {body}=request.mock.calls[0][0];
+      expect(body.allowed_mentions).toEqual({roles:ids,users:[],parse:[],replied_user:false});
+      expect(body.nonce).toBe(draft.id);
+      expect(body.enforce_nonce).toBe(true);
+      expect([...JSON.stringify(body.components).matchAll(/<@&(\d+)>/g)].map(m=>m[1])).toEqual(ids);
+      expect(draft.result.message.id).toBe(message.id);
+    } finally { client.user=null; await client.destroy(); }
+  });
+});
 
 describe('custom artwork in announcement presentation', () => {
   const publish = (send, overrides = {}) => publishAnnouncement({

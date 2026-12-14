@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { PermissionFlagsBits } from 'discord.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const publish = vi.hoisted(() => vi.fn());
@@ -7,7 +8,7 @@ vi.hoisted(() => Object.assign(process.env, { ENV_FILE: '.env.announcement-test-
 vi.mock('../src/services/announcementService.js', async original => ({
   ...await original(), publishAnnouncement: publish,
 }));
-import { buildAnnouncementModal, createAnnouncementDraft, handleAnnouncementDraftInteraction } from '../src/services/announcementDraftService.js';
+import { buildAnnouncementModal, buildAnnouncementPreview, createAnnouncementDraft, handleAnnouncementDraftInteraction } from '../src/services/announcementDraftService.js';
 import { registerInteractionHandler } from '../src/events/interactionCreate.js';
 import { db, initDatabase } from '../src/database/db.js';
 
@@ -193,9 +194,9 @@ describe('/thongbao interaction lifecycle', () => {
       .toThrow('Quản Lý Tin Nhắn');
   });
 
-  it('shows only publish, edit and cancel and rejects controls from old ping drafts', async () => {
+  it.each(['@everyone', '@here', '<@&123456789012345678>', '<@123456789012345678>'])('blocks pasted %s and legacy mass-ping buttons', async tag => {
     const submit = interaction(undefined, { isButton: () => false, isModalSubmit: () => true,
-      isFromMessage: () => false, fields: { getTextInputValue: () => '@everyone Lịch hỗ trợ' } });
+      isFromMessage: () => false, fields: { getTextInputValue: () => tag + ' Lịch hỗ trợ' } });
     const draft = createAnnouncementDraft(submit);
     submit.customId = buildAnnouncementModal(draft).data.custom_id;
     await handleAnnouncementDraftInteraction(submit);
@@ -207,14 +208,13 @@ describe('/thongbao interaction lifecycle', () => {
     for (const action of ['toggle_everyone', 'toggle_here', 'roleselect']) {
       const press = control(draft, action);
       await handleAnnouncementDraftInteraction(press);
-      expect(press.reply.mock.calls[0][0].content).toContain('đã tắt tất cả tag');
+      expect(press.reply.mock.calls[0][0].content).toContain('Không thể dùng nút tag');
     }
     expect(publish).not.toHaveBeenCalled();
     publish.mockResolvedValue(published());
     await handleAnnouncementDraftInteraction(confirm(draft));
-    const [payload] = publish.mock.calls[0];
-    expect(payload).not.toHaveProperty('roleIds');
-    expect(payload).not.toHaveProperty('tagEveryone');
+    expect(preview.components[0].toJSON().components[0].disabled).toBe(true);
+    expect(publish).not.toHaveBeenCalled();
   });
 
   it('keeps old content when an updated preview fails and refreshes ambiguous controls', async () => {
@@ -260,5 +260,108 @@ describe('/thongbao interaction lifecycle', () => {
     publish.mockResolvedValue(published());
     await handleAnnouncementDraftInteraction(confirm(draft));
     expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: 'Nội dung mới' }));
+  });
+});
+
+describe('Cenar manual role picker', () => {
+  const a='1282638730812854345', b='1282637103045279820', c='1515008584549797979';
+  const auth = { has: () => true };
+  const limited = { has: bit => bit !== PermissionFlagsBits.MentionEveryone };
+  function setup(overrides={}) {
+    const guild = { id:guildId, client:{user:{id:'1382729296724099132'},rest:{}},
+      roles:{cache:new Map([a,b,c].map(id=>[id,{id,mentionable:false}]))} };
+    const data = { guild, appPermissions:auth, ...overrides };
+    const draft = createAnnouncementDraft(interaction(null,data));
+    draft.content='Cập nhật';
+    const act = async (name,opts={}) => {
+      const press=control(draft,name,{...data,...opts});
+      await handleAnnouncementDraftInteraction(press);
+      return press;
+    };
+    const pick=(values,opts={})=>act('roleselect',{isButton:()=>false,isRoleSelectMenu:()=>true,values,...opts});
+    return {draft,guild,act,pick};
+  }
+  afterEach(()=>db.prepare('DELETE FROM announcement_role_cooldowns').run());
+
+  it('renders an optional pair, stays silent on edit and discards stale confirmation',async()=>{
+    const {draft,guild,pick,act}=setup();
+    const stale=confirm(draft,{guild,appPermissions:auth});
+    const update=await pick([a,b]);
+    const preview=update.update.mock.calls[0][0];
+    expect(preview.components[0].toJSON().components[0]).toMatchObject({
+      type:6,min_values:0,max_values:2,default_values:[{id:a,type:'role'},{id:b,type:'role'}],
+    });
+    expect(preview.allowedMentions).toEqual({parse:[],roles:[],users:[],repliedUser:false});
+    await act('modal',{isButton:()=>false,isModalSubmit:()=>true});
+    expect(draft.roles).toEqual([a,b]);
+    await handleAnnouncementDraftInteraction(stale);
+    expect(stale.update).toHaveBeenCalledOnce();
+    expect(publish).not.toHaveBeenCalled();
+    await act('clear');
+    expect(draft.roles).toEqual([]);
+    await pick([a]);
+    await pick([]);
+    expect(draft.roles).toEqual([]);
+    expect(buildAnnouncementPreview(draft).components[1].toJSON().components).toHaveLength(3);
+  });
+
+  it('refuses duplicate, malformed, missing, managed and default roles and over-limit selections',async()=>{
+    const {guild,pick,draft}=setup();
+    guild.roles.cache.get(c).managed=true;
+    for(const values of [[a,a],[a,b,c],[guildId],[c],['invalid'],['999999999999999999'],null]){
+      expect((await pick(values)).reply).toHaveBeenCalledOnce();
+    }
+    expect(draft.roles).toEqual([]);
+    expect(setup({guild:{id:guildId,client:{user:{id:'other'}}}}).draft.rolePicker).toBe(false);
+  });
+
+  it('rechecks both parties and every role on confirm, including deletion and permission loss',async()=>{
+    const {guild,pick,act}=setup();
+    expect((await pick([a],{appPermissions:limited})).reply).toHaveBeenCalledOnce();
+    await pick([a,b]);
+    await act('confirm',{memberPermissions:limited});
+    await act('confirm',{appPermissions:limited});
+    guild.roles.cache.delete(b);
+    await act('confirm');
+    expect(publish).not.toHaveBeenCalled();
+    guild.roles.cache.get(a).mentionable=true;
+    await pick([a],{memberPermissions:limited,appPermissions:limited});
+    publish.mockResolvedValue(published());
+    await act('confirm',{memberPermissions:limited,appPermissions:limited});
+    expect(publish).toHaveBeenCalledOnce();
+  });
+
+  it('shares one persistent 24h slot across channels and operators, allowing silent fallback and expiry',async()=>{
+    vi.useFakeTimers();
+    const one=setup(), two=setup({channelId:c,user:{id:'other'}});
+    await one.pick([a,b]);await two.pick([c]);
+    publish.mockResolvedValue(published());
+    await Promise.all([one.act('confirm'),two.act('confirm')]);
+    expect(publish).toHaveBeenCalledOnce();
+    const blocked=await two.act('confirm');
+    expect(blocked.editReply.mock.calls[0][0].content).toContain('Bỏ tag');
+    await two.act('clear');await two.act('confirm');
+    expect(publish).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(86_400_000-1);
+    const next=setup();
+    await next.pick([a]);await next.act('confirm');
+    expect(publish).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    await next.act('confirm');
+    expect(publish).toHaveBeenCalledTimes(3);
+  });
+
+  it('releases only known rejects, retains unknown sends even after double clicks',async()=>{
+    const one=setup();
+    await one.pick([a,b]);
+    publish.mockImplementationOnce(async o=>{o.onSend();throw Object.assign(new Error(),{status:403});})
+      .mockImplementationOnce(async o=>{o.onSend();throw new Error('timeout');});
+    await one.act('confirm');
+    await one.act('confirm');
+    expect(one.draft.uncertainAt).toBeTruthy();
+    await one.act('confirm');
+    const second=setup();await second.pick([a]);await second.act('confirm');
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(db.prepare('SELECT draft_id FROM announcement_role_cooldowns WHERE guild_id=?').get(guildId).draft_id).toBe(one.draft.id);
   });
 });

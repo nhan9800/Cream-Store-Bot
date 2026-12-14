@@ -9,7 +9,7 @@ vi.mock('../src/services/emojiService.js', () => ({
 
 import { installDiscordEmojiBoundary } from '../src/utils/discordEmojiBoundary.js';
 import { installDiscordSafetyBoundary } from '../src/services/discordSafetyService.js';
-import { consumeManualAnnouncementWrite, withManualAnnouncementWrite } from '../src/utils/manualAnnouncementWrite.js';
+import { consumeManualAnnouncementWrite, consumeAnnouncementRoles, withManualAnnouncementWrite } from '../src/utils/manualAnnouncementWrite.js';
 
 const channelId = '1515008584549797979';
 const nonce = '1570816080459604068';
@@ -41,6 +41,24 @@ afterEach(async () => {
 });
 
 describe('manual announcement exception to automatic marketing pause', () => {
+  it('authorizes only one exact guild, channel, client, nonce and role pair',async()=>{
+    const rest={}, guildId='1282637033340403754', roleIds=['1282638730812854345','1282637103045279820'];
+    const allow={parse:[],roles:[...roleIds],users:[],replied_user:false};
+    const opts=requestOptions();opts.body.allowed_mentions=allow;
+    expect(consumeAnnouncementRoles(rest,opts,guildId)).toBeNull();
+    await withManualAnnouncementWrite({...grant(rest),guildId,roleIds},async()=>{
+      expect(consumeAnnouncementRoles({},opts,guildId)).toBeNull();
+      expect(consumeAnnouncementRoles(rest,{...opts,method:'PATCH'},guildId)).toBeNull();
+      expect(consumeAnnouncementRoles(rest,{...opts,fullRoute:'/channels/9/messages'},guildId)).toBeNull();
+      expect(consumeAnnouncementRoles(rest,{...opts,body:{...opts.body,nonce:'other'}},guildId)).toBeNull();
+      expect(()=>consumeAnnouncementRoles(rest,opts,'other')).toThrow('mismatch');
+      for(const change of [{roles:[roleIds[1]]},{roles:[...roleIds,guildId]},{parse:['everyone']},{users:[guildId]},{replied_user:true}]){
+        expect(()=>consumeAnnouncementRoles(rest,{...opts,body:{...opts.body,allowed_mentions:{...allow,...change}}},guildId)).toThrow('mismatch');
+      }
+      expect(consumeAnnouncementRoles(rest,opts,guildId)).toEqual(roleIds);
+      expect(consumeAnnouncementRoles(rest,opts,guildId)).toBeNull();
+    });
+  });
   it('allows the confirmed draft nonce through real Discord.js send serialization once', async () => {
     const { client, channel, request, message } = discordChannel();
     await expect(withManualAnnouncementWrite(grant(client.rest), () => channel.send({

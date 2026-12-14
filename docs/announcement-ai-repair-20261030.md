@@ -20,20 +20,23 @@ Confirm reserves a synchronous lock with cleanup even if the ACK fails. A real
 accepted Discord message is retained independently of the ephemeral success
 receipt, so a lost receipt cannot cause a second send. The draft ID is the stable
 Discord nonce with `enforceNonce:true`. Transport/server uncertainty freezes
-editing, permits immediate same-nonce retry only within 90 seconds, and blocks
-later blind resends; the operator must inspect the channel. Discord's short nonce
+editing. Silent posts allow a same-nonce retry within 90 seconds. Tagged drafts
+lock immediately after an uncertain send. Check the channel first. Discord's short nonce
 window does not establish durable exactly-once publication. Drafts are in memory;
 restart/expiry requires a fresh command. No startup replay or public test posts.
 
-ManageMessages is checked on command and each action. `/thongbao` disables
-everyone/here and allows at most one selected role. Confirmation checks whether
-the role is mentionable or both the operator and bot have MentionEveryone in the
-channel. Preview allowed mentions are empty. A guild-wide, rolling 24-hour claim
-is stored in SQLite before dispatch. Silent posts skip the claim. Known unsent
-attempts release it, and uncertain sends retain it with the existing short nonce
-retry. The held application's REST guard preserves this role only for the exact
-manually confirmed channel, nonce and role. Other send paths retain their existing
-restrictions. Use role pings for relevant notices that recipients have agreed to receive.
+ManageMessages is checked on command and each action. The Cenar Store bot in
+Store 1 offers an optional selector for up to two different roles. The operator
+can choose Bỏ tag to clear both. Pasted mentions and everyone/here are blocked.
+The picker and confirmation check each role is mentionable or that both the
+operator and bot have MentionEveryone in the channel. Previews never ping.
+
+One tagged post consumes one rolling 24-hour slot shared by the whole guild.
+SQLite reserves the slot atomically before dispatch. Silent posts skip the
+claim. Only known unsent attempts release it. The REST guard accepts the exact
+role list once for the confirmed guild, client, channel and nonce. Discord
+quarantine blocks tagged sends. Automatic campaigns stay paused. Use role pings
+for relevant notices that recipients have agreed to receive.
 
 ## AI
 

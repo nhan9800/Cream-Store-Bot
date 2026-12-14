@@ -1,4 +1,5 @@
 import { ChannelType, OverwriteType, PermissionFlagsBits, RESTEvents } from 'discord.js';
+import { consumeAnnouncementRoles } from '../utils/manualAnnouncementWrite.js';
 
 const states = new WeakMap();
 let latestClient = null;
@@ -128,7 +129,13 @@ export function installDiscordSafetyBoundary(client, { applicationId, findTicket
           options = { ...options, body: { ...body, data: restrictMessageMentions(body.data, state) } };
         } else if (/^\/(?:channels\/\d+\/messages(?:\/\d+)?|webhooks\/\d+\/[^/]+(?:\/messages\/[^/]+)?)$/.test(route)) {
           const ticketChannel = method === 'POST' && route === `/channels/${channelId}/messages` ? channel : null;
-          options = { ...options, body: restrictMessageMentions(body, state, ticketChannel) };
+          const roles = consumeAnnouncementRoles(this, options, guildId);
+          if (roles && (state.quarantined === true || state.dmBlockedUntil > Date.now())) {
+            deny('ANNOUNCEMENT_ROLE_BLOCKED', 'Discord has restricted this application.');
+          }
+          options = { ...options, body: roles
+            ? { ...body, allowed_mentions: { parse: [], users: [], roles, replied_user: false } }
+            : restrictMessageMentions(body, state, ticketChannel) };
         }
       }
       const response = await original.call(this, options);
