@@ -1,14 +1,17 @@
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags,
-  ModalBuilder, PermissionFlagsBits, TextInputBuilder, TextInputStyle,
+  ModalBuilder, PermissionFlagsBits, RoleSelectMenuBuilder, TextInputBuilder, TextInputStyle,
 } from 'discord.js';
 import { normalizeAnnouncementImage, publishAnnouncement } from './announcementService.js';
-import { withManualAnnouncementWrite } from '../utils/manualAnnouncementWrite.js';
+import { MAX_ANNOUNCEMENT_ROLES, withManualAnnouncementWrite } from '../utils/manualAnnouncementWrite.js';
+import { canSelectAnnouncementRoles, roleSelectionError, reserveAnnouncementPing, releaseUnsentPing } from './announcementRolePolicy.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 
 const drafts = new Map();
 const TTL = 15 * 60_000;
 const NO_MENTIONS = { parse: [], users: [], roles: [], repliedUser: false };
+const TYPED_TAG = /@(?:everyone|here)\b|<@(?:!|&)?\d+>/i;
+const REMOVE_TAGS = 'Hãy xóa các tag gõ tay khỏi nội dung. Chỉ chọn vai trò trong bản xem trước.';
 
 function pruneDrafts() {
   for (const [id, draft] of drafts) {
@@ -27,7 +30,7 @@ export function createAnnouncementDraft(interaction, image = null) {
   const draft = {
     id: interaction.id, guildId: interaction.guildId, channelId: interaction.channelId,
     ownerId: interaction.user.id, image: normalizeAnnouncementImage(image),
-    content: '', revision: 0,
+    content: '', revision: 0, rolePicker: canSelectAnnouncementRoles(interaction), roles: [],
     expiresAt: Date.now() + TTL, publishing: false, updating: false, result: null, cancelled: false,
   };
   drafts.set(draft.id, draft);
@@ -46,20 +49,36 @@ export function buildAnnouncementModal(draft) {
 
 export function buildAnnouncementPreview(draft, notice = '') {
   const E = createEmojiResolver(draft.guildId);
-  const disabled = draft.publishing || draft.cancelled || Boolean(draft.result);
+  const roles = draft.roles ?? [];
+  const blockedText = TYPED_TAG.test(draft.content);
+  const disabled = draft.publishing || draft.cancelled || Boolean(draft.result) || Boolean(draft.uncertainAt && roles.length);
   const embed = new EmbedBuilder().setTitle('Xác nhận thông báo').setColor(0x3498db)
     .setDescription(draft.content || 'Chưa có nội dung. Bấm Sửa nội dung trước khi đăng.')
-    .setFooter({ text: 'Đăng không ping. Bản nháp hết hạn sau 15 phút.' });
+    .setFooter({ text: draft.rolePicker
+      ? 'Mỗi máy chủ được đăng 1 bài có tag trong 24 giờ. Bản nháp có hiệu lực 15 phút.'
+      : 'Đăng không ping. Bản nháp hết hạn sau 15 phút.' });
+  const rows = [];
+  if (draft.rolePicker) {
+    embed.addFields({ name: 'Vai trò sẽ được thông báo',
+      value: roles.map(id => `<@&${id}>`).join(' ') || 'Không tag vai trò nào' });
+    const picker = new RoleSelectMenuBuilder().setCustomId(`announcement:roleselect:${draft.id}:${draft.revision}`)
+      .setPlaceholder('Chọn tối đa 2 vai trò hoặc để trống')
+      .setMinValues(0).setMaxValues(MAX_ANNOUNCEMENT_ROLES).setDisabled(disabled);
+    if (roles.length) picker.setDefaultRoles(...roles);
+    rows.push(new ActionRowBuilder().addComponents(picker));
+  }
   if (draft.image) embed.setImage(draft.image.url).addFields({ name: 'Ảnh đính kèm', value: draft.image.name });
-  const buttonSlots = { confirm: 'icon_announce', edit: 'icon_edit', cancel: 'status_cross' };
+  const buttonSlots = { confirm: 'icon_announce', edit: 'icon_edit', clear: 'icon_heart', cancel: 'status_cross' };
   const button = (action, label, style) => withButtonEmoji(
     new ButtonBuilder().setCustomId(`announcement:${action}:${draft.id}:${draft.revision}`)
-      .setLabel(label).setStyle(style).setDisabled(disabled), E.component(buttonSlots[action]));
+      .setLabel(label).setStyle(style).setDisabled(disabled || (action === 'confirm' && blockedText)), E.component(buttonSlots[action]));
   return {
-    content: notice, embeds: [embed], allowedMentions: NO_MENTIONS,
+    content: notice || (blockedText ? REMOVE_TAGS : ''), embeds: [embed], allowedMentions: NO_MENTIONS,
     components: [
+      ...rows,
       new ActionRowBuilder().addComponents(
-        button('confirm', draft.publishing ? 'Đang đăng…' : 'Đăng thông báo', ButtonStyle.Success),
+        button('confirm', draft.publishing ? 'Đang đăng…' : roles.length ? `Đăng và tag ${roles.length} vai trò` : 'Đăng thông báo', ButtonStyle.Success),
+        ...(roles.length ? [button('clear', 'Bỏ tag', ButtonStyle.Secondary)] : []),
         button('edit', 'Sửa nội dung', ButtonStyle.Primary), button('cancel', 'Hủy', ButtonStyle.Danger)),
     ],
   };
@@ -100,6 +119,10 @@ function successPayload(draft) {
 }
 
 function publicationError(error) {
+  if (error?.code === 'ANNOUNCEMENT_ROLE_COOLDOWN') {
+    return `Máy chủ có thể tag lại <t:${Math.ceil(error.retryAt / 1000)}:R>. Bấm Bỏ tag để đăng ngay.`;
+  }
+  if (error?.code === 'ANNOUNCEMENT_ROLE_BLOCKED') return 'Chưa thể tag vai trò lúc này. Bấm Bỏ tag để đăng không kèm thông báo vai trò.';
   if (error?.code === 'ANNOUNCEMENT_BUSY') return 'Shop đang đăng một thông báo khác. Chờ tin đó đăng xong rồi bấm Đăng thông báo lại nhé.';
   if (error?.code === 'ANNOUNCEMENT_EMOJI_NOT_READY') return 'Bộ emoji thông báo đang đồng bộ. Thông báo chưa được gửi; vui lòng thử lại sau ít phút.';
   if (error?.code === 'MARKETING_PAUSED') return 'Kênh đang tạm dừng marketing tự động. Thông báo chưa được gửi; bạn có thể sửa bản nháp hoặc thử đăng lại.';
@@ -137,7 +160,7 @@ export async function handleAnnouncementDraftInteraction(interaction) {
     await privateNotice(interaction, 'Bản xem trước đang cập nhật. Vui lòng thử lại sau giây lát.');
     return true;
   }
-  if (draft.uncertainAt && action !== 'confirm') {
+  if (draft.uncertainAt && (draft.roles.length || action !== 'confirm')) {
     await privateNotice(interaction, 'Kết quả gửi đang chờ xác minh. Kiểm tra kênh trước khi sửa hoặc tạo thông báo khác.');
     return true;
   }
@@ -163,7 +186,23 @@ export async function handleAnnouncementDraftInteraction(interaction) {
     await updateDraftPreview(interaction, draft, { content });
     return true;
   }
+  if (draft.rolePicker && ((action === 'roleselect' && interaction.isRoleSelectMenu?.())
+      || (action === 'clear' && interaction.isButton()))) {
+    const ids = action === 'clear' ? [] : interaction.values;
+    const error = roleSelectionError(interaction, ids);
+    if (error) await privateNotice(interaction, error);
+    else await updateDraftPreview(interaction, draft, { roles: [...ids] });
+    return true;
+  }
   if (action === 'confirm' && interaction.isButton()) {
+    if (TYPED_TAG.test(draft.content)) {
+      await privateNotice(interaction, REMOVE_TAGS);
+      return true;
+    }
+    if (draft.roles.length) {
+      const error = roleSelectionError(interaction, draft.roles);
+      if (error) { await privateNotice(interaction, error); return true; }
+    }
     // Reserve synchronously, but release even when the initial ACK fails.
     draft.publishing = true;
     let phase = 'ack';
@@ -178,9 +217,10 @@ export async function handleAnnouncementDraftInteraction(interaction) {
       if (!draft.content) throw new Error('EMPTY_DRAFT');
       // Publication cannot depend on a second webhook request succeeding.
       const attemptAt = Date.now();
+      if (draft.roles.length) reserveAnnouncementPing(draft);
       try {
         draft.result = await withManualAnnouncementWrite({ rest: interaction.guild?.client?.rest,
-          channelId: draft.channelId, nonce: draft.id },
+          channelId: draft.channelId, nonce: draft.id, guildId: draft.guildId, roleIds: draft.roles },
         () => publishAnnouncement({ guild: interaction.guild, channelId: draft.channelId,
           content: draft.content, image: draft.image, nonce: draft.id,
           onSend: () => { draft.sendStarted = true; } }));
@@ -192,6 +232,7 @@ export async function handleAnnouncementDraftInteraction(interaction) {
           && !(status >= 400 && status < 500 && status !== 408)) {
           draft.uncertainAt ||= attemptAt;
         }
+        if (draft.roles.length && !draft.uncertainAt) releaseUnsentPing(draft);
         throw error;
       }
       phase = 'receipt';
@@ -201,7 +242,8 @@ export async function handleAnnouncementDraftInteraction(interaction) {
         code: error?.code || error?.status || 'REQUEST_FAILED' });
       if (interaction.deferred || interaction.replied) {
         const payload = draft.result ? successPayload(draft) : buildAnnouncementPreview({ ...draft, publishing: false },
-          draft.uncertainAt ? 'Discord chưa xác nhận kết quả. Kiểm tra kênh hoặc thử lại ngay; bot giữ cùng mã gửi để tránh trùng.' : publicationError(error));
+          draft.uncertainAt && draft.roles.length ? 'Discord chưa xác nhận kết quả. Hãy kiểm tra kênh. Bot đã khóa lượt tag để tránh gửi trùng.'
+          : draft.uncertainAt ? 'Discord chưa xác nhận kết quả. Kiểm tra kênh hoặc thử lại ngay; bot giữ cùng mã gửi để tránh trùng.' : publicationError(error));
         await interaction.editReply(payload).catch(() => null);
       }
     } finally { draft.publishing = false; draft.sendStarted = false; }
@@ -212,7 +254,7 @@ export async function handleAnnouncementDraftInteraction(interaction) {
     return true;
   }
   if (['roleselect', 'toggle_everyone', 'toggle_here'].includes(action)) {
-    await privateNotice(interaction, 'Lệnh /thongbao đã tắt tất cả tag.');
+    await privateNotice(interaction, 'Không thể dùng nút tag này. Mở lại /thongbao để xem lựa chọn hiện có.');
   } else {
     await privateNotice(interaction, 'Thao tác thông báo không hợp lệ.');
   }

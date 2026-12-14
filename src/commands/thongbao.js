@@ -3,7 +3,7 @@ import { buildAnnouncementModal, createAnnouncementDraft } from '../services/ann
 
 export const data = new SlashCommandBuilder()
   .setName('thongbao')
-  .setDescription('Gửi thông báo và tag các role tùy chọn.')
+  .setDescription('Xem trước và đăng thông báo. Cenar Store hỗ trợ chọn tối đa 2 vai trò trong một bài.')
   .addAttachmentOption(option => option.setName('anh')
     .setDescription('Ảnh đính kèm thông báo (PNG, JPG, WEBP hoặc GIF).').setRequired(false))
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages);

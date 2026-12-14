@@ -16,6 +16,7 @@ import { publishPriceBoard } from './autoSetupPriceBoardService.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
 import { CORE_UI_EMOJI_SLOTS } from '../config/coreEmojiPack2026.js';
 import { sendWithAnnouncementArtwork } from './announcementArtwork.js';
+import { announcementRolesForSend } from '../utils/manualAnnouncementWrite.js';
 
 const ANNOUNCEMENT_IMAGE_TTL_MS = 10 * 60 * 1000;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
@@ -248,9 +249,13 @@ export async function publishAnnouncement({ guild, channelId, nonce, onSend, req
   }
 
   const send = artwork => {
+    const roles = announcementRolesForSend(guild.client?.rest, guild.id, channelId, nonce);
+    const tags = roles.map(id => `<@&${id}>`).join(' ');
     const payload = buildAnnouncementMessageV2({
       ...messageOptions, guildId: guild.id, image: normalizedImage, requireCustomEmoji, artwork,
+      content: tags ? `${tags}\n\n${messageOptions.content}` : messageOptions.content,
     });
+    payload.allowedMentions.roles = roles;
     if (nonce) {
       payload.nonce = String(nonce);
       payload.enforceNonce = true;

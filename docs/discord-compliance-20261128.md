@@ -8,9 +8,9 @@ Read-only inspection of the latest50 messages in each of five operational/public
 
 ## Concrete changes
 
-### Notification policy from 5 December 2026
+### Notification policy updated 14 December 2026
 
-- Public bot posts are sent without mention notifications. `/thongbao` still requires a private preview and explicit confirmation. It has no role picker. Partner retains its posting quota, and the Partner, Boost and price notice commands publish without pinging.
+- Public bot posts default to silent mentions. In Store 1 only, Cenar Store's `/thongbao` allows a private selection of up to two roles followed by explicit confirmation. Both roles share one guild-wide 24-hour slot persisted in SQLite. Manual everyone/here and raw role or user tags are blocked. Partner retains its posting quota, and the Partner, Boost and price notice commands publish without pinging.
 - For new messages sent directly to an open private ticket, a caller can request one explicit mention of the owner recorded in SQLite. The bot checks channel visibility or private thread membership and permits one attempt per ticket every five minutes while the process is running. If the check fails or the ticket is within the cooldown, the message still goes out without a ping.
 - Edits, implicit reply notifications, interaction messages and webhooks cannot ping through either runtime client. Keep external one-off publications silent as well. This release does not relax the held application's existing restrictions or the automatic marketing pause.
 
