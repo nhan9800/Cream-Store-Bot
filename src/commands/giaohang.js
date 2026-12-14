@@ -1,3 +1,5 @@
+import { deliverInPrivateTicket } from '../services/privateTicketDelivery.js';
+import { getTicketByChannelId } from '../services/ticketService.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { config } from '../config.js';
@@ -38,7 +40,7 @@ function matchesDeliveredReceipt(current, expected) {
 
 export const data = new SlashCommandBuilder()
   .setName('giaohang')
-  .setDescription('Gửi DM giao hàng cho khách. Tự đồng bộ đơn sang hoàn thành nếu đủ điều kiện.')
+  .setDescription('Giao hàng riêng qua DM hoặc nút nhận trong ticket. Hoàn thành sau khi giao thành công.')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .addStringOption((option) => option.setName('ma_don').setDescription('Mã đơn hàng, ví dụ CN_123456').setRequired(true))
   .addStringOption((option) => option.setName('gmail').setDescription('Gmail giao cho khách, nếu đơn cần tài khoản').setRequired(false))
@@ -95,6 +97,10 @@ export async function execute(interaction) {
     }
   }
 
+  if (order.fulfillment_mode === 'SUPPLIER') {
+    await interaction.editReply({ content: 'Đơn AutoBuy dùng luồng giao hàng riêng. Vào Quản lý AutoBuy để đối soát, không giao lại bằng tay.', ephemeral: true });
+    return;
+  }
   if (trackedSubscriptionService && (!credentialEmail?.trim() || !credentialPassword?.trim())) {
     await interaction.editReply({
       content: `${E('status_warn')} Đơn **${order.product_name}** cần nhập đủ \`gmail\` và \`mat_khau\` để tạo bản ghi gia hạn trên website.`,
@@ -112,25 +118,16 @@ export async function execute(interaction) {
     return;
   }
 
-  if (isDiscordDirectMessagePaused(interaction.client)) {
-    await interaction.editReply({
-      content: `${E('status_warn')} DM giao hàng của ứng dụng đang tạm dừng. Tiếp tục hỗ trợ khách trong ticket riêng của đơn.`,
-      ephemeral: true, allowedMentions: { parse: [] },
-    });
-    return;
-  }
+  const paused = isDiscordDirectMessagePaused(interaction.client);
   const customer = await interaction.client.users.fetch(order.customer_id).catch(() => null);
   if (!customer) {
     await interaction.editReply({ content: `${E('status_warn')} Không fetch được tài khoản khách hàng.`, ephemeral: true });
     return;
   }
 
-  const dmChannel = await customer.createDM().catch(() => null);
-  if (!dmChannel) {
-    await interaction.editReply({ content: `${E('status_warn')} Không mở được DM với khách. Hãy yêu cầu khách bật tin nhắn riêng rồi chạy lại lệnh.`, ephemeral: true });
-    return;
-  }
-
+  const dm = paused ? null : await customer.createDM().catch(() => null);
+  const privateMode = !dm;
+  const dmChannel = dm ?? { id: order.ticket_channel_id };
   const shouldShowClaimButton = Boolean(credentialEmail && credentialPassword) && !sendDirect;
   // DM setup is remote I/O: payment, ownership or cancellation may have changed.
   const preparedOrder = getOrderByCode(order.order_code);
@@ -146,7 +143,7 @@ export async function execute(interaction) {
   order = preparedOrder;
   const completedDuringDelivery = order.status !== 'COMPLETED';
   let dmMessage = null;
-  const persist = (messageId = null) => saveDelivery(order.order_code, interaction.user.id, credentialEmail, credentialPassword, credentialProfile, credentialPin, deliveryLoginUrl, claimNotes, dmChannel.id, messageId);
+  const persist = (messageId = null) => saveDelivery(order.order_code, interaction.user.id, credentialEmail, credentialPassword, credentialProfile, credentialPin, deliveryLoginUrl, claimNotes, privateMode ? null : dmChannel.id, privateMode ? null : messageId);
   // Build the DM in memory. A rejected send must not record a delivery or expose
   // the credentials on the website before the customer has received anything.
   let storedOrder = { ...order,
@@ -156,7 +153,32 @@ export async function execute(interaction) {
     credential_pin: credentialPin != null ? encrypt(credentialPin) : null,
     delivery_login_url: deliveryLoginUrl, claim_notes: claimNotes };
 
-  if (Boolean(credentialEmail && credentialPassword) && sendDirect) {
+  if (privateMode) {
+    const current = () => {
+      const fresh = getOrderByCode(orderCode);
+      return fresh && fresh.guild_id === order.guild_id && fresh.customer_id === order.customer_id
+        && fresh.ticket_channel_id === order.ticket_channel_id && fresh.ticket_id === order.ticket_id
+        && fresh.fulfillment_mode !== 'SUPPLIER' && (fresh.total_amount <= 0 || fresh.payment_status === 'PAID')
+        && DELIVERY_SNAPSHOT_FIELDS.every(key => fresh[key] === order[key]);
+    };
+    dmMessage = await deliverInPrivateTicket({ interaction, order, current, getTicket: getTicketByChannelId,
+      canShip: async () => {
+        const staff = await interaction.guild.members.fetch({ user: interaction.user.id, force: true }).catch(() => null);
+        const cfg = getGuildConfig(interaction.guildId);
+        return staff && assertStaffCapability(staff, cfg, 'SHIP') ? cfg : null;
+      },
+      payload: () => {
+        if (credentialEmail && credentialPassword) return { embeds: buildDeliveryCredentialEmbeds(storedOrder),
+          components: buildDeliveryLoginComponents(storedOrder) };
+        const { container, flags } = buildDeliveryNoticeV2(storedOrder);
+        return { components: [container], flags };
+      },
+    }).catch(() => null);
+    if (!dmMessage?.id) {
+      await interaction.editReply({ content: 'Chưa xác nhận khách nhận hàng. Kiểm tra ticket riêng, quyền và trạng thái đơn trước khi thử lại. Đơn chưa thay đổi.' });
+      return;
+    }
+  } else if (Boolean(credentialEmail && credentialPassword) && sendDirect) {
     dmMessage = await dmChannel.send({ embeds: buildDeliveryCredentialEmbeds(storedOrder), components: buildDeliveryLoginComponents(storedOrder) }).catch(() => null);
     if (!dmMessage) {
       await interaction.editReply({ content: `${E('status_warn')} Không gửi được DM giao hàng cho khách hàng.`, ephemeral: true });
@@ -204,11 +226,11 @@ export async function execute(interaction) {
         : saved };
     }).immediate();
   } catch {
-    await interaction.editReply({ content: `${E('status_warn')} DM đã gửi nhưng lưu xác nhận giao hàng chưa thành công. Quản trị cần đối soát trước khi giao lại. Mã DM: ${dmMessage.id}.`, ephemeral: true });
+    await interaction.editReply({ content: `${E('status_warn')} Tin giao hàng đã gửi riêng nhưng lưu xác nhận giao hàng chưa thành công. Quản trị cần đối soát trước khi giao lại. Mã tin: ${dmMessage.id}.`, ephemeral: true });
     return;
   }
   if (finalized.changed) {
-    await interaction.editReply({ content: `${E('status_warn')} DM đã gửi nhưng đơn vừa thay đổi. Bot giữ nguyên trạng thái đơn và dừng hoàn thành/gia hạn; quản trị cần đối soát trước khi giao lại. Mã DM: ${dmMessage.id}.`, ephemeral: true });
+    await interaction.editReply({ content: `${E('status_warn')} Tin giao hàng đã gửi riêng nhưng đơn vừa thay đổi. Bot giữ nguyên trạng thái đơn và dừng hoàn thành/gia hạn; quản trị cần đối soát trước khi giao lại. Mã tin: ${dmMessage.id}.`, ephemeral: true });
     return;
   }
   storedOrder = finalized.storedOrder;
@@ -232,11 +254,11 @@ export async function execute(interaction) {
   // Never rebuild the original customer's DM from a different delivery row.
   storedOrder = getOrderByCode(order.order_code);
   if (!matchesDeliveredReceipt(storedOrder, order)) {
-    await interaction.editReply({ content: `${E('status_warn')} DM đã gửi nhưng thông tin đơn/giao hàng vừa thay đổi. Bot dừng sửa DM, đồng bộ gia hạn/Hub và thông báo hoàn thành; quản trị cần đối soát. Mã DM: ${dmMessage.id}.`, ephemeral: true });
+    await interaction.editReply({ content: `${E('status_warn')} Tin giao hàng đã gửi riêng nhưng thông tin đơn/giao hàng vừa thay đổi. Bot dừng sửa DM, đồng bộ gia hạn/Hub và thông báo hoàn thành; quản trị cần đối soát. Mã tin: ${dmMessage.id}.`, ephemeral: true });
     return;
   }
   // Completion starts the service duration; refresh the same receipt with that expiry.
-  if (completedDuringDelivery && storedOrder.expiry_at && dmMessage?.edit) {
+  if (!privateMode && completedDuringDelivery && storedOrder.expiry_at && dmMessage?.edit) {
     const payload = Boolean(credentialEmail && credentialPassword) && sendDirect
       ? { embeds: buildDeliveryCredentialEmbeds(storedOrder), components: buildDeliveryLoginComponents(storedOrder) }
       : (() => {
@@ -246,7 +268,7 @@ export async function execute(interaction) {
     await dmMessage.edit(payload).catch(() => null);
   }
   if (!matchesDeliveredReceipt(getOrderByCode(order.order_code), order)) {
-    await interaction.editReply({ content: `${E('status_warn')} DM đã gửi nhưng thông tin đơn/giao hàng vừa thay đổi. Bot dừng đồng bộ gia hạn/Hub và thông báo hoàn thành; quản trị cần đối soát. Mã DM: ${dmMessage.id}.`, ephemeral: true });
+    await interaction.editReply({ content: `${E('status_warn')} Tin giao hàng đã gửi riêng nhưng thông tin đơn/giao hàng vừa thay đổi. Bot dừng đồng bộ gia hạn/Hub và thông báo hoàn thành; quản trị cần đối soát. Mã tin: ${dmMessage.id}.`, ephemeral: true });
     return;
   }
 
@@ -275,7 +297,7 @@ export async function execute(interaction) {
     }
   }
   if (subscriptionGuardFailed) {
-    await interaction.editReply({ content: `${E('status_warn')} DM đã gửi nhưng đơn vừa dừng xử lý hoặc thay đổi. Bot dừng đồng bộ gia hạn/Hub và thông báo hoàn thành; quản trị cần đối soát. Mã DM: ${dmMessage.id}.`, ephemeral: true });
+    await interaction.editReply({ content: `${E('status_warn')} Tin giao hàng đã gửi riêng nhưng đơn vừa dừng xử lý hoặc thay đổi. Bot dừng đồng bộ gia hạn/Hub và thông báo hoàn thành; quản trị cần đối soát. Mã tin: ${dmMessage.id}.`, ephemeral: true });
     return;
   }
 
@@ -297,7 +319,7 @@ export async function execute(interaction) {
   if (ticketChannel?.isTextBased()) await ticketChannel.send(buildDeliveryLogText(order)).catch(() => null);
 
   await applyCustomerRoles(interaction.guild, order.customer_id);
-  await emitStaffLog(interaction.client, { guildId: interaction.guildId, actorId: interaction.user.id, targetId: order.customer_id, action: 'DELIVERY_SENT', detail: sendDirect ? 'Gửi trực tiếp qua DM' : 'Gửi DM với nút nhận Gmail', relatedOrderCode: order.order_code });
+  await emitStaffLog(interaction.client, { guildId: interaction.guildId, actorId: interaction.user.id, targetId: order.customer_id, action: 'DELIVERY_SENT', detail: privateMode ? 'Khách nhận riêng trong ticket' : sendDirect ? 'Gửi trực tiếp qua DM' : 'Gửi DM với nút nhận Gmail', relatedOrderCode: order.order_code });
 
   // Luôn gửi bảng Feedback 5 sao vào ticket sau khi giao hàng (dù trước đó đã hoàn thành hay chưa)
   await sendCompletedTicketFlow({ guild: interaction.guild, order, actorId: interaction.user.id, supportId: interaction.user.id });
@@ -305,10 +327,10 @@ export async function execute(interaction) {
   const subscriptionStatus = subscriptionRecord
     ? `\n${E('cenar_verified')} Đã đồng bộ **${trackedSubscriptionService}** lên website · Subscription ID **${subscriptionRecord.id}**.`
     : subscriptionSyncError
-      ? `\n${E('status_warn')} DM đã gửi nhưng đồng bộ website lỗi: ${subscriptionSyncError.message}`
+      ? `\n${E('status_warn')} Tin giao hàng đã gửi riêng nhưng đồng bộ website lỗi: ${subscriptionSyncError.message}`
       : '';
   await interaction.editReply({
-    content: `${E('status_check')} Đã gửi DM giao hàng cho khách của đơn ${order.order_code} và đồng bộ trạng thái hoàn thành.${subscriptionStatus}`,
+    content: `${E('status_check')} Đã giao hàng riêng cho khách của đơn ${order.order_code} và đồng bộ trạng thái hoàn thành.${subscriptionStatus}`,
     ephemeral: true,
   });
 }

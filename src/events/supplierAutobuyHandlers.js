@@ -112,7 +112,7 @@ function validPrivateOrigin(interaction, scope, owner, modal) {
 }
 
 function validArguments(action, args) {
-  if (action === 'ops') return args.length === 2 && ['1', '7'].includes(args[0]) && INTEGER.test(args[1]);
+  if (action === 'ops') return args.length === 2 && ['1', '7', 'review'].includes(args[0]) && INTEGER.test(args[1]);
   if (['orders','find','findmodal','lookup','lookupmodal','filter'].includes(action)) return args.length === 0;
   if (action === 'history') return args.length === 2 && isOrderFilter(args[0]) && INTEGER.test(args[1]);
   if (action === 'result') return args.length === 2 && QUOTE_ID.test(args[0]) && INTEGER.test(args[1]);
@@ -347,7 +347,7 @@ export function createSupplierAutobuyInteractionHandler(dependencies = {}) {
           payload = presentation.buildSupplierNoticeView({ title: 'Quyền quản lý', customerId: owner,
             text: 'Chỉ quản lý máy chủ mới xem được báo cáo AutoBuy.', warning: true });
         } else {
-          const report = await deps.getOperations({ guildId: interaction.guildId, days: Number(args[0]), page: Number(args[1]) });
+          const report = await deps.getOperations({ guildId: interaction.guildId, ...(args[0] === 'review' ? { exceptions: true } : { days: Number(args[0]) }), page: Number(args[1]) });
           payload = presentation.buildSupplierOperationsView({ report, customerId: owner });
         }
       } else if (publicAction && (snapshot?.purchasesEnabled !== true || action === 'status')) {

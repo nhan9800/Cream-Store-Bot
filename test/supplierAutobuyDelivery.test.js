@@ -37,7 +37,7 @@ function fixture(databasePath = ':memory:') {
       input.productName, null, 1, CHANNEL, LOG, 1, input.totalAmount, 0, 'UNPAID', 'PENDING_PAYMENT', 'LEGACY', new Date(time).toISOString(), null);
     return readOrder('CN_100001');
   };
-  const settings = { db: database, now: () => time, enabled: () => true, getQuote: async (productKey, quantity) => ({ productKey, quantity,
+  const settings = { db: database, verifyPayment: () => true, now: () => time, enabled: () => true, getQuote: async (productKey, quantity) => ({ productKey, quantity,
     productName: 'Synthetic subscription', unitPriceVnd: 72000, totalPriceVnd: 72000, unitCostVnd: 42000, maxUnitCostVnd: 42000,
     durationMonths: 1, termsFingerprint: createHash('sha256').update('synthetic').digest('hex'),
     createdAt: new Date(time).toISOString(), expiresAt: new Date(time + 60000).toISOString(), termText: '1 month', warrantyText: 'Synthetic terms', accountForm: 'Cấp tài khoản nguồn' }),

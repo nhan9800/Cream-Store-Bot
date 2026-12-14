@@ -58,6 +58,42 @@ afterAll(() => {
 });
 
 describe('manual delivery fences around Discord I/O', () => {
+  it.each(['received','cancelled','changed access','expired'])('uses a buyer-only receipt when DMs are paused (%s)', async scenario => {
+    const { interaction, code, send } = fixture();
+    const customer = await interaction.client.users.fetch();
+    interaction.client.user = { id: '1382729296724099132' };
+    interaction.id = 'test-private';
+    interaction.guild.roles = { everyone: { id: interaction.guildId } };
+    const receive = vi.fn(async () => ({ id: 'private-test-receipt' }));
+    let restricted = true;
+    const invitation = { id: 'invite', edit: vi.fn(async () => {}), awaitMessageComponent: async ({ filter }) => {
+      const click = { customId: 'private-delivery-test-private', user: customer, guildId: interaction.guildId,
+        channelId: interaction.channelId, message: { id: 'invite' }, deferReply: vi.fn(async () => {}), editReply: receive };
+      expect(filter({ ...click, user: { id: 'other' } })).toBe(false);
+      expect(filter({ ...click, channelId: 'other-channel' })).toBe(false);
+      expect(filter(click)).toBe(true);
+      if (scenario === 'expired') throw new Error('timeout');
+      if (scenario === 'changed access') restricted = false;
+      if (scenario === 'cancelled') db.prepare("UPDATE orders SET status='CANCELLED' WHERE order_code=?").run(code);
+      return click;
+    } };
+    const channel = { type: 0, guildId: interaction.guildId, isTextBased: () => true,
+      permissionsFor: member => ({ has: () => !restricted || member !== interaction.guild.roles.everyone }),
+      permissionOverwrites: { cache: new Map([[customer.id, { id: customer.id, allow: { has: () => true } }]]) },
+      send: vi.fn(async () => invitation) };
+    interaction.guild.channels.fetch.mockResolvedValue(channel);
+    await execute(interaction);
+    expect(send).not.toHaveBeenCalled();
+    expect(customer.createDM).not.toHaveBeenCalled();
+    expect(channel.send).toHaveBeenCalled();
+    expect(JSON.stringify(channel.send.mock.calls)).not.toMatch(/synthetic-password|synthetic@example/);
+    const delivered = scenario === 'received';
+    expect(JSON.stringify(receive.mock.calls).includes('synthetic-password')).toBe(delivered);
+    expect(getOrderByCode(code).status === 'COMPLETED').toBe(delivered);
+    expect(Boolean(getOrderByCode(code).credential_password)).toBe(delivered);
+    expect(getOrderByCode(code).delivery_dm_message_id).toBeFalsy();
+  });
+
   it('does not send credentials or resurrect an order cancelled during DM setup', async () => {
     const f = fixture({ onCreateDm: code => db.prepare("UPDATE orders SET status = 'CANCELLED' WHERE order_code = ?").run(code) });
     await execute(f.interaction);

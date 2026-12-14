@@ -1,3 +1,4 @@
+import { isDiscordDirectMessagePaused } from '../services/discordSafetyService.js';
 // ═══════════════════════════════════════════════════════════════════
 // boostHandlers.js — Nhóm xử lý Discord Boost Server (tách từ interactionCreate.js).
 // Nằm CÙNG thư mục src/events/ để mọi đường dẫn '../services', '../utils' giữ nguyên.
@@ -162,7 +163,7 @@ export async function handleBoostBuyModal(interaction, packageKey = null, expect
   // Cập nhật panel
   refreshBoostPanel(interaction.client, interaction.guildId).catch(() => null);
 
-  if (paymentPayload) {
+  if (paymentPayload && !isDiscordDirectMessagePaused(interaction.client)) {
     try {
       const dmChannel = await interaction.user.createDM();
       await sendBoostPaymentDM(dmChannel, getBoostOrderByCode(order.order_code), interaction.guildId);
@@ -363,7 +364,7 @@ export async function handleBoostPaymentButton(interaction, code) {
   try {
     const payload = await createBoostPaymentPayload(order, order.guild_id);
     await interaction.editReply(payload);
-    if (order.customer_id === interaction.user.id) {
+    if (order.customer_id === interaction.user.id && !isDiscordDirectMessagePaused(interaction.client)) {
       const dmChannel = await interaction.user.createDM().catch(() => null);
       if (dmChannel) await sendBoostPaymentDM(dmChannel, getBoostOrderByCode(code), order.guild_id).catch(() => null);
     }
@@ -470,7 +471,7 @@ export async function handleBoostManageModal(interaction, code) {
 
   await sendBoostLog(interaction.client, order.guild_id, updated, 'Staff cập nhật trạng thái live', interaction.user.id).catch(() => null);
   refreshBoostPanel(interaction.client, order.guild_id).catch(() => null);
-  try {
+  if (!isDiscordDirectMessagePaused(interaction.client)) try {
     const customer = await interaction.client.users.fetch(order.customer_id);
     const customerPayload = buildBoostLiveStatusPayload(updated, order.guild_id);
     await customer.send({ components: [customerPayload.components[0]], flags: MessageFlags.IsComponentsV2 });
@@ -605,7 +606,7 @@ export async function handleBoostCancelModal(interaction, code) {
   });
 
   // DM khách — Components V2 + emoji custom
-  try {
+  if (!isDiscordDirectMessagePaused(interaction.client)) try {
     const customer = await interaction.client.users.fetch(order.customer_id);
     const cancelledByStaff = isStaff && order.customer_id !== interaction.user.id;
     const { buildBoostOrderDetailPayload } = await import('../services/boostServerService.js');
@@ -669,7 +670,7 @@ export async function handleBoostCompleteButton(interaction, code) {
   });
 
   // DM khách thông báo hoàn thành — Components V2 + emoji custom
-  try {
+  if (!isDiscordDirectMessagePaused(interaction.client)) try {
     const customer = await interaction.client.users.fetch(order.customer_id);
     const { buildBoostOrderDetailPayload } = await import('../services/boostServerService.js');
     await customer.send(buildBoostOrderDetailPayload(updated, false, {
@@ -768,7 +769,7 @@ export async function handleBoostActivateModal(interaction, code) {
   });
 
   // DM khách — Components V2 + emoji custom
-  try {
+  if (!isDiscordDirectMessagePaused(interaction.client)) try {
     const customer = await interaction.client.users.fetch(order.customer_id);
     const { buildBoostOrderDetailPayload } = await import('../services/boostServerService.js');
     await customer.send(buildBoostOrderDetailPayload(updated, false, {

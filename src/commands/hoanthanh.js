@@ -27,7 +27,7 @@ export async function execute(interaction) {
 
   const orderCode = interaction.options.getString('ma_don', true).trim().toUpperCase();
   const currentOrder = getOrderByCode(orderCode);
-  if (!currentOrder) {
+  if (!currentOrder || currentOrder.guild_id !== interaction.guildId) {
     // Gợi ý mã đơn mới nhất gắn với ticket hiện tại (nếu staff đứng trong ticket)
     const latest = getLatestOrderByTicketChannel(interaction.channelId);
     const hint = latest
@@ -37,6 +37,10 @@ export async function execute(interaction) {
     return;
   }
 
+  if (currentOrder.fulfillment_mode === 'SUPPLIER') {
+    await interaction.editReply({ content: 'Đơn AutoBuy dùng luồng giao hàng riêng. Vào Quản lý AutoBuy để đối soát, không giao lại bằng tay.', ephemeral: true });
+    return;
+  }
   if (currentOrder.total_amount > 0 && currentOrder.payment_status !== 'PAID') {
     await interaction.editReply({ content: `${E('status_warn')} Đơn này chưa thanh toán xong.`, ephemeral: true });
     return;

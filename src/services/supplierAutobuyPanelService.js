@@ -211,6 +211,18 @@ export function buildSupplierOperationsView({ report, customerId }) {
   requireOwner(customerId);
   const E = createEmojiResolver(STORE_ONE_GUILD_ID);
   const { sources, queue, days, page, pages, count } = report;
+  if (report.exceptions) {
+    const card = containerWithTitle(`## ${E('icon_doc')} Đối soát AutoBuy · ${count} đơn`, [
+      `Trang ${page + 1}/${pages} · Chỉ xem, không tự mua lại hoặc giao lại.`,
+      ...queue.map(item => `**${item.code}** · ${item.orderState} · ${item.payment} · ${item.delivery || 'Thiếu dữ liệu nguồn'}${item.missingReceipt ? ' · Thiếu chứng từ' : ''}`),
+      count ? 'Kiểm tra giao dịch gốc, mã mua ở nguồn và biên nhận trước khi xử lý.' : 'Không thấy đơn lệch trạng thái.',
+    ].join('\n'), count ? 0xe8b977 : 0x41b899);
+    const controls = [button(`supplier-autobuy:ops:${customerId}:1:0`, 'Tổng quan', 'icon_chart')];
+    const move = (p, label, icon) => button(`supplier-autobuy:ops:${customerId}:review:${p}`, label, icon);
+    if (page > 0) controls.push(move(page - 1, 'Trang trước', 'icon_prev'));
+    if (page + 1 < pages) controls.push(move(page + 1, 'Trang sau', 'icon_next'));
+    return privatePayload([card, row(...controls)]);
+  }
   const total = key => sources.reduce((n, s) => n + s[key], 0);
   const warning = !report.workerRunning || report.monitor !== 'READY' || total('overdue') ||
     sources.some(s => s.catalog?.pricingStatus !== 'READY' || !s.catalog?.enabled);
@@ -248,7 +260,7 @@ export function buildSupplierOperationsView({ report, customerId }) {
     go(days, page, 'Làm mới', 'icon_refresh')];
   if (page > 0) controls.push(go(days, page - 1, 'Trang trước', 'icon_prev'));
   if (page + 1 < pages) controls.push(go(days, page + 1, 'Trang sau', 'icon_next'));
-  controls.push(button(`supplier-autobuy:page:${customerId}:0:0`, 'Danh mục', 'icon_cart'));
+  controls.push(go('review', 0, 'Đối soát', 'panel_order'));
   return privatePayload([card, row(...controls)]);
 }
 

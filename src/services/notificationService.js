@@ -444,7 +444,7 @@ export async function deliverTranscript({ guild, ticket, transcriptResult, close
     }
   }
 
-  if (!config.sendTranscriptToCustomer) return { delivered: true, customerSent: false, transcriptUrl };
+  if (!config.sendTranscriptToCustomer || isDiscordDirectMessagePaused(guild.client)) return { delivered: true, customerSent: false, transcriptUrl };
 
   const customer = await guild.client.users.fetch(ticket.customer_id).catch(() => null);
   if (!customer) return { delivered: true, customerSent: false, transcriptUrl };
@@ -460,7 +460,7 @@ export async function deliverTranscript({ guild, ticket, transcriptResult, close
 }
 
 export async function sendOrderCancelledFlow({ guild, order, reason = null }) {
-  if (!guild || !order?.customer_id) return { dmSent: false };
+  if (!guild || !order?.customer_id || isDiscordDirectMessagePaused(guild.client)) return { dmSent: false };
   const customer = await guild.client.users.fetch(order.customer_id).catch(() => null);
   if (!customer) return { dmSent: false };
   const dmMessage = await customer.send(

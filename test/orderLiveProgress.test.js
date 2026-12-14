@@ -39,13 +39,19 @@ function fixture(paid = true) {
 const change = (order, extra = {}) => ({ orderCode: order.order_code, guildId: guild, actorId: 'admin-progress',
   stage: 'PREPARING', note: 'Đang kiểm tra gói của bạn.', requestId: `request_${order.order_code}`, expectedVersion: 0, ...extra });
 
-async function manage(order, action, { amount = null, guildId = guild, manager = true } = {}) {
+async function manage(order, action, { amount = null, guildId = guild, manager = true, confirm = false } = {}) {
   const interaction = {
-    guildId, user: { id: 'admin-progress' }, deferReply: vi.fn(), editReply: vi.fn(),
+    guildId, id: 'test-confirm', user: { id: 'admin-progress' }, deferReply: vi.fn(),
+    editReply: vi.fn().mockResolvedValue({ awaitMessageComponent: async ({ filter }) => {
+      const click = { user: { id: 'admin-progress' }, customId: 'reversal-test-confirm', deferUpdate: vi.fn() };
+      expect(filter({ ...click, user: { id: 'other' } })).toBe(false);
+      expect(filter(click)).toBe(true);
+      return click;
+    } }),
     guild: { members: { fetch: vi.fn().mockResolvedValue({ permissions: { has: () => manager } }) },
       channels: { fetch: vi.fn().mockResolvedValue(null) } },
     client: { users: { fetch: vi.fn() } },
-    options: { getString: key => ({ ma_don: order.order_code, hanh_dong: action })[key] || null,
+    options: { getString: key => ({ ma_don: order.order_code, hanh_dong: action, ly_do: confirm ? "Nhập nhầm" : null })[key] || null,
       getInteger: () => amount },
   };
   await manageOrder(interaction);
@@ -225,7 +231,10 @@ describe('Discord paid-order refund', () => {
     const refunded = fixture();
     await manage(refunded, 'REFUND_PENDING');
     await manage(refunded, 'REFUNDED', { amount: 100_000 });
-    const reopened = await manage(refunded, 'PAID');
+    expect(await manage(refunded, 'CANCELLED')).toContain('Chỉ đóng ticket');
+    expect(await manage(refunded, 'PAID')).toContain('100.000');
+    expect(getOrderByCode(refunded.order_code).status).toBe('REFUNDED');
+    const reopened = await manage(refunded, 'PAID', { confirm: true });
     expect(reopened).toContain('Đang xử lý');
     expect(reopened).toContain('hoàn tiền');
     const timeline = getOrderTimeline(db, refunded.order_code).map(row => [row.old_status, row.new_status, row.actor]);
@@ -234,6 +243,8 @@ describe('Discord paid-order refund', () => {
     const supplier = fixture();
     db.prepare("UPDATE orders SET fulfillment_mode='SUPPLIER' WHERE order_code=?").run(supplier.order_code);
     expect(await manage(supplier, 'CANCELLED')).toContain('AutoBuy');
+    for (const action of ['PAID', 'COMPLETED']) expect(await manage(supplier, action)).toContain('Đối soát');
+    expect(getOrderByCode(supplier.order_code).status).toBe('PROCESSING');
     db.prepare("INSERT INTO order_fulfillments (order_code, status, retry_at, lease_until, updated_at) VALUES (?, 'SENDING', ?, ?, ?)")
       .run(held.order_code, new Date().toISOString(), new Date(Date.now() + 60_000).toISOString(), new Date().toISOString());
     expect(await manage(held, 'CANCELLED')).toContain('đang giao hàng');

@@ -529,8 +529,9 @@ export function buildCloseConfirmEmbed(ticketCode, reason = null, guildId = null
       '',
       `${warnRaw} **Sau khi xác nhận:**`.trim(),
       '> - Ticket bị khóa, **chỉ Admin** mới chat được',
-      '> - Channel sẽ **tự xóa sau 2 phút**',
-      '> - Transcript sẽ được lưu và gửi cho khách',
+      '> - **Chỉ đóng ticket** giữ nguyên trạng thái đơn và thanh toán.',
+      '> - **Đóng và xử lý đơn** có thể hủy đơn chưa trả hoặc kết thúc bảo hành đang mở.',
+      '> - Kênh sẽ bị xóa khi đã lưu được lịch sử trò chuyện.',
     ].filter(Boolean).join('\n'))
     .setTimestamp();
 }
@@ -542,7 +543,7 @@ export function buildCloseConfirmComponents(ticketId, guildId = null) {
 
   const confirmBtn = new ButtonBuilder()
     .setCustomId(`ticket:close:confirm:${ticketId}`)
-    .setLabel('Xác Nhận Đóng')
+    .setLabel('Đóng và xử lý đơn')
     .setStyle(ButtonStyle.Danger);
   if (confirmEmoji) confirmBtn.setEmoji(confirmEmoji);
 
@@ -552,7 +553,11 @@ export function buildCloseConfirmComponents(ticketId, guildId = null) {
     .setStyle(ButtonStyle.Secondary);
   if (cancelEmoji) cancelBtn.setEmoji(cancelEmoji);
 
-  return [new ActionRowBuilder().addComponents(confirmBtn, cancelBtn)];
+  const only = new ButtonBuilder().setCustomId(`ticket:close:only:${ticketId}`)
+    .setLabel('Chỉ đóng ticket').setStyle(ButtonStyle.Secondary);
+  const icon = ec(em, 'icon_lock');
+  if (icon) only.setEmoji(icon);
+  return [new ActionRowBuilder().addComponents(only, confirmBtn, cancelBtn)];
 }
 
 // ═══════════════════════════════════════════════

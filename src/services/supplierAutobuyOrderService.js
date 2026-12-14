@@ -1,3 +1,4 @@
+import { hasSupplierPayment } from './supplierPaymentEvidence.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { isOrderFilter } from '../utils/supplierAutobuyFinder.js';
@@ -68,7 +69,7 @@ function safeOrder(order, intent) {
 
 /** Durable state is isolated from account-stock delivery and from the old supplier. */
 export function createSupplierAutobuyOrderService({
-  db, getQuote, createOrder, markOrderCompleted, saveDelivery = () => {}, encrypt, decrypt,
+  db, getQuote, createOrder, markOrderCompleted, verifyPayment = hasSupplierPayment, saveDelivery = () => {}, encrypt, decrypt,
   providerFactory = createDopermindClient, enabled = () => false, customerBlocked = () => false,
   sendDelivery = sendSupplierDeliveryDm, now = Date.now, id = randomUUID,
   notifyCompletion = async () => {}, monitor = null, legacyCdkDeliveryMode = () => null,
@@ -158,7 +159,7 @@ export function createSupplierAutobuyOrderService({
     return Boolean(intent) && order?.guild_id === STORE_ONE_GUILD_ID && order.guild_id === intent.guild_id && order.customer_id === intent.customer_id
       && order.fulfillment_mode === 'SUPPLIER' && order.payment_status === 'PAID' && ['PROCESSING', 'COMPLETED'].includes(order.status)
       && integer(order.amount_paid, 1) && order.amount_paid >= intent.sale_amount && order.total_amount === intent.sale_amount
-      && order.quantity === intent.quantity && !customerBlocked(order.guild_id, order.customer_id)
+      && verifyPayment(db, order) && order.quantity === intent.quantity && !customerBlocked(order.guild_id, order.customer_id)
       && (!hasWalletLedger || !db.prepare("SELECT 1 FROM wallet_transactions WHERE guild_id=? AND customer_id=? AND related_code=? AND amount>0 AND type IN ('REFUND','ORDER_REFUND','REFUND_ORDER') LIMIT 1")
         .get(order.guild_id, order.customer_id, order.order_code));
   }

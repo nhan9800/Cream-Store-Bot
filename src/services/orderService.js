@@ -1,3 +1,4 @@
+import { hasSupplierPayment } from './supplierPaymentEvidence.js';
 import { db, nowIso } from '../database/db.js';
 import { addHours } from '../utils/time.js';
 import { bookingPayosCode } from '../utils/bookingPayos.js';
@@ -22,7 +23,7 @@ import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { getBookingInvoiceForOrder, isBookingPayOSReceipt } from './bookingLedgerService.js';
 import { getStoredPayOSReceivedAmount } from '../utils/payosReceipt.js';
 import { PaidOrderRefundError, recordPaidOrderRefund, REFUND_HOLD_MESSAGE } from './paidOrderRefundService.js';
-import { voidRefundLedgerRow } from './refundLedgerService.js';
+import { getActiveRefund, voidRefundLedgerRow } from './refundLedgerService.js';
 import { hasPriorNitroPurchase, isNitroRenewalProduct, NITRO_RENEWAL_NOT_ELIGIBLE } from '../config/nitroPricing202611.js';
 
 function createOrderStmt() {
@@ -205,6 +206,14 @@ export function markOrderCompleted(orderCode, completedById, timeoutHours = conf
   if (['CANCELLED', 'REFUNDED', 'FAILED'].includes(order.status) || ['CANCELLED', 'REFUNDED'].includes(order.payment_status)) {
     throw Object.assign(new Error('Đơn đã dừng xử lý nên không thể hoàn thành.'), { code: 'ORDER_NOT_COMPLETABLE' });
   }
+  if (order.fulfillment_mode === 'SUPPLIER') {
+    const delivered = db.prepare(`SELECT 1 FROM supplier_autobuy_intents WHERE order_code=? AND guild_id=?
+      AND customer_id=? AND status='DELIVERED' AND delivered_at IS NOT NULL AND sale_amount=? AND quantity=?`)
+      .get(orderCode, order.guild_id, order.customer_id, order.total_amount, order.quantity);
+    if (!delivered || !hasSupplierPayment(db, order)) {
+      throw new OrderPaymentError('SUPPLIER_DELIVERY_REQUIRED', 'AutoBuy chỉ hoàn thành sau khi đối soát thanh toán và giao hàng thành công.');
+    }
+  }
   const expected = expectedOrder || order;
   const completedAt = nowIso(); const dueAt = addHours(new Date(completedAt), timeoutHours).toISOString();
   const completed = completeOrderStmt().run(completedAt, completedById, completedAt, completedAt, dueAt, completedAt, orderCode,
@@ -354,6 +363,9 @@ export function markOrderPaid(orderCode,{amountPaid,transactionId,transactionCon
   if(!order) return null;
 
   const amount = validateOrderPaymentAmount(order, amountPaid);
+  if (order.fulfillment_mode === 'SUPPLIER' && !hasSupplierPayment(db, {
+    ...order, payment_status: 'PAID', paid_transaction_id: transactionId, amount_paid: amount,
+  })) throw new OrderPaymentError('SUPPLIER_PAYMENT_REQUIRED', 'AutoBuy cần chứng từ PayOS hoặc giao dịch ví khớp đơn. Không xác nhận thủ công.');
 
   // Record a late receipt without reactivating a cancelled order automatically.
   if (order.status === 'CANCELLED') {
@@ -478,10 +490,23 @@ function afterManagerChange(order, updated) {
  * record, the manager's confirmation is stored as a MANUAL payment. With
  * complete, the reopened order is completed in the same transaction.
  */
-export function reopenOrderForManager({ orderCode, guildId, actorId, markPaid = false, complete = false }) {
+export function previewRefundReversal(order) {
+  const row = getActiveRefund(db, order.order_code);
+  return { code: order.order_code, updatedAt: order.updated_at, customer: order.customer_id,
+    total: order.total_amount, refundId: row?.id ?? null, amount: row?.refund_amount ?? null };
+}
+
+export function reopenOrderForManager({ orderCode, guildId, actorId, markPaid = false, complete = false, reversal = null }) {
   const result = db.transaction(() => {
     const order = getOrderByCode(orderCode);
     assertManagerCanChange(order, guildId);
+    if (order.status === 'REFUNDED' || reversal) {
+      if (order.status !== 'REFUNDED' || !reversal?.reason?.trim() || reversal.actorId !== actorId
+          || reversal.complete !== complete || reversal.markPaid !== markPaid
+          || JSON.stringify(reversal.snapshot) !== JSON.stringify(previewRefundReversal(order))) {
+        throw new OrderPaymentError('REFUND_CONFIRM_REQUIRED', 'Cần xem lại và xác nhận đúng khoản hoàn trước khi mở lại đơn.');
+      }
+    }
     if (!MANAGER_STOPPED_STATUSES.has(order.status)) {
       throw new OrderPaymentError('ORDER_ACTIVE', 'Đơn đang hoạt động nên không cần mở lại.');
     }
@@ -512,12 +537,12 @@ export function reopenOrderForManager({ orderCode, guildId, actorId, markPaid = 
       .run(timestamp, payment.status, payment.amount ?? 0, payment.paidAt ?? null, payment.transactionId ?? null,
         payment.content ?? null, timestamp, orderCode);
     if (order.status === 'REFUNDED') {
-      voidRefundLedgerRow(db, { orderCode, actorId, reason: 'Quản lý mở lại đơn đã hoàn qua /quanly-don' });
+      voidRefundLedgerRow(db, { orderCode, actorId, reason: reversal.reason });
     }
     recordStatusChange(db, {
       orderCode, previousStatus: order.status, newStatus: 'PROCESSING', actor: actorId,
       reason: 'Quản lý mở lại đơn qua /quanly-don',
-      metadata: { previousPaymentStatus: order.payment_status, paymentStatus: payment.status, manualPayment, warnings },
+      metadata: { previousPaymentStatus: order.payment_status, paymentStatus: payment.status, manualPayment, warnings, ...(reversal ? { reversalReason: reversal.reason } : {}) },
     });
     const updated = complete ? markOrderCompleted(orderCode, actorId, 24) : getOrderByCode(orderCode);
     return { order, updated, warnings, manualPayment };
@@ -536,6 +561,12 @@ export function cancelOrderForManager({ orderCode, guildId, actorId, reason = nu
     const order = getOrderByCode(orderCode);
     const unpaid = canCancelUnpaidOrder(order);
     assertManagerCanChange(order, guildId, { blockSupplier: !unpaid });
+    if (order.status === 'REFUNDED' || order.payment_status === 'REFUNDED') {
+      throw new OrderPaymentError('REFUND_CONFIRM_REQUIRED', 'Đơn đã hoàn tiền. Mở lại bằng thao tác có xác nhận hoặc chọn Chỉ đóng ticket.');
+    }
+    if (order.status === 'REFUND_PENDING') {
+      throw new OrderPaymentError('REFUND_HOLD', 'Đơn đang chờ hoàn. Chọn Chỉ đóng ticket để giữ nguyên hồ sơ hoặc rút yêu cầu hoàn trước khi hủy.');
+    }
     if (order.status === 'CANCELLED') return { order, updated: order, changed: false, warnings: [], keptPayment: false };
     const warnings = managerOrderWarnings(order);
     const timestamp = nowIso();
@@ -840,6 +871,9 @@ export function reconcileWalletPaidOrders() {
 export function setOrderStatus(orderCode,status){
   const order=getOrderByCode(orderCode); if(!order) return null; 
   if (['REFUND_PENDING', 'REFUNDED'].includes(order.status)) return null;
+  if (order.fulfillment_mode === 'SUPPLIER' && status === 'COMPLETED'
+      && (order.status !== 'WARRANTY_OPEN' || !hasSupplierPayment(db, order)
+        || !db.prepare("SELECT 1 FROM supplier_autobuy_intents WHERE order_code=? AND guild_id=? AND customer_id=? AND status='DELIVERED' AND delivered_at IS NOT NULL").get(orderCode, order.guild_id, order.customer_id))) return null;
   setOrderStatusStmt().run(status, nowIso(), nowIso(), orderCode); 
   const updated=getOrderByCode(orderCode);
   markAdminOrderReminderLifecycleChanged(order, updated);

@@ -1,3 +1,4 @@
+import { releasedExtension } from './bookingPaymentEvidence.js';
 import crypto from 'node:crypto';
 import { AttachmentBuilder, EmbedBuilder, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags } from 'discord.js';
 import QRCode from 'qrcode';
@@ -298,7 +299,7 @@ async function createOrLoadPayOSLinkUnlocked(order) {
   const bookingDeadline = booking?.checkout_expires_at;
   const clearToOfferBooking = () => !bookingDeadline || bookingDeadline > Date.now();
   if (booking) {
-    if (!clearToOfferBooking()) throw new OrderPaymentError('BOOKING_HOLD_EXPIRED', 'Ca tự đặt đã hết thời gian giữ chỗ.');
+    if (releasedExtension(db, booking, persisted, Date.now()) || !clearToOfferBooking()) throw new OrderPaymentError('BOOKING_HOLD_EXPIRED', 'Ca tự đặt đã hết thời gian giữ chỗ.');
     if ((bookingDeadline || dedicated) && process.env.BOOKING_PAYOS_ENABLED !== 'true') {
       throw new OrderPaymentError('BOOKING_PAYMENTS_DISABLED', 'Thanh toán Booking đang tạm đóng.');
     }
@@ -1194,6 +1195,9 @@ export async function confirmOrderPaidManually(guild, orderCode, amount = null) 
   const order = getOrderByCode(orderCode);
   if (!order) {
     throw new Error('Không tìm thấy đơn hàng.');
+  }
+  if (order.fulfillment_mode === 'SUPPLIER') {
+    throw new OrderPaymentError('SUPPLIER_PAYMENT_REQUIRED', 'AutoBuy cần xác nhận qua PayOS hoặc ví. Vào Quản lý AutoBuy để đối soát.');
   }
   if (getBookingInvoiceForOrder(db, order)) {
     throw new Error('Hóa đơn booking cần xác minh qua PayOS. Trong phiếu dùng /cenar-booking kiem-tra-bill.');
