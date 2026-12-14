@@ -14,6 +14,9 @@ dependencies, catalog and Discord connections every 15 minutes and on manual
 dispatch from main. Only failed probes repeat after 20 and 40 seconds. A sustained
 failure produces a GitHub Actions error. Notification delivery follows the
 repository user's Actions preferences. No Discord notifications or customer writes.
+An initial website HTTP 403 is an explicit warning with unknown status. A partial
+denial requires another successful web check and both bots. Total loss of web
+visibility, a blocked bot, or an unresolved 503 still fails the run.
 
 Supervised installs now use a fresh, randomly named npm download cache inside
 their private staging directory. The installer drops that cache on normal exit

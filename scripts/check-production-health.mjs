@@ -47,6 +47,9 @@ export async function probe(name, request = fetch) {
 
 export async function checkProduction({ check = probe, wait = delay, log = console.log } = {}) {
   let pending = Object.keys(endpoints);
+  const web = ['live', 'ready', 'catalog'];
+  const denied = new Set();
+  const confirmed = new Set();
   for (const pause of [0, 20_000, 40_000]) {
     if (pause) await wait(pause);
     const failures = [];
@@ -55,10 +58,25 @@ export async function checkProduction({ check = probe, wait = delay, log = conso
       const start = Date.now();
       const result = await check(name);
       log(`${name} ${Date.now() - start} ms — ${result}`);
-      if (result !== 'ok') failures.push(name);
+      if (result === 'ok') {
+        confirmed.add(name);
+      } else if (result === 'HTTP 403' && web.includes(name) && !pause) {
+        // A denied runner cannot determine health. Do not retry an access
+        // denial or let it mask a previous 5xx, timeout or invalid response.
+        denied.add(name);
+        log(`::warning::${name} denied this monitoring request (HTTP 403). Status unknown.`);
+      } else {
+        failures.push(name);
+      }
     }
     pending = failures;
     if (!pending.length) break;
+  }
+  // A ready response already verifies liveness. If ready is unavailable to
+  // this runner, require a working website and both independent bot checks.
+  if (denied.size && !web.some(name => confirmed.has(name))) {
+    log('::error::Website could not be verified from this runner.');
+    return [...pending, ...denied];
   }
   return pending;
 }
