@@ -71,6 +71,55 @@ afterAll(async () => {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(databasePath + suffix, { force: true });
 });
 
+describe('admin history', () => {
+  const read = async (path, user = 'admin-progress') => {
+    const res = await fetch(base + '/api/bot/admin/' + path, {
+      headers: { 'x-bot-api-key': 'live-progress-test-key', 'x-user-id': user },
+    });
+    return { status: res.status, ...await res.json() };
+  };
+
+  it('finds a closed ticket and completed order past 150 newer records, without writes', async () => {
+    const order = fixture();
+    const code = order.order_code;
+    closeTicket(order.ticket_id, 'admin-progress');
+    db.prepare("UPDATE orders SET status='COMPLETED', created_at='2020-01-01' WHERE order_code=?").run(code);
+    db.transaction(() => { for (let i = 0; i < 151; i++) fixture(false); })();
+    const before = getOrderByCode(code);
+    expect((await read('orders?limit=2000')).data).toHaveLength(150);
+    expect((await read('orders?limit=150&offset=150')).data.at(-1).order_code).toBe(code);
+    expect((await read('tickets')).data.some(t => t.id === order.ticket_id)).toBe(false);
+    for (const q of [code, code.slice(3), code.toLowerCase().replace('_','-'), code.replace('_','')]) {
+      const page = await read('orders?q=' + q);
+      expect(page).toMatchObject({ ok: true, total: 1, data: [{ order_code: code, status: 'COMPLETED' }] });
+      expect(page.data[0]).not.toHaveProperty('payment_checkout_url');
+    }
+    const result = await read('tickets?order=' + code);
+    expect(result).toMatchObject({ total: 1, data: [{ id: order.ticket_id, status: 'CLOSED', order_codes: [code] }] });
+    expect((await read('orders?q=' + result.data[0].ticket_code)).data[0].order_code).toBe(code);
+    expect((await read('tickets?q=' + code)).data[0].id).toBe(order.ticket_id);
+    expect((await read('orders?status=COMPLETED')).total).toBe(1);
+    expect((await read('orders?status=PROCESSING&q=' + code)).total).toBe(0);
+    expect((await read('tickets?status=CLOSED')).data[0].id).toBe(order.ticket_id);
+    expect((await read('orders?q=%25')).total).toBe(0);
+    expect((await read('tickets?order=')).total).toBe(0);
+    expect(getOrderByCode(code)).toEqual(before);
+  });
+
+  it('requires staff privileges and never follows links across customers or guilds', async () => {
+    const order = fixture();
+    const path = 'tickets?order=' + order.order_code;
+    expect((await read(path, 'member-progress')).status).toBe(403);
+    expect((await read('orders?q=' + order.order_code, 'member-progress')).status).toBe(403);
+    db.prepare("UPDATE tickets SET customer_id='other' WHERE id=?").run(order.ticket_id);
+    expect((await read(path)).total).toBe(0);
+    db.prepare("UPDATE tickets SET customer_id=?,guild_id='other' WHERE id=?").run(customer, order.ticket_id);
+    expect((await read(path)).total).toBe(0);
+    db.prepare("UPDATE orders SET guild_id='other' WHERE order_code=?").run(order.order_code);
+    expect((await read('orders?q=' + order.order_code)).total).toBe(0);
+  });
+});
+
 describe('live order progress', () => {
   it('stores history once and preserves money, delivery and status', () => {
     const order = fixture(); const before = getOrderByCode(order.order_code);

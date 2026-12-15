@@ -24,6 +24,7 @@ import { getLatestTicketTranscriptMetadata } from './transcriptService.js';
 import { archiveTicketConversation } from './ticketClosureService.js';
 import { recordStaffLog } from './staffLogService.js';
 import { syncPublishedFeedbackMessage, syncOrderFeedbackMessages, inspectOrderFeedbackMessages } from './feedbackService.js';
+import { listAdminOrders, listAdminTickets } from './adminHistory.js';
 import { config } from '../config.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { getAccountSecurity, getWebStaffMfaError, revokeAccountSessions, isWebAccountBanned, rejectBannedWebAccount } from './accountSecurityService.js';
@@ -711,15 +712,7 @@ export function registerAdminRoutes(app) {
 
   app.get('/api/bot/admin/orders', requireAdminRole, (req, res) => {
     try {
-      const limit = Number(req.query.limit) || 50;
-      const orders = db.prepare(`
-        SELECT o.*, COALESCE(u.discord_username, u.display_name, 'Khách #' || SUBSTR(o.customer_id, -4)) AS customer_name,
-               u.discord_avatar AS customer_avatar
-        FROM orders o
-        LEFT JOIN web_users u ON u.discord_id = o.customer_id
-        ORDER BY o.created_at DESC LIMIT ?
-      `).all(limit);
-      res.json({ ok: true, data: orders });
+      res.json({ ok: true, ...listAdminOrders(db, config.guildId, req.query) });
     } catch (e) {
       console.error('[ADMIN]', e); res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });
     }
@@ -1286,29 +1279,10 @@ export function registerAdminRoutes(app) {
     }
   });
 
-// Global memory cache for Discord users to prevent hitting rate limits
-const discordUserCache = new Map();
-const DISCORD_USER_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
-
-const fetchWithTimeout = (promise, ms) => {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), ms))
-  ]);
-};
-
   // ==== 10. TICKETS LIST (LIVE CHAT ADMIN) ====
-  app.get('/api/bot/admin/tickets', requireAdminRole, async (req, res) => {
+  app.get('/api/bot/admin/tickets', requireAdminRole, (req, res) => {
     try {
-      // Limit to 150 to prevent crash/timeout on large database
-      const tickets = db.prepare(`
-        SELECT *
-        FROM tickets
-        ORDER BY
-          CASE WHEN status = 'OPEN' THEN 0 ELSE 1 END,
-          COALESCE(last_activity_at, created_at) DESC
-        LIMIT 150
-      `).all();
+      const page = listAdminTickets(db, config.guildId, req.query);
       const client = req.app.locals.discordClient;
       const latestTranscript = db.prepare(`SELECT archive_code, message_count, partial, created_at, expires_at
         FROM ticket_transcript_archives
@@ -1316,56 +1290,18 @@ const fetchWithTimeout = (promise, ms) => {
           AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
         ORDER BY datetime(created_at) DESC, id DESC LIMIT 1`);
 
-      const mapped = await Promise.all(tickets.map(async (t) => {
-        let name = t.opened_by_id || 'Khách vãng lai';
-        let avatar = null;
-
-        const webUser = db.prepare('SELECT display_name, discord_avatar FROM web_users WHERE id = ? OR discord_id = ?').get(t.customer_id, t.customer_id);
-        if (webUser) {
-          name = webUser.display_name;
-          avatar = webUser.discord_avatar;
-        } else if (t.customer_id && t.customer_id !== 'web_user' && client) {
-          try {
-            // Check memory cache first
-            const cachedEntry = discordUserCache.get(t.customer_id);
-            if (cachedEntry && (Date.now() - cachedEntry.ts < DISCORD_USER_CACHE_TTL)) {
-              name = cachedEntry.name;
-              avatar = cachedEntry.avatar;
-            } else {
-              const cached = client.users.cache.get(t.customer_id);
-              if (cached) {
-                name = cached.username;
-                avatar = cached.displayAvatarURL();
-                discordUserCache.set(t.customer_id, { name, avatar, ts: Date.now() });
-              } else {
-                // Fetch in parallel with 1.5s timeout to prevent hanging the API request
-                const dUser = await fetchWithTimeout(client.users.fetch(t.customer_id), 1500).catch(() => null);
-                if (dUser) {
-                  name = dUser.username;
-                  avatar = dUser.displayAvatarURL();
-                  discordUserCache.set(t.customer_id, { name, avatar, ts: Date.now() });
-                }
-              }
-            }
-          } catch (e) {
-            console.error(`Error resolving Discord user ${t.customer_id}:`, e.message);
-          }
-        }
-
+      const mapped = page.data.map((t) => {
+        const cached = client?.users?.cache?.get(t.customer_id);
+        const name = t.customer_name || cached?.username || t.customer_id || 'Khách vãng lai';
+        const avatar = t.customer_avatar || cached?.displayAvatarURL() || null;
         const supportSource = t.support_source
           || (t.channel_id?.startsWith('web-') || t.channel_id?.startsWith('live-')
             ? (t.ticket_type === 'ORDER' ? 'WEBSITE_ORDER' : 'WEBSITE_AI')
             : (['ORDER', 'WARRANTY'].includes(t.ticket_type) ? 'DISCORD_ORDER' : 'DISCORD_SUPPORT'));
         const transcript = latestTranscript.get(t.id) || null;
-        const orderCodes = db.prepare(`SELECT order_code FROM orders
-          WHERE guild_id=? AND customer_id=? AND (ticket_id=? OR order_code=?) ORDER BY created_at DESC LIMIT 50`)
-          .all(t.guild_id, t.customer_id, t.id, t.related_order_code || '').map(o => o.order_code);
-
         return {
           ...t,
           customer_name: name,
-          order_codes: orderCodes,
-          related_order_code: t.related_order_code || orderCodes[0] || null,
           customer_avatar: avatar,
           support_source: supportSource,
           channel_connected: /^\d{15,22}$/.test(String(t.channel_id || '')),
@@ -1379,9 +1315,9 @@ const fetchWithTimeout = (promise, ms) => {
             expires_at: transcript.expires_at,
           } : null,
         };
-      }));
+      });
 
-      res.json({ ok: true, data: mapped });
+      res.json({ ok: true, ...page, data: mapped });
     } catch (e) {
       console.error('[ADMIN TICKETS GET ERROR]', e);
       console.error('[ADMIN]', e); res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });
