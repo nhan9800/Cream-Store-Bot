@@ -60,6 +60,42 @@ export function presentSupportMessage(message, audienceRole) {
   };
 }
 
+// Render saved, human-readable text only. Interaction IDs, button targets,
+// attachment URLs and other raw Discord payloads do not belong in chat.
+function archivedCardText(message) {
+  const lines = [];
+  const take = (items, max) => Array.isArray(items) ? items.slice(0, max) : [];
+  const add = (text) => {
+    if (typeof text === 'string' && text.trim()) lines.push(text.trim().slice(0, 4096));
+  };
+  for (const embed of take(message?.embeds, 10)) {
+    add(embed?.title);
+    add(embed?.description);
+    for (const field of take(embed?.fields, 25)) {
+      add(field?.name);
+      add(field?.value);
+    }
+  }
+  let remaining = 40;
+  function visit(items, depth) {
+    if (depth > 5) return;
+    for (const item of take(items, remaining)) {
+      if (remaining-- <= 0) break;
+      const type = item?.type ?? item?.data?.type;
+      if (type === 10) add(item.content ?? item.data?.content);
+      if (type === 2) add(item.label ?? item.data?.label);
+      if (type === 1 || type === 9 || type === 17) {
+        visit(item.components ?? item.data?.components, depth + 1);
+      }
+    }
+  }
+  visit(message?.components, 0);
+  for (const sticker of take(message?.stickers, 3)) {
+    if (typeof sticker?.name === 'string') add(`Nhãn dán: ${sticker.name}`);
+  }
+  return lines.join('\n').slice(0, 10000);
+}
+
 export function presentArchivedSupportMessages(messages, { customerId, audienceRole } = {}) {
   if (!Array.isArray(messages)) return [];
   return messages.map((message, index) => {
@@ -83,7 +119,10 @@ export function presentArchivedSupportMessages(messages, { customerId, audienceR
       authorName = author.displayName || author.username || 'Khách hàng';
     }
 
-    if (!content && Array.isArray(message?.embeds) && message.embeds.length > 0) {
+    if (audienceRole === 'admin') {
+      const card = archivedCardText(message);
+      if (card) content = [content.trim(), card].filter(Boolean).join('\n');
+    } else if (!content && Array.isArray(message?.embeds) && message.embeds.length > 0) {
       content = String(message.embeds[0]?.description || message.embeds[0]?.title || '');
       authorType = 'system';
       authorName = 'Hệ thống';
@@ -95,6 +134,9 @@ export function presentArchivedSupportMessages(messages, { customerId, audienceR
       : [];
     if (attachmentNames.length > 0) {
       content = [content, `Tệp đính kèm: ${attachmentNames.join(', ')}`].filter(Boolean).join('\n');
+    }
+    if (audienceRole === 'admin' && !content.trim() && message?.id) {
+      content = '[Tin Discord không có văn bản trong bản lưu]';
     }
 
     return presentSupportMessage({
