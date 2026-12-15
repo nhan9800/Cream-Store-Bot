@@ -31,22 +31,20 @@ export function getCustomerRoleSyncState() {
     queue = db.prepare(`SELECT
       COALESCE(SUM(status = 'PENDING'), 0) AS pending,
       COALESCE(SUM(status = 'SYNCED'), 0) AS synced,
-      COALESCE(SUM(status = 'PENDING' AND last_error = 'MEMBER_NOT_FOUND'), 0) AS awaitingMember,
-      COALESCE(SUM(status = 'PENDING' AND last_error IS NOT NULL AND last_error != 'MEMBER_NOT_FOUND'), 0) AS failed
+      COALESCE(SUM(status = 'AWAITING_MEMBER'), 0) AS awaitingMember,
+      COALESCE(SUM(status = 'PENDING' AND attempts > 0 AND last_error IS NOT NULL), 0) AS failed
       FROM customer_role_sync_jobs WHERE guild_id = ?`).get(config.guildId);
     queue.errors = db.prepare(`SELECT last_error AS code, COUNT(*) AS count FROM customer_role_sync_jobs
-      WHERE guild_id = ? AND status = 'PENDING' AND last_error IS NOT NULL
+      WHERE guild_id = ? AND status = 'PENDING' AND attempts > 0 AND last_error IS NOT NULL
       GROUP BY last_error ORDER BY count DESC LIMIT 5`).all(config.guildId);
   } catch { /* Readiness can be probed before database initialization. */ }
   return { lastBackfill, lastRun, queue };
 }
 
-// A member who left is re-queued immediately by guildMemberAdd, so polling them
-// hourly forever only spends Discord requests. Back off 1h → 24h for absent members;
-// other failures keep the short exponential retry capped at one hour.
+// New orders, refunds and guildMemberAdd wake a parked job immediately. The
+// weekly safety check covers gateway events missed while the bot was offline.
 export function retryDelayMinutes(error, attempts) {
-  const step = Math.max(0, Math.min(attempts - 1, 5));
-  if (error === 'MEMBER_NOT_FOUND') return Math.min(24 * 60, 60 * 2 ** step);
+  if (error === 'MEMBER_NOT_FOUND') return 7 * 24 * 60;
   return Math.min(60, 2 ** Math.min(attempts, 6));
 }
 
@@ -56,7 +54,7 @@ export function queueCustomerRoleSync(guildId, customerId, { preservePending = f
   const saved = db.prepare(`INSERT INTO customer_role_sync_jobs (guild_id, customer_id, retry_at, updated_at)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(guild_id, customer_id) DO UPDATE SET status = 'PENDING',
-      revision = revision + 1, attempts = 0, retry_at = excluded.retry_at, updated_at = excluded.updated_at
+      revision = revision + 1, attempts = 0, last_error = NULL, retry_at = excluded.retry_at, updated_at = excluded.updated_at
     ${preservePending ? "WHERE customer_role_sync_jobs.status != 'PENDING'" : ''}`)
     .run(String(guildId), String(customerId), now, now);
   return saved.changes > 0;
@@ -79,10 +77,17 @@ export function backfillCustomerRoleSync(guildId = config.guildId, { force = fal
   let queued = 0;
   let unchanged = 0;
   let pending = 0;
+  let awaitingMember = 0;
   let policyChanged = false;
   const now = nowIso();
   const cutoff = Date.parse(now) - RECONCILE_AFTER_MS;
   db.transaction(() => {
+    // Legacy order triggers reset attempts but can leave a stale last_error.
+    // Do not park a newer payment or refund. Never push a parked job out again.
+    db.prepare(`UPDATE customer_role_sync_jobs SET status = 'AWAITING_MEMBER',
+      revision = revision + 1, retry_at = MAX(retry_at, ?)
+      WHERE guild_id = ? AND status = 'PENDING' AND attempts > 0 AND last_error = 'MEMBER_NOT_FOUND'`)
+      .run(new Date(Date.parse(now) + retryDelayMinutes('MEMBER_NOT_FOUND') * 60_000).toISOString(), guildId);
     history = selectHistory.all({ guildId });
     customers = history.filter((row) => snowflake(guildId) && snowflake(row.customer_id));
     const policyKey = `customer-role-sync-policy:${guildId}`;
@@ -91,6 +96,10 @@ export function backfillCustomerRoleSync(guildId = config.guildId, { force = fal
     const invalidatePending = db.prepare(`UPDATE customer_role_sync_jobs SET revision = revision + 1
       WHERE guild_id = ? AND customer_id = ? AND status = 'PENDING'`);
     for (const row of customers) {
+      if (row.status === 'AWAITING_MEMBER') {
+        awaitingMember++;
+        continue;
+      }
       if (row.status === 'PENDING') {
         // Never restart an absent member's backoff. Invalidate an in-flight
         // result only when the policy changes, retaining attempts and due time.
@@ -112,7 +121,7 @@ export function backfillCustomerRoleSync(guildId = config.guildId, { force = fal
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
       WHERE system_settings.value IS NOT excluded.value`).run(policyKey, signature, now);
   }).immediate();
-  lastBackfill = { scanned: customers.length, queued, unchanged, pending,
+  lastBackfill = { scanned: customers.length, queued, unchanged, pending, awaitingMember,
     skipped: history.length - customers.length, policyChanged, at: now };
   return lastBackfill;
 }
@@ -123,7 +132,8 @@ export async function syncCustomerRolesNow(client, guildId, customerId, { notify
   const run = async () => {
     const job = db.prepare('SELECT * FROM customer_role_sync_jobs WHERE guild_id = ? AND customer_id = ?')
       .get(guildId, customerId);
-    if (!job || job.status !== 'PENDING') return { synced: false, skipped: true };
+    if (!job || (job.status !== 'PENDING' &&
+      !(job.status === 'AWAITING_MEMBER' && job.retry_at <= nowIso()))) return { synced: false, skipped: true };
     let result;
     try {
       const guild = client?.guilds?.cache?.get(guildId) || await client?.guilds?.fetch?.(guildId);
@@ -137,13 +147,15 @@ export async function syncCustomerRolesNow(client, guildId, customerId, { notify
     const attempts = job.attempts + 1;
     const delayMinutes = retryDelayMinutes(error, attempts);
     const now = nowIso();
+    const status = result.synced ? 'SYNCED' : error === 'MEMBER_NOT_FOUND' ? 'AWAITING_MEMBER' : 'PENDING';
     const saved = db.prepare(`UPDATE customer_role_sync_jobs SET status = ?, attempts = ?,
       retry_at = ?, last_error = ?, updated_at = ? WHERE guild_id = ? AND customer_id = ? AND revision = ?`)
-      .run(result.synced ? 'SYNCED' : 'PENDING', attempts,
+      .run(status, attempts,
         result.synced ? now : new Date(Date.now() + delayMinutes * 60_000).toISOString(),
         result.synced ? null : String(error).slice(0, 80), now, guildId, customerId, job.revision);
     // An order changed while Discord was responding. Keep the newer job pending.
-    return { ...result, synced: Boolean(result.synced && saved.changes), pending: !result.synced || !saved.changes };
+    return { ...result, synced: Boolean(result.synced && saved.changes),
+      awaitingMember: Boolean(saved.changes && status === 'AWAITING_MEMBER'), pending: status === 'PENDING' || !saved.changes };
   };
   const promise = run().finally(() => inFlight.delete(key));
   inFlight.set(key, promise);
@@ -156,13 +168,22 @@ export async function processPendingCustomerRoles(client, { guildId = config.gui
   if (existing) return existing;
 
   const run = (async () => {
+    const batch = Math.min(100, Math.max(1, Math.floor(Number(limit)) || 25));
     const jobs = db.prepare(`SELECT guild_id, customer_id FROM customer_role_sync_jobs
       WHERE guild_id = ? AND status = 'PENDING' AND retry_at <= ? ORDER BY retry_at, customer_id LIMIT ?`)
-      .all(guildId, nowIso(), Math.min(100, Math.max(1, Number(limit) || 25)));
-    const report = { scanned: jobs.length, synced: 0, pending: 0 };
+      .all(guildId, nowIso(), batch);
+    // At most one deferred lookup per scan, always behind live work.
+    if (jobs.length < batch) {
+      const due = db.prepare(`SELECT guild_id, customer_id FROM customer_role_sync_jobs
+        WHERE guild_id = ? AND status = 'AWAITING_MEMBER' AND retry_at <= ?
+        ORDER BY retry_at, customer_id LIMIT 1`).get(guildId, nowIso());
+      if (due) jobs.push(due);
+    }
+    const report = { scanned: jobs.length, synced: 0, pending: 0, awaitingMember: 0 };
     for (const job of jobs) {
       const result = await syncCustomerRolesNow(client, job.guild_id, job.customer_id, { notify: false });
       if (result.synced) report.synced++;
+      else if (result.awaitingMember) report.awaitingMember++;
       else report.pending++;
     }
     lastRun = { ...report, at: nowIso() };

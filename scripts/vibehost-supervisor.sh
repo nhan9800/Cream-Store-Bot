@@ -271,6 +271,7 @@ install_revision() {
   log "Revision ${target_sha} is ready"
   if [[ "$SUPERVISOR_HASH" != "$(sha256sum scripts/vibehost-supervisor.sh | cut -d' ' -f1)" ]]; then
     log 'Reloading updated supervisor before starting stores'
+    stop_bot
     exec bash "$APP_ROOT/scripts/vibehost-supervisor.sh" 9>&-
   fi
 }
@@ -294,6 +295,26 @@ stop_bot() {
     wait "$BOT_PID" 2>/dev/null || true
   fi
   BOT_PID=""
+}
+
+prepare_update() {
+  local marker="${STATE_DIR}/drained-${BOT_PID}"
+  local attempt
+  # Only the supervised Linux launcher understands this drain protocol.
+  # Fall back to the original stop-and-wait path on earlier revisions.
+  if [[ "$SUPERVISOR_EXCLUSIVE" == true && ! -e "$marker" && -d /proc ]] &&
+     grep -Fq "process.on('SIGUSR2'" src/index.js && kill -USR2 "$BOT_PID" 2>/dev/null; then
+    for attempt in {1..100}; do
+      if [[ -f "$marker" ]] && [[ "$(read_marker "$marker")" == ready ]]; then
+        rm -f "$marker"
+        log 'Both stores drained. Maintenance listener active during installation'
+        return 0
+      fi
+      process_is_running "$BOT_PID" || break
+      sleep 0.1
+    done
+  fi
+  stop_bot
 }
 
 process_is_running() {
@@ -435,8 +456,15 @@ fi
 
 log "Watching ${GIT_REMOTE}/${GIT_BRANCH} every ${POLL_SECONDS}s"
 
+UPDATE_REQUESTED=false
 while [[ "$STOPPING" == false ]]; do
-  if refresh_target; then
+  if [[ "$UPDATE_REQUESTED" == true ]]; then
+    # Install the exact SHA already fetched while both stores were online.
+    # Keep the maintenance socket until all offline validation is complete.
+    install_revision "$TARGET_SHA" || true
+    stop_bot
+    UPDATE_REQUESTED=false
+  elif refresh_target; then
     install_revision "$TARGET_SHA" || true
   fi
 
@@ -471,7 +499,7 @@ while [[ "$STOPPING" == false ]]; do
       if [[ "$TARGET_SHA" != "$CURRENT_SHA" && "$TARGET_SHA" != "$FAILED_SHA" ]]; then
         log "New verified revision detected: ${TARGET_SHA}"
         UPDATE_REQUESTED=true
-        stop_bot
+        prepare_update
         break
       fi
     fi
@@ -482,7 +510,11 @@ while [[ "$STOPPING" == false ]]; do
     break
   fi
 
-  if [[ "$UPDATE_REQUESTED" == false && -n "$BOT_PID" ]]; then
+  # Backoff is for crashes only, not a verified, planned replacement.
+  if [[ "$UPDATE_REQUESTED" == true ]]; then
+    continue
+  fi
+  if [[ -n "$BOT_PID" ]]; then
     BOT_EXIT_CODE=0
     wait "$BOT_PID" 2>/dev/null || BOT_EXIT_CODE=$?
     BOT_PID=""

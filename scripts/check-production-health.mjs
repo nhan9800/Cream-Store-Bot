@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { storeHealth } from '../src/utils/storeHealth.js';
 
 // Public probes only. Never print response bodies, customer data or redirect destinations.
 export const endpoints = {
@@ -44,12 +45,16 @@ export async function probe(name, request = fetch, log = () => {}, now = Date.no
     }
     if (data?.ok !== true) return 'unhealthy';
     if (name === 'store1' || name === 'store2') {
-      if (data.discordReady !== true) return 'Discord disconnected';
-      if (name === 'store1' && data.hostingDisk !== 'ok') {
-        if (data.hostingDisk === 'warning') return 'disk >=80%';
-        if (data.hostingDisk === 'critical') return 'disk >=90%';
-        return 'disk sample unavailable';
+      const result = storeHealth(name, data, now());
+      // main's push probe precedes production promotion. The previous
+      // Booking release has no dedicated REST listener until that promotion.
+      if (name === 'store2' && result === 'rate-limit monitor missing'
+        && data.discordRateLimits?.status === 'DISABLED_OTHER_STORE' && data.discordSafety
+        && !('pauseReason' in data.discordSafety) && process.env.GITHUB_EVENT_NAME === 'push') {
+        log('::warning::Booking still running with its previous rate-limit configuration. Verify after promotion.');
+        return 'ok';
       }
+      return result;
     } else {
       if (data.revisionReady !== true) return 'revision mismatch';
       if (name === 'ready' && !(data.dependencies?.store1 === true && data.dependencies?.store2 === true)) {

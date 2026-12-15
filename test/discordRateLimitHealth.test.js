@@ -48,7 +48,7 @@ describe('passive Discord REST rate-limit diagnostics', () => {
   });
 
   it.each([
-    { guildId: '1070676180103086132', envFile: '.env.store2' },
+    { guildId: '987654321000000000', envFile: '.env.store2' },
     { guildId: context.guildId, envFile: '.env.store2' },
     { guildId: '1070676180103086132', envFile: '.env' },
     { guildId: context.guildId, envFile: '/home/container/.env' },
@@ -61,12 +61,20 @@ describe('passive Discord REST rate-limit diagnostics', () => {
     expect(logger).not.toHaveBeenCalled();
   });
 
-  it('does not reset an installed Store1 snapshot after an unrelated install attempt', () => {
+  it('isolates Booking counters, logging windows and subscriptions from Store 1', () => {
     const own = client(), other = client(); install(own, context);
     own.rest.emit(RESTEvents.RateLimited, { global: true, retryAfter: 1000 });
     const before = getHealth();
-    install(other, { guildId: '1070676180103086132', envFile: '.env.store2' });
-    expect(getHealth()).toBe(before); expect(other.rest.listenerCount(RESTEvents.RateLimited)).toBe(0);
+    const booking = { guildId: '1070676180103086132', envFile: '.env.store2' };
+    install(other, booking); install(other, booking);
+    expect(getHealth(other)).toMatchObject({ status: 'MONITORING', eventCount: 0 });
+    expect(other.rest.listenerCount(RESTEvents.RateLimited)).toBe(1);
+    other.rest.emit(RESTEvents.RateLimited, { global: false, retryAfter: 2400 });
+    expect(getHealth(other)).toMatchObject({ eventCount: 1, globalCount: 0, retryAfterSeconds: 3 });
+    expect(getHealth(own)).toBe(before);
+    expect(getHealth()).toBe(before);
+    expect(logger).toHaveBeenCalledTimes(2);
+    expect(getHealth(client()).status).toBe('NOT_INSTALLED');
   });
 
   it('never logs or exposes URLs, tokens, headers, route IDs, bodies or extra property names', () => {

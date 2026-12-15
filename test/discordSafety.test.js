@@ -45,7 +45,7 @@ describe('Discord restriction circuit breakers', () => {
     await expect(f.request({ method: 'POST', fullRoute: '/channels/247/messages', body: { content: 'uncached DM' } }))
       .rejects.toMatchObject({ requestNotSent: true });
     expect(getDiscordSafetyHealth(f.client)).toMatchObject({
-      status: 'UNKNOWN', complianceHold: true, directMessagesPaused: true, memberRecoveryPaused: true,
+      status: 'UNKNOWN', complianceHold: true, pauseReason: 'COMPLIANCE_HOLD', directMessagesPaused: true, memberRecoveryPaused: true,
       dmBlocks: 3, recoveryBlocks: 1,
     });
   });
@@ -136,6 +136,26 @@ describe('Discord restriction circuit breakers', () => {
     f.original.mockResolvedValueOnce({ id: 'fixture-app' });
     await refreshDiscordSafetyState(f.client);
     expect(getDiscordSafetyHealth(f.client)).toMatchObject({ status: 'UNKNOWN', applicationQuarantined: true });
+  });
+
+  it('does not resume DM or member imports when metadata contradicts a live restriction', async () => {
+    const f = fixture();
+    f.original.mockRejectedValueOnce(error(20026));
+    await expect(f.request(dm('a'))).rejects.toMatchObject({ code: 20026 });
+    f.original.mockResolvedValueOnce({ id: 'fixture-app', bot_quarantined: false });
+    expect(await refreshDiscordSafetyState(f.client)).toMatchObject({
+      status: 'CHECKED', pauseReason: 'DISCORD_20026_COOLDOWN', directMessagesPaused: true, memberRecoveryPaused: true,
+    });
+    await expect(f.request(dm('b'))).rejects.toMatchObject({ requestNotSent: true });
+    await expect(f.request({ method: 'PUT', fullRoute: '/guilds/111/members/999' }))
+      .rejects.toMatchObject({ requestNotSent: true });
+    vi.advanceTimersByTime(30 * 60_000);
+    expect(getDiscordSafetyHealth(f.client)).toMatchObject({ pauseReason: null, directMessagesPaused: false });
+    const held = fixture({ applicationId: '1382729296724099132' });
+    held.original.mockResolvedValueOnce({ id: 'fixture-app', bot_quarantined: false });
+    expect(await refreshDiscordSafetyState(held.client)).toMatchObject({
+      status: 'CHECKED', pauseReason: 'COMPLIANCE_HOLD', directMessagesPaused: true, memberRecoveryPaused: true,
+    });
   });
 
   it('stops repeated DM API requests after20026 and respects individual50007 blocks', async () => {

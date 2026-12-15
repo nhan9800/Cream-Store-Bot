@@ -117,6 +117,7 @@ export async function buildClient() {
     },
   });
 
+  installDiscordRateLimitHealth(client, { guildId: config.guildId, envFile: process.env.ENV_FILE });
   // Music is intentionally isolated: extractor/FFmpeg failure must never stop
   // commerce, wallet, ticket or warranty services from starting.
   void initializeMusicPlayer(client).catch(() => null);
@@ -141,7 +142,6 @@ export async function buildClient() {
       setTimeout(() => process.exit(1), 50).unref();
       return;
     }
-    installDiscordRateLimitHealth(readyClient, { guildId: config.guildId, envFile: process.env.ENV_FILE });
     const discordSafety = await startDiscordSafetyMonitor(readyClient);
     console.log('[DISCORD-SAFETY]', JSON.stringify(discordSafety));
     // Probe from this hosting process only after it owns the HTTP port. The

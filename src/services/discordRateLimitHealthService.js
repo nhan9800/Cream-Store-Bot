@@ -1,11 +1,10 @@
 import { RESTEvents } from 'discord.js';
-import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
+import { STORE_ONE_GUILD_ID, STORE_TWO_GUILD_ID } from '../utils/locale.js';
 
 const installations = new WeakMap();
 const LOG_WINDOW_MS = 60_000;
-let installedClients = 0;
-let lastLog = null;
-let health = snapshot('NOT_INSTALLED');
+const stores = new Map();
+let fallback = snapshot('NOT_INSTALLED');
 
 function snapshot(status, eventCount = 0, globalCount = 0, retryAfterSeconds = null, observedAt = null) {
   return Object.freeze({ status, eventCount, globalCount, retryAfterSeconds, observedAt });
@@ -26,11 +25,12 @@ function retrySeconds(event) {
 }
 const increment = value => Math.min(Number.MAX_SAFE_INTEGER, value + 1);
 
-function observe(event) {
+function observe(store, event) {
+  const { health, lastLog } = store;
   const global = ownValue(event, 'global') === true;
   const retryAfterSeconds = retrySeconds(event);
   const now = Date.now();
-  health = snapshot('RATE_LIMIT_OBSERVED', increment(health.eventCount),
+  store.health = snapshot('RATE_LIMIT_OBSERVED', increment(health.eventCount),
     global ? increment(health.globalCount) : health.globalCount, retryAfterSeconds, new Date(now).toISOString());
   // Repeated bucket events can be frequent while discord.js queues requests.
   // Log the first observation, material escalation, or one aggregate per minute.
@@ -38,39 +38,38 @@ function observe(event) {
     || (retryAfterSeconds !== null && lastLog.retryAfterSeconds !== null
       && retryAfterSeconds >= Math.max(1, lastLog.retryAfterSeconds * 2)));
   if (!lastLog || escalated || now - lastLog.at >= LOG_WINDOW_MS) {
-    lastLog = { at: now, global, retryAfterSeconds };
-    try { console.warn('[DISCORD-RATE-LIMIT]', health); } catch { /* Telemetry never disrupts REST's own retry handling. */ }
+    store.lastLog = { at: now, global, retryAfterSeconds };
+    try { console.warn('[DISCORD-RATE-LIMIT]', store.health); } catch { /* Telemetry never disrupts REST's own retry handling. */ }
   }
 }
 
-/** Passive Store1 diagnostics. discord.js retains ownership of queues/retries. */
+/** Passive per-store diagnostics. discord.js retains ownership of queues/retries. */
 export function installDiscordRateLimitHealth(client, { guildId, envFile } = {}) {
-  if (guildId !== STORE_ONE_GUILD_ID || envFile !== '.env') {
-    if (!installedClients) health = snapshot('DISABLED_OTHER_STORE');
-    return health;
+  const enabled = (guildId === STORE_ONE_GUILD_ID && envFile === '.env')
+    || (guildId === STORE_TWO_GUILD_ID && envFile === '.env.store2');
+  if (!enabled) {
+    fallback = snapshot('DISABLED_OTHER_STORE');
+    return fallback;
   }
-  if (!client || (typeof client !== 'object' && typeof client !== 'function')) {
-    if (!installedClients) health = snapshot('UNAVAILABLE');
-    return health;
-  }
-  if (installations.has(client)) return health;
+  const installed = installations.get(client);
+  if (installed) return installed.guildId === guildId ? installed.health : snapshot('DISABLED_OTHER_STORE');
   let rest;
   try { rest = client.rest; } catch { /* Keep diagnostic failure inert. */ }
-  if (typeof rest?.on !== 'function') {
-    if (!installedClients) health = snapshot('UNAVAILABLE');
-    return health;
-  }
+  const store = stores.get(guildId) || { guildId, health: snapshot('MONITORING'), lastLog: null };
   try {
-    rest.on(RESTEvents.RateLimited, observe);
-    installations.set(client, rest);
-    installedClients++;
-    if (health.status !== 'RATE_LIMIT_OBSERVED') health = snapshot('MONITORING');
+    rest.on(RESTEvents.RateLimited, event => observe(store, event));
+    installations.set(client, store);
+    stores.set(guildId, store);
+    return store.health;
   } catch {
-    if (!installedClients) health = snapshot('UNAVAILABLE');
+    fallback = snapshot('UNAVAILABLE');
+    return fallback;
   }
-  return health;
 }
 
 // Status records whether a limit was observed, not whether Discord has imposed
 // an anti-spam restriction. This getter performs no network work or mutations.
-export const getDiscordRateLimitHealth = () => health;
+export function getDiscordRateLimitHealth(client) {
+  if (client) return installations.get(client)?.health ?? snapshot('NOT_INSTALLED');
+  return stores.get(STORE_ONE_GUILD_ID)?.health ?? stores.get(STORE_TWO_GUILD_ID)?.health ?? fallback;
+}

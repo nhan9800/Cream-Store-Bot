@@ -573,8 +573,8 @@ export function registerBotApiRoutes(app) {
             hostingDisk: diskStatus(),
             commitSha: runtimeCommitSha,
             discordReady,
-            discordRateLimits: getDiscordRateLimitHealth(),
-            discordSafety: getDiscordSafetyHealth(),
+            discordRateLimits: getDiscordRateLimitHealth(req.app.locals.discordClient),
+            discordSafety: getDiscordSafetyHealth(req.app.locals.discordClient),
             verificationRequests: getOAuthRequestGuardHealth(),
             // Cached, status-only startup probe; reading health never calls
             // the supplier or changes the store's Discord readiness.
