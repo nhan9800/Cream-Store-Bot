@@ -1,6 +1,44 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDiskMonitor } from '../src/services/hostingDiskMonitor.js';
 import { checkProduction, endpoints, probe } from '../scripts/check-production-health.mjs';
+import { startLauncherMonitor } from '../src/utils/launcherMonitor.js';
+
+const healthy = {
+  ok: true, discordReady: true, hostingDisk: 'ok', uptime: 400,
+  discordRateLimits: { status: 'MONITORING' },
+  discordSafety: { complianceHold: true, directMessagesPaused: true, memberRecoveryPaused: true },
+  supplierAutobuyOrders: { workerRunning: true, lastRunAt: new Date().toISOString() },
+};
+
+describe('VibeHost local monitor', () => {
+  it('uses only internal ports, reports once per incident and returns to a 15 minute interval', async () => {
+    vi.useFakeTimers();
+    const log = vi.fn();
+    let failing = true;
+    const request = vi.fn(async url => {
+      if (failing && url.includes(':5000/')) throw new Error('private');
+      return Response.json({ ...healthy, supplierAutobuyOrders: { workerRunning: true, lastRunAt: new Date().toISOString() } });
+    });
+    const stop = startLauncherMonitor({ store1Port: 5000, store2Port: 8080 }, { request, log });
+    try {
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(request.mock.calls.slice(0, 2).map(([url]) => url)).toEqual([
+        'http://127.0.0.1:5000/api/health', 'http://127.0.0.1:8080/api/health',
+      ]);
+      expect(log).toHaveBeenCalledExactlyOnceWith('[LOCAL-HEALTH] store1=unreachable store2=ok');
+      failing = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(log).toHaveBeenLastCalledWith('[LOCAL-HEALTH] store1=ok store2=ok');
+      await vi.advanceTimersByTimeAsync(899_999);
+      expect(request).toHaveBeenCalledTimes(6);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(request).toHaveBeenCalledTimes(8);
+      stop();
+      await vi.advanceTimersByTimeAsync(900_000);
+      expect(request).toHaveBeenCalledTimes(8);
+    } finally { stop(); vi.useRealTimers(); }
+  });
+});
 
 describe('hosting disk snapshot', () => {
   it.each([[79, 'ok'], [80, 'warning'], [90, 'critical'], [119, 'critical']])('buckets %i percent without triggering a scan on read', async (percent, expected) => {
@@ -65,9 +103,15 @@ describe('external probes', () => {
     expect(await probe('live', json({ revisionReady: false }))).toBe('revision mismatch');
     expect(await probe('ready', json({ revisionReady: true, dependencies: { store1: true, store2: false } }))).toBe('upstream unavailable');
     expect(await probe('store2', json({ discordReady: false }))).toBe('Discord disconnected');
-    expect(await probe('store2', json({ discordReady: true }))).toBe('ok');
+    expect(await probe('store2', json(healthy))).toBe('ok');
+    expect(await probe('store2', json({ ...healthy, discordRateLimits: null }))).toBe('rate-limit monitor missing');
+    expect(await probe('store1', json({ ...healthy, discordSafety: {} }))).toBe('Discord safeguard inactive');
+    expect(await probe('store1', json({ ...healthy, supplierAutobuyOrders: { workerRunning: false } }))).toBe('AutoBuy stopped');
+    expect(await probe('store1', json({ ...healthy, supplierAutobuyOrders: { workerRunning: true, lastRunAt: '2020-01-01' } }))).toBe('AutoBuy heartbeat stale');
+    expect(await probe('store1', json({ ...healthy, uptime: 60, supplierAutobuyOrders: {} }))).toBe('ok');
+    expect(await probe('store1', json({ ...healthy, discordRateLimits: { status: 'RATE_LIMIT_OBSERVED' } }))).toBe('ok');
     for (const [hostingDisk, result] of [['warning', 'disk >=80%'], ['critical', 'disk >=90%'], ['stale', 'disk sample unavailable'], ['ok', 'ok']]) {
-      expect(await probe('store1', json({ discordReady: true, hostingDisk }))).toBe(result);
+      expect(await probe('store1', json({ ...healthy, hostingDisk }))).toBe(result);
     }
   });
   it('rejects outages, invalid pages and timeouts without revealing response data', async () => {

@@ -1,4 +1,5 @@
 import { fork } from 'child_process';
+import { writeFileSync } from 'node:fs';
 import http from 'http';
 import { fileURLToPath } from 'url';
 import path from 'path';
@@ -6,6 +7,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { resolveLauncherPorts } from './utils/ports.js';
 import { acquireProcessLock } from './utils/processLock.js';
 import { watchLauncherConnection } from './utils/launcherConnection.js';
+import { startLauncherMonitor } from './utils/launcherMonitor.js';
+import { temporarilyUnavailable } from './utils/launcherResponse.js';
 import { resolveOAuthCallbackStore } from './utils/oauthCallbackRouting.js';
 import { isBookingPayosCode } from './utils/bookingPayos.js';
 
@@ -122,7 +125,9 @@ if (process.env.IS_CHILD_BOT === 'true') {
   } = resolveLauncherPorts(process.env);
 
   let launcherStopping = false;
+  let storesStopped;
   let childExitHandled = false;
+  let stopMonitor;
 
   console.log(`[LAUNCHER] Starting Store 1 (ENV_FILE=.env) on local port ${STORE1_PORT}...`);
   const child1 = fork(__filename, [], {
@@ -179,13 +184,31 @@ if (process.env.IS_CHILD_BOT === 'true') {
   }
 
   async function shutdownLauncher(signal, exitCode = 0) {
-    if (launcherStopping) return;
+    if (launcherStopping) {
+      if (signal === 'SIGTERM' || signal === 'SIGINT') {
+        await storesStopped;
+        process.exit(exitCode);
+      }
+      return;
+    }
     launcherStopping = true;
+    stopMonitor?.();
     console.log(`[LAUNCHER] ${signal} received. Stopping child processes...`);
-    await Promise.allSettled([
+    storesStopped = Promise.allSettled([
       terminateChild(child1, 'Store 1'),
       terminateChild(child2, 'Store 2'),
     ]);
+    await storesStopped;
+    if (signal === 'SIGUSR2' && [child1, child2].every(child => child.exitCode != null || child.signalCode != null)) {
+      // Retain only the locked public socket during the offline backup and
+      // installation. Never acknowledge the drain with a live SQLite writer.
+      try {
+        writeFileSync(path.join(process.cwd(), '.vibehost', 'drained-' + process.pid), 'ready', { flag: 'wx', mode: 0o600 });
+        console.log('[LAUNCHER] Stores stopped. Serving maintenance until release.');
+        setTimeout(() => process.exit(0), 10 * 60_000).unref();
+        return;
+      } catch { console.warn('[LAUNCHER] Maintenance unavailable. Using normal shutdown.'); }
+    }
     releaseLauncherLock();
     process.exit(exitCode);
   }
@@ -193,11 +216,13 @@ if (process.env.IS_CHILD_BOT === 'true') {
   // Handle process shutdown and wait until both internal HTTP ports are free
   // before the supervisor installs/starts the next revision.
   process.once('SIGTERM', () => void shutdownLauncher('SIGTERM'));
+  if (process.platform === 'linux') process.on('SIGUSR2', () => void shutdownLauncher('SIGUSR2'));
   process.once('SIGINT', () => void shutdownLauncher('SIGINT'));
   process.on('exit', releaseLauncherLock);
 
   // Create reverse proxy server for webhooks and dashboard
   const server = http.createServer(async (req, res) => {
+    if (launcherStopping) return temporarilyUnavailable(res);
     // Expose deploy/diagnostics logs with authorization
     if (req.url.startsWith('/api/public/logs/')) {
       try {
@@ -280,6 +305,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
         req.on('error', resolve);
       });
       if (bodyTooLarge) return;
+      if (launcherStopping) return temporarilyUnavailable(res);
 
       // Chỉ dò định tuyến khi URL chưa xác định rõ store (URL /webhooks/payos-store2
       // đã được ép targetPort=8080 ở trên — không cần tra DB nữa).
@@ -293,6 +319,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
             targetUrl = '/webhooks/payos';
           } else if (payosOrderCode) {
             const Database = (await import('better-sqlite3')).default;
+            if (launcherStopping) return temporarilyUnavailable(res);
             const code = Number(payosOrderCode);
 
             // Tra CẢ HAI database: order nằm ở DB nào thì route về đúng store đó.
@@ -333,10 +360,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
         proxyRes.pipe(res);
       });
 
-      connector.on('error', (err) => {
-        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(`Proxy Error: ${err.message}`);
-      });
+      connector.on('error', () => temporarilyUnavailable(res));
 
       connector.write(bodyData);
       connector.end();
@@ -354,6 +378,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
         const requestId = new URL(targetUrl, 'http://localhost').searchParams.get('request_id');
         if (requestId && /^[A-Za-z0-9_-]{6,80}$/.test(requestId)) {
           const Database = (await import('better-sqlite3')).default;
+          if (launcherStopping) return temporarilyUnavailable(res);
           const dbFiles = [
             { path: path.join(process.cwd(), 'data', 'shopbot.sqlite'), port: STORE1_PORT },
             { path: path.join(process.cwd(), 'data', 'shopbot-store2.sqlite'), port: STORE2_PORT },
@@ -393,14 +418,12 @@ if (process.env.IS_CHILD_BOT === 'true') {
 
     req.pipe(connector);
 
-    connector.on('error', (err) => {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end(`Proxy Error: ${err.message}`);
-    });
+    connector.on('error', () => temporarilyUnavailable(res));
   });
 
   // WebSocket upgrade forwarding for dashboard
   server.on('upgrade', (req, socket, head) => {
+    if (launcherStopping) return socket.destroy();
     const parsedUrl = new URL(req.url, 'http://localhost');
     const pathname = parsedUrl.pathname;
     
@@ -447,6 +470,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
   });
 
   server.listen(PORT, '0.0.0.0', () => {
+    if (!launcherStopping) stopMonitor = startLauncherMonitor({ store1Port: STORE1_PORT, store2Port: STORE2_PORT });
     console.log(`[LAUNCHER] Proxy server listening on port ${PORT}`);
   });
 }

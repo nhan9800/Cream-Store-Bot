@@ -39,7 +39,7 @@ export function isDiscordDirectMessagePaused(client) {
 }
 
 export function isDiscordMemberRecoveryPaused(client, applicationId) {
-  return complianceHold(client, applicationId) || states.get(client)?.quarantined === true;
+  return complianceHold(client, applicationId) || isDiscordDirectMessagePaused(client);
 }
 
 function ticketPingRecipient(channel, mentions, state) {
@@ -186,7 +186,8 @@ export function refreshDiscordSafetyState(client) {
       if (!expectedId || String(app?.id) !== String(expectedId)) throw new Error('Application identity mismatch');
       if (typeof app.bot_quarantined === 'boolean') {
         state.quarantined = app.bot_quarantined;
-        if (!app.bot_quarantined) state.dmBlockedUntil = 0;
+        // Application metadata must not cancel a live 20026 cooldown or
+        // the compliance hold imposed after a support decision.
         state.checkStatus = app.bot_quarantined ? 'QUARANTINED' : 'CHECKED';
       } else state.checkStatus = 'UNKNOWN';
       state.checkedAt = new Date().toISOString();
@@ -219,8 +220,11 @@ export async function startDiscordSafetyMonitor(client) {
 export function getDiscordSafetyHealth(client = latestClient) {
   const state = states.get(client);
   if (!state) return { status: 'NOT_INSTALLED', applicationQuarantined: null };
+  const hold = complianceHold(client);
+  const pauseReason = hold ? 'COMPLIANCE_HOLD' : state.quarantined === true ? 'APPLICATION_QUARANTINED'
+    : state.dmBlockedUntil > Date.now() ? 'DISCORD_20026_COOLDOWN' : null;
   return { status: state.checkStatus, applicationQuarantined: state.quarantined, checkedAt: state.checkedAt,
-    complianceHold: complianceHold(client), directMessagesPaused: isDiscordDirectMessagePaused(client),
+    complianceHold: hold, pauseReason, directMessagesPaused: isDiscordDirectMessagePaused(client),
     memberRecoveryPaused: isDiscordMemberRecoveryPaused(client),
     invalidAuthentication: state.authInvalid, blockedRequests: state.blockedRequests, dmBlocks: state.dmBlocks,
     uploadBlocks: state.uploadBlocks, permissionBlocks: state.permissionBlocks, recoveryBlocks: state.recoveryBlocks,

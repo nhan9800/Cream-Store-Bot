@@ -129,7 +129,7 @@ export async function applyCustomerRoles(guild, customerId, { retryOnFailure = t
   } catch (error) {
     return fail(Number(error.code) === 10007 ? 'MEMBER_NOT_FOUND' : String(error.code || 'MEMBER_FETCH_FAILED'));
   }
-  if (!member) return fail('MEMBER_NOT_FOUND');
+  if (!member) return fail('MEMBER_FETCH_FAILED');
 
   const purchases = getCustomerPurchaseSummary(guild.id, customerId);
   const activity = getCustomerActivitySummary(guild.id, customerId);

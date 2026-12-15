@@ -7,8 +7,9 @@ on:
     paths:
       - '.github/workflows/production-health.yml'
       - 'scripts/check-production-health.mjs'
+      - 'src/utils/storeHealth.js'
   schedule:
-    - cron: '9-54/15 * * * *'
+    - cron: '7,22,37,52 * * * *'
 
 permissions:
   contents: read
@@ -26,7 +27,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          sparse-checkout: scripts/check-production-health.mjs
+          sparse-checkout: |
+            package.json
+            scripts/check-production-health.mjs
+            src/utils/storeHealth.js
           sparse-checkout-cone-mode: false
       - name: Check website, Discord connectivity and VibeHost usage
         run: |

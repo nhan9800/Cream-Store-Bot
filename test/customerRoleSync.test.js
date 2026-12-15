@@ -195,10 +195,44 @@ describe('paid website purchaser role synchronization', () => {
     const { client, guild, member } = mockDiscord();
     guild.members.fetch.mockRejectedValueOnce(Object.assign(new Error('Unknown member'), { code: 10007 }));
     expect(await syncCustomerRolesNow(client, guildId, customerId)).toMatchObject({ synced: false, error: 'MEMBER_NOT_FOUND' });
-    expect(job().status).toBe('PENDING');
+    expect(job().status).toBe('AWAITING_MEMBER');
+    expect(getCustomerRoleSyncState().queue).toMatchObject({ pending: 0, synced: 0, failed: 0, awaitingMember: 1, errors: [] });
+    const before = job();
+    backfillCustomerRoleSync();
+    expect(job()).toEqual(before);
+    expect(await processPendingCustomerRoles(client)).toMatchObject({ scanned: 0 });
+    expect(guild.members.fetch).toHaveBeenCalledTimes(1);
     queueCustomerRoleSync(guildId, customerId);
     expect(await syncCustomerRolesNow(client, guildId, customerId)).toMatchObject({ synced: true });
     expect(member.roles.cache.has(patronId)).toBe(true);
+  });
+
+  it('parks legacy misses once, never loses a newer refund and checks just one missed join behind live work', async () => {
+    const { client, guild, member } = mockDiscord();
+    const order = paidOrder();
+    for (let id = 0; id < 139; id++) queueCustomerRoleSync(guildId, '10000000000000' + String(id).padStart(3, '0'));
+    db.exec("UPDATE customer_role_sync_jobs SET attempts = 6, last_error = 'MEMBER_NOT_FOUND'");
+    db.prepare("UPDATE orders SET status = 'REFUNDED' WHERE order_code = ?").run(order.order_code);
+    expect(backfillCustomerRoleSync()).toMatchObject({ pending: 1, awaitingMember: 139, queued: 0 });
+    expect(getCustomerRoleSyncState().queue).toMatchObject({ pending: 1, failed: 0, awaitingMember: 139, errors: [] });
+    expect(await processPendingCustomerRoles(client)).toMatchObject({ scanned: 1, synced: 1 });
+    expect(member.roles.add).not.toHaveBeenCalled();
+    expect(guild.members.fetch).toHaveBeenCalledTimes(1);
+    db.exec("UPDATE customer_role_sync_jobs SET retry_at = '2001-01-01' WHERE status = 'AWAITING_MEMBER'");
+    backfillCustomerRoleSync();
+    expect(await processPendingCustomerRoles(client)).toMatchObject({ scanned: 1, synced: 1 });
+    expect(getCustomerRoleSyncState().queue.awaitingMember).toBe(138);
+    expect(member.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps ambiguous member reads and missing access retryable', async () => {
+    const { client, guild } = mockDiscord();
+    paidOrder();
+    guild.members.fetch.mockResolvedValueOnce(null).mockRejectedValueOnce({ code: 50001 });
+    for (const last_error of ['MEMBER_FETCH_FAILED', '50001']) {
+      await syncCustomerRolesNow(client, guildId, customerId);
+      expect(job()).toMatchObject({ status: 'PENDING', last_error });
+    }
   });
 
   it('backfills old web purchases and preserves pending retries across startup', async () => {
@@ -265,13 +299,13 @@ describe('paid website purchaser role synchronization', () => {
     const newVip = '999999999999999999';
     guild.roles.cache.set(newVip, { id: newVip });
     upsertGuildConfig({ guild_id: guildId, vip_role_id: newVip, ticket_category_id: '444444444444444444' });
-    expect(backfillCustomerRoleSync()).toMatchObject({ queued: 1, pending: 1, policyChanged: true });
+    expect(backfillCustomerRoleSync()).toMatchObject({ queued: 1, pending: 0, awaitingMember: 1, policyChanged: true });
     expect(db.prepare('SELECT * FROM customer_role_sync_jobs WHERE customer_id = ?').get(absent))
-      .toEqual({ ...before, revision: before.revision + 1 });
+      .toEqual({ ...before, status: 'AWAITING_MEMBER', revision: before.revision + 1 });
     expect(await processPendingCustomerRoles(client)).toMatchObject({ scanned: 1, synced: 1 });
     expect(member.roles.cache.has(newVip)).toBe(true);
     expect(member.send).not.toHaveBeenCalled();
-    expect(backfillCustomerRoleSync()).toMatchObject({ queued: 0, pending: 1, unchanged: 1, policyChanged: false });
+    expect(backfillCustomerRoleSync()).toMatchObject({ queued: 0, pending: 0, awaitingMember: 1, unchanged: 1, policyChanged: false });
   });
 
   it('rescans historical refunds and stale synced jobs without changing money or unrelated roles', async () => {
@@ -303,8 +337,8 @@ describe('paid website purchaser role synchronization', () => {
     db.prepare("UPDATE customer_role_sync_jobs SET attempts = 4, retry_at = ?, last_error = 'MEMBER_NOT_FOUND' WHERE guild_id = ?")
       .run('2099-01-01T00:00:00.000Z', guildId);
     const before = job();
-    expect(backfillCustomerRoleSync()).toMatchObject({ scanned: 1, queued: 0, pending: 1, skipped: 1 });
-    expect(job()).toEqual({ ...before, revision: before.revision + 1 });
+    expect(backfillCustomerRoleSync()).toMatchObject({ scanned: 1, queued: 0, pending: 0, awaitingMember: 1, skipped: 1 });
+    expect(job()).toEqual({ ...before, status: 'AWAITING_MEMBER', revision: before.revision + 1 });
     expect(db.prepare('SELECT COUNT(*) AS n FROM customer_role_sync_jobs').get().n).toBe(2);
     expect(JSON.stringify(getCustomerRoleSyncState())).not.toContain(customerId);
   });
@@ -427,9 +461,9 @@ describe('paid website purchaser role synchronization', () => {
 });
 
 describe('customer role retry delays', () => {
-  it('backs absent members off from one hour to one day while other failures stay short', () => {
+  it('uses a weekly missed-join fallback while other failures stay short', () => {
     expect([1, 2, 3, 4, 5, 6, 9].map((attempts) => retryDelayMinutes('MEMBER_NOT_FOUND', attempts)))
-      .toEqual([60, 120, 240, 480, 960, 1440, 1440]);
+      .toEqual(Array(7).fill(7 * 24 * 60));
     expect([1, 2, 6, 9].map((attempts) => retryDelayMinutes('DISCORD_UNAVAILABLE', attempts))).toEqual([2, 4, 60, 60]);
   });
 });
