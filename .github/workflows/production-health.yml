@@ -8,11 +8,13 @@ on:
       - '.github/workflows/production-health.yml'
       - 'scripts/check-production-health.mjs'
       - 'src/utils/storeHealth.js'
+      - 'src/utils/publicMonitor.js'
   schedule:
     - cron: '7,22,37,52 * * * *'
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: cenar-uptime
@@ -36,3 +38,18 @@ jobs:
         run: |
           echo "Triggered by ${{ github.event_name }} at $(date -u +%FT%TZ)"
           node scripts/check-production-health.mjs
+      - name: Alert on two missed scheduled observations
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/production-health.yml/runs?branch=main&event=schedule&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion=="success" or .conclusion=="failure") | .run_started_at] | max // ""')
+          LAST_SAMPLE="$last" node --input-type=module <<'NODE'
+          import { hasScheduleGap } from './scripts/check-production-health.mjs';
+          if (hasScheduleGap(process.env.LAST_SAMPLE)) {
+            console.error('::error::SCHEDULE GAP: no previous GitHub sample in 30 min. Check /api/health/monitor for independent coverage.');
+            process.exitCode = 1;
+          }
+          NODE

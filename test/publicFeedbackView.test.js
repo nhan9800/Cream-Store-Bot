@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { buildPublicFeedbackView } from '../src/services/publicFeedbackView.js';
+import { buildPublicFeedbackView, feedbackLimit } from '../src/services/publicFeedbackView.js';
+
+it('keeps regular pagination bounded and opts in only the fixed anonymous snapshot', () => {
+  const snapshot = { view: 'public-snapshot', limit: '500', offset: '0', min_stars: '1' };
+  expect(feedbackLimit(snapshot)).toBe(500);
+  expect(feedbackLimit({})).toBe(20);
+  for (const other of [{ q: 'abc' }, { offset: '1' }, { customer_id: '123' },
+    { view: '' }, { limit: '1000' }, { min_stars: '4' }]) {
+    expect(feedbackLimit({ ...snapshot, ...other })).toBe(100);
+  }
+});
 
 describe('buildPublicFeedbackView', () => {
   it('keeps public review content while dropping customer and order identifiers', () => {
