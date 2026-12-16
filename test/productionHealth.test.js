@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDiskMonitor } from '../src/services/hostingDiskMonitor.js';
-import { checkProduction, endpoints, probe } from '../scripts/check-production-health.mjs';
+import { checkProduction, endpoints, hasScheduleGap, monitorSample, probe } from '../scripts/check-production-health.mjs';
+import { startPublicMonitor } from '../src/utils/publicMonitor.js';
 import { startLauncherMonitor } from '../src/utils/launcherMonitor.js';
 
 const healthy = {
@@ -160,12 +161,23 @@ describe('external probes', () => {
     expect(check.mock.calls.flat()).toEqual([...Object.keys(endpoints), 'ready', 'store2', 'store2']);
     expect(wait.mock.calls.flat()).toEqual([20_000, 40_000]);
   });
-  it('warns on a partially denied runner without claiming the denied endpoint is up', async () => {
+  it('marks a partially blocked runner inconclusive unless corroborated for each path', async () => {
     const log = vi.fn();
     const check = vi.fn(async name => ['live', 'catalog'].includes(name) ? 'HTTP 403' : 'ok');
-    expect(await checkProduction({ check, wait: vi.fn(), log })).toEqual([]);
+    expect(await checkProduction({ check, wait: vi.fn(), log })).toEqual(['live', 'catalog']);
     expect(check).toHaveBeenCalledTimes(5);
     expect(log.mock.calls.filter(([line]) => line.startsWith('::warning::'))).toHaveLength(2);
+    const now = () => 3_000_000;
+    const sample = { sampledAt: now() - 60_000, stale: false, results: { live: 'ok', catalog: 'denied' } };
+    const run = () => checkProduction({ check, now, wait: vi.fn(), log, sample });
+    expect(await run()).toEqual(['catalog']);
+    sample.results.catalog = 'ok';
+    expect(await run()).toEqual([]);
+    sample.sampledAt = now() - 1_800_000;
+    expect(await run()).toEqual(['live', 'catalog']);
+    sample.sampledAt = now() + 1;
+    expect(await run()).toEqual(['live', 'catalog']);
+    expect(await monitorSample(async () => new Response('private', { status: 403 }))).toBeNull();
   });
   it('fails when all website evidence is denied or any actual outage remains', async () => {
     const run = check => checkProduction({ check, wait: vi.fn(), log: vi.fn() });
@@ -173,6 +185,45 @@ describe('external probes', () => {
     expect(await run(name => name === 'store2' ? 'HTTP 403' : 'ok')).toEqual(['store2']);
     let calls = 0;
     expect(await run(name => name === 'ready' ? (calls++ ? 'HTTP 403' : 'HTTP 503') : 'ok')).toEqual(['ready']);
-    expect(await run(name => name === 'live' ? 'HTTP 403' : name === 'ready' ? 'HTTP 503' : 'ok')).toEqual(['ready']);
+    expect(await run(name => name === 'live' ? 'HTTP 403' : name === 'ready' ? 'HTTP 503' : 'ok')).toEqual(['ready', 'live']);
+  });
+});
+
+describe('independent public observations', () => {
+  it('recognizes missing GitHub intervals and rejects malformed or future evidence', () => {
+    const end = Date.now();
+    for (const age of [1_800_000, 3_600_000, -1]) {
+      expect(hasScheduleGap(new Date(end - age).toISOString(), end)).toBe(true);
+    }
+    expect(hasScheduleGap('', end)).toBe(true);
+    expect(hasScheduleGap(new Date(end - 900_000).toISOString(), end)).toBe(false);
+  });
+  it('samples independently for 24 simulated hours without repeating a blocked check', async () => {
+    vi.useFakeTimers();
+    const check = vi.fn(name => name === 'catalog' ? 'HTTP 403' : name === 'live' ? 'private' : 'ok');
+    const log = vi.fn();
+    const monitor = startPublicMonitor({ log, file: null, run: args => checkProduction({ ...args, check, wait: vi.fn() }) });
+    try {
+      expect(monitor.status().results).toBeNull();
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(monitor.status()).toMatchObject({ stale: false, samples24h: 96, gaps24h: 0,
+        results: { live: 'failed', catalog: 'denied', ready: 'ok', store1: 'ok', store2: 'ok' } });
+      expect(check.mock.calls.filter(([name]) => name === 'catalog')).toHaveLength(96);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+    } finally { monitor.stop(); vi.useRealTimers(); }
+  });
+  it('alerts once if two samples are missed, never overlaps, and stops on drain', async () => {
+    vi.useFakeTimers();
+    const log = vi.fn();
+    const run = vi.fn(() => new Promise(() => {}));
+    const monitor = startPublicMonitor({ log, file: null, run });
+    try {
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+      expect(monitor.status().stale).toBe(true);
+      expect(log).toHaveBeenCalledExactlyOnceWith('[PUBLIC-HEALTH] ALERT missing two consecutive samples');
+      expect(run).toHaveBeenCalledOnce();
+      monitor.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { monitor.stop(); vi.useRealTimers(); }
   });
 });

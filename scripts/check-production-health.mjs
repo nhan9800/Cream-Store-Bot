@@ -80,12 +80,29 @@ export async function probe(name, request = fetch, log = () => {}, now = Date.no
   }
 }
 
-export async function checkProduction({ wait = delay, log = console.log, now = Date.now, check = name => probe(name, fetch, log, now) } = {}) {
+export function hasScheduleGap(last, now = Date.now()) {
+  const elapsed = now - Date.parse(last);
+  return !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 30 * 60_000;
+}
+
+export async function monitorSample(request = fetch) {
+  try {
+    const response = await request(endpoints.store1 + '/monitor', {
+      signal: AbortSignal.timeout(8000), redirect: 'error', cache: 'no-store',
+    });
+    if (response.status === 200) return await response.json();
+    await response.body?.cancel();
+  } catch { /* no independent proof */ }
+  return null;
+}
+
+export async function checkProduction({
+  wait = delay, log = console.log, now = Date.now, check = name => probe(name, fetch, log, now),
+  onResult = () => {}, sample = null,
+} = {}) {
   let pending = Object.keys(endpoints);
-  const web = ['live', 'ready', 'catalog'];
   const denied = new Set();
   const stopped = new Set();
-  const confirmed = new Set();
   for (const pause of [0, 20_000, 40_000]) {
     if (pause) await wait(pause);
     const failures = [];
@@ -93,16 +110,16 @@ export async function checkProduction({ wait = delay, log = console.log, now = D
     for (const name of pending) {
       const start = now();
       const result = await check(name);
+      onResult(name, result);
       const elapsed = now() - start;
       log(`${name} ${elapsed} ms — ${result}`);
       if (result === 'ok') {
         if (pause) log(`::warning::${name} recovered on retry. Check the earlier failure in this run.`);
         if (elapsed >= 5000) log(`::warning::${name} slow response (${elapsed} ms).`);
-        confirmed.add(name);
       } else if (result === 'HTTP 403') {
         // A denied runner cannot determine health. Do not retry an access
         // denial or let it mask a previous 5xx, timeout or invalid response.
-        if (!web.includes(name) || pause) stopped.add(name);
+        if (name.startsWith('store') || pause) stopped.add(name);
         else denied.add(name);
         log(`::warning::${name} denied this monitoring request (HTTP 403). Status unknown.`);
       } else {
@@ -112,19 +129,35 @@ export async function checkProduction({ wait = delay, log = console.log, now = D
     pending = failures;
     if (!pending.length) break;
   }
-  // A ready response already verifies liveness. If ready is unavailable to
-  // this runner, require a working website and both independent bot checks.
-  if (denied.size && !web.some(name => confirmed.has(name))) {
-    log('::error::Website could not be verified from this runner.');
-    return [...pending, ...stopped, ...denied];
+  // Readiness alone does not prove the HTML was served. Corroborate only a
+  // first-pass denial, never a real failure or a denial after a failed retry.
+  const age = now() - sample?.sampledAt;
+  const fresh = Number.isSafeInteger(sample?.sampledAt) && sample.stale === false &&
+    age >= 0 && age < 30 * 60_000;
+  for (const name of denied) {
+    if (fresh && sample.results?.[name] === 'ok') {
+      log(`::warning::${name} blocked here, verified separately on VibeHost ${Math.floor(age / 1000)}s ago.`);
+      denied.delete(name);
+    } else {
+      log(`::error::INCONCLUSIVE ${name}: HTTP 403 without fresh independent confirmation. Not an outage diagnosis.`);
+    }
   }
-  return [...pending, ...stopped];
+  return [...pending, ...stopped, ...denied];
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const failed = await checkProduction();
+  const sample = process.env.GITHUB_ACTIONS === 'true' ? await monitorSample() : null;
+  const failed = await checkProduction({ sample });
+  if (process.env.GITHUB_ACTIONS === 'true' && (!Number.isSafeInteger(sample?.sampledAt) ||
+      sample.stale !== false || Date.now() - sample.sampledAt >= 30 * 60_000 || sample.sampledAt > Date.now())) {
+    if (process.env.GITHUB_EVENT_NAME === 'push') console.warn('::warning::Independent monitor not yet confirmed before promotion.');
+    else {
+      console.error('::error::Independent monitor missing, stale, or unreachable. Check sampling separately.');
+      process.exitCode = 1;
+    }
+  }
   if (failed.length) {
-    console.error('::error::Cenar production checks failed after retries - ' + failed.join(', '));
+    console.error('::error::Cenar endpoints failed or unverified - ' + failed.join(', '));
     process.exitCode = 1;
   }
 }

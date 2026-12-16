@@ -128,6 +128,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
   let storesStopped;
   let childExitHandled = false;
   let stopMonitor;
+  let publicMonitor;
 
   console.log(`[LAUNCHER] Starting Store 1 (ENV_FILE=.env) on local port ${STORE1_PORT}...`);
   const child1 = fork(__filename, [], {
@@ -193,6 +194,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
     }
     launcherStopping = true;
     stopMonitor?.();
+    publicMonitor?.stop();
     console.log(`[LAUNCHER] ${signal} received. Stopping child processes...`);
     storesStopped = Promise.allSettled([
       terminateChild(child1, 'Store 1'),
@@ -223,6 +225,11 @@ if (process.env.IS_CHILD_BOT === 'true') {
   // Create reverse proxy server for webhooks and dashboard
   const server = http.createServer(async (req, res) => {
     if (launcherStopping) return temporarilyUnavailable(res);
+    if (req.method === 'GET' && req.url === '/api/health/monitor' && publicMonitor) {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(publicMonitor.status()));
+      return;
+    }
     // Expose deploy/diagnostics logs with authorization
     if (req.url.startsWith('/api/public/logs/')) {
       try {
@@ -470,6 +477,11 @@ if (process.env.IS_CHILD_BOT === 'true') {
   });
 
   server.listen(PORT, '0.0.0.0', () => {
+    if (process.env.NODE_ENV === 'production' && process.platform === 'linux') {
+      import('./utils/publicMonitor.js').then(({ startPublicMonitor }) => {
+        if (!launcherStopping) publicMonitor = startPublicMonitor();
+      }).catch(() => console.error('[PUBLIC-HEALTH] ALERT monitor unavailable'));
+    }
     if (!launcherStopping) stopMonitor = startLauncherMonitor({ store1Port: STORE1_PORT, store2Port: STORE2_PORT });
     console.log(`[LAUNCHER] Proxy server listening on port ${PORT}`);
   });

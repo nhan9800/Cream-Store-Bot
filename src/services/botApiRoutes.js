@@ -78,7 +78,7 @@ import {
   refreshYoutubeWarrantyClaimNotification,
     submitYoutubeWarrantyGmail,
 } from './youtubeWarrantyClaimService.js';
-import { buildPublicFeedbackView } from './publicFeedbackView.js';
+import { buildPublicFeedbackView, feedbackLimit } from './publicFeedbackView.js';
 import { getMusicRuntimeStatus } from './musicPlayerService.js';
 import { supplierAutobuyRuntime } from './supplierAutobuyRuntime.js';
 import { getSupplierAutobuyPanelHealth, getSupplierAutobuyPanelsHealth } from './supplierAutobuyPanelService.js';
@@ -1072,8 +1072,8 @@ export function registerBotApiRoutes(app) {
     // ── FEEDBACKS — lấy review của customer hoặc all ────────
     app.get('/api/bot/feedbacks', async (req, res) => {
         try {
-            const { customer_id, limit = 20, min_stars, offset = 0, q = '' } = req.query;
-            const lim = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+            const { customer_id, min_stars, offset = 0, q = '' } = req.query;
+            const lim = feedbackLimit(req.query);
             const off = Math.min(10_000, Math.max(0, parseInt(offset, 10) || 0));
             const minStars = min_stars
                 ? Math.min(5, Math.max(1, parseInt(min_stars, 10) || 1))
@@ -1101,7 +1101,7 @@ export function registerBotApiRoutes(app) {
             const sql = `
                 SELECT id, guild_id, order_code, customer_id, product_id, product_name, stars, content, created_at, updated_at
                 FROM feedbacks ${whereSql}
-                ORDER BY created_at DESC
+                ORDER BY created_at DESC, id DESC
                 LIMIT @lim OFFSET @offset
             `;
             params.lim = lim;
