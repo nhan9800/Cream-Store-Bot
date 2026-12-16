@@ -16,6 +16,9 @@ TARGET_SHA=""
 STOPPING=false
 SUPERVISOR_EXCLUSIVE=false
 DEPENDENCY_STAGE=""
+PREPARED_STAGE=""
+PREPARED_SHA=""
+UPDATE_STARTED=0
 RUNTIME_CHECK="${STATE_DIR}/check-runtime-dependencies.mjs"
 SUPERVISOR_HASH=""
 LAST_DEPENDENCY_CLEANUP_SECONDS=0
@@ -77,10 +80,10 @@ backup_databases() {
 
 validate_environment() {
   log "Validating Store 1 environment"
-  ENV_FILE=.env npm run check:env || return 1
+  ENV_FILE=.env node scripts/check-env.js || return 1
 
   log "Validating Store 2 environment"
-  ENV_FILE=.env.store2 npm run check:env || return 1
+  ENV_FILE=.env.store2 node scripts/check-env.js || return 1
 }
 
 run_staged_npm() (
@@ -110,6 +113,11 @@ install_dependencies() {
   # intentionally not copied into the stage.
   mkdir -p "$stage/scripts" || return 1
   cp scripts/patch-dependency-compat.js "$stage/scripts/" || return 1
+  build_stage "$stage" && activate_stage "$stage"
+}
+
+build_stage() {
+  local stage="$1"
   log 'Installing dependencies in an isolated staging directory'
   if ! run_staged_npm "$stage"; then
     log "Dependency staging failed; existing node_modules preserved (stage: ${stage})"
@@ -120,6 +128,11 @@ install_dependencies() {
     return 1
   fi
   node "$RUNTIME_CHECK" "$stage" || return 1
+}
+
+activate_stage() {
+  local stage="$1"
+  [[ -d "$stage/node_modules" && ! -L "$stage/node_modules" ]] || return 1
   if [[ -d node_modules ]]; then
     mv node_modules "${stage}/previous-node_modules" || return 1
   fi
@@ -133,6 +146,29 @@ install_dependencies() {
 
 runtime_valid() {
   node "$RUNTIME_CHECK" "$APP_ROOT" >/dev/null 2>&1
+}
+
+# Materialize only the install inputs from the verified commit. No checkout,
+# active modules, database, environment file or launcher is changed here.
+prepare_dependencies_online() {
+  local current="$1" target="$2" stage file status
+  local started=$SECONDS
+  PREPARED_STAGE=""
+  PREPARED_SHA=""
+  local inputs=(package.json package-lock.json scripts/patch-dependency-compat.js vendor/discord-voip-7.2.0-cenar.1.tgz)
+  git diff --quiet "$current" "$target" -- "${inputs[@]}"
+  status=$?
+  [[ "$status" -ne 0 ]] || return 0
+  [[ "$status" -eq 1 && "$target" =~ ^[0-9a-f]{40}$ ]] || return 1
+  stage="$(mktemp -d "${STATE_DIR}/dependencies-XXXXXXXX")" || return 1
+  mkdir -p "$stage/scripts" "$stage/vendor" || return 1
+  for file in "${inputs[@]}"; do
+    git show "$target:$file" > "$stage/$file" || return 1
+  done
+  build_stage "$stage" || return 1
+  PREPARED_STAGE="$stage"
+  PREPARED_SHA="$target"
+  log "Dependencies verified online for $target in $((SECONDS - started))s"
 }
 
 cleanup_old_dependency_stages() {
@@ -158,13 +194,28 @@ install_dependencies_for_transition() {
   local to_sha="$2"
   local diff_status=0
 
+  if [[ -n "$PREPARED_STAGE" && "$to_sha" == "$PREPARED_SHA" ]]; then
+    local file
+    for file in package.json package-lock.json scripts/patch-dependency-compat.js vendor/discord-voip-7.2.0-cenar.1.tgz; do
+      # Only Git and coreutils are guaranteed on the hosting image.
+      local expected actual
+      expected="$(sha256sum < "$PREPARED_STAGE/$file")" || return 1
+      actual="$(sha256sum < "$file")" || return 1
+      [[ "$expected" == "$actual" ]] || return 1
+    done
+    activate_stage "$PREPARED_STAGE" || return 1
+    PREPARED_STAGE=""
+    PREPARED_SHA=""
+    return 0
+  fi
+
   if ! runtime_valid; then
     log "Dependencies are missing or incomplete; repairing the installation"
     install_dependencies
     return $?
   fi
 
-  git diff --quiet "$from_sha" "$to_sha" -- package.json package-lock.json
+  git diff --quiet "$from_sha" "$to_sha" -- package.json package-lock.json scripts/patch-dependency-compat.js vendor/
   diff_status=$?
   if [[ "$diff_status" -eq 0 ]]; then
     log "Dependency manifests are unchanged; reusing verified node_modules"
@@ -191,7 +242,11 @@ rollback_source() {
     mv "${DEPENDENCY_STAGE}/previous-node_modules" node_modules || return 1
     DEPENDENCY_STAGE=""
   fi
-  if [[ -z "$failed_sha" ]]; then
+  # Failed activation can leave the old modules intact. Avoid taking the
+  # already-restored bot offline for another download during rollback.
+  if runtime_valid; then
+    log 'Rollback runtime verified'
+  elif [[ -z "$failed_sha" ]]; then
     install_dependencies || return 1
   else
     install_dependencies_for_transition "$failed_sha" "$previous_sha" || return 1
@@ -272,7 +327,7 @@ install_revision() {
   if [[ "$SUPERVISOR_HASH" != "$(sha256sum scripts/vibehost-supervisor.sh | cut -d' ' -f1)" ]]; then
     log 'Reloading updated supervisor before starting stores'
     stop_bot
-    exec bash "$APP_ROOT/scripts/vibehost-supervisor.sh" 9>&-
+    exec bash "$APP_ROOT/scripts/vibehost-supervisor.sh" --resume-verified "$target_sha" 9>&-
   fi
 }
 
@@ -457,13 +512,20 @@ fi
 log "Watching ${GIT_REMOTE}/${GIT_BRANCH} every ${POLL_SECONDS}s"
 
 UPDATE_REQUESTED=false
+RESUME_SHA=""
+if [[ "${1:-}" == --resume-verified ]]; then RESUME_SHA="${2:-}"; fi
 while [[ "$STOPPING" == false ]]; do
   if [[ "$UPDATE_REQUESTED" == true ]]; then
     # Install the exact SHA already fetched while both stores were online.
     # Keep the maintenance socket until all offline validation is complete.
     install_revision "$TARGET_SHA" || true
-    stop_bot
+    log "Offline validation completed after $((SECONDS - UPDATE_STARTED))s"
+    PREPARED_STAGE=""
+    PREPARED_SHA=""
     UPDATE_REQUESTED=false
+  elif [[ -n "$RESUME_SHA" && "$RESUME_SHA" == "$(read_marker "$INSTALLED_REVISION_FILE")" && "$RESUME_SHA" == "$(git rev-parse HEAD)" ]]; then
+    # Same checked-out SHA after supervisor exec. Still run the runtime gate.
+    RESUME_SHA=""
   elif refresh_target; then
     install_revision "$TARGET_SHA" || true
   fi
@@ -471,6 +533,7 @@ while [[ "$STOPPING" == false ]]; do
   CURRENT_READY_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
   INSTALLED_READY_SHA="$(read_marker "$INSTALLED_REVISION_FILE")"
   if [[ -z "$CURRENT_READY_SHA" || "$CURRENT_READY_SHA" != "$INSTALLED_READY_SHA" ]] || ! runtime_valid; then
+    stop_bot
     log "No validated revision is ready; retrying in ${POLL_SECONDS}s"
     sleep "$POLL_SECONDS" &
     WAIT_PID=$!
@@ -478,10 +541,12 @@ while [[ "$STOPPING" == false ]]; do
     continue
   fi
 
-  cleanup_old_dependency_stages
+  # Keep serving Retry-After until the final runtime gate has passed.
+  stop_bot
   log "Starting bot from revision ${CURRENT_READY_SHA}"
   node src/index.js 9>&- &
   BOT_PID=$!
+  cleanup_old_dependency_stages
   UPDATE_REQUESTED=false
 
   while kill -0 "$BOT_PID" 2>/dev/null; do
@@ -498,6 +563,14 @@ while [[ "$STOPPING" == false ]]; do
       FAILED_SHA="$(read_marker "$FAILED_REVISION_FILE")"
       if [[ "$TARGET_SHA" != "$CURRENT_SHA" && "$TARGET_SHA" != "$FAILED_SHA" ]]; then
         log "New verified revision detected: ${TARGET_SHA}"
+        if ! prepare_dependencies_online "$CURRENT_SHA" "$TARGET_SHA"; then
+          log "Online dependency preparation failed for $TARGET_SHA; preserving both stores and waiting for a new revision"
+          write_marker "$FAILED_REVISION_FILE" "$TARGET_SHA"
+          continue
+        fi
+        [[ "$STOPPING" == false ]] || break
+        kill -0 "$BOT_PID" 2>/dev/null || break
+        UPDATE_STARTED=$SECONDS
         UPDATE_REQUESTED=true
         prepare_update
         break

@@ -24,6 +24,26 @@ function setup() {
   return dir;
 }
 describe('supervisor dependency recovery', () => {
+  it.each(['ok', 'bad install', 'changed inputs', 'rollback'])('stages before drain with live modules intact: %s', scenario => {
+    const dir = setup();
+    const result = spawnSync(bash, ['-c', [
+      'export VIBEHOST_APP_ROOT="$PWD"',
+      'source functions.sh',
+      'target=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'git() { case "$1" in diff) return 1;; show) cat "${2#*:}";; rev-parse) echo "$target";; reset) return 0;; *) return 99;; esac; }',
+      'run_staged_npm() { mkdir "$1/node_modules" && touch "$1/node_modules/new" && [[ "$scenario" != "bad install" ]]; }',
+      'node() { return 0; }',
+      'if ! prepare_dependencies_online previous "$target"; then [[ "$scenario" == "bad install" && -z "$PREPARED_STAGE" ]] && exit 0; exit 22; fi',
+      '[[ -f node_modules/original && -f "$PREPARED_STAGE/node_modules/new" && -z "$DEPENDENCY_STAGE" ]] || exit 23',
+      'if [[ "$scenario" == "changed inputs" ]]; then echo "{}" >> package-lock.json; fi',
+      'if ! install_dependencies_for_transition previous "$target"; then [[ "$scenario" == "changed inputs" ]] && exit 0; exit 24; fi',
+      '[[ -f node_modules/new && -f "$DEPENDENCY_STAGE/previous-node_modules/original" ]] || exit 25',
+      'if [[ "$scenario" == rollback ]]; then install_dependencies() { return 77; }; rollback_source previous || exit 26; fi',
+    ].join('\n')], { cwd: dir, encoding: 'utf8', env: { ...process.env, scenario } });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'node_modules', 'original'))).toBe(scenario !== 'ok');
+    if (scenario === 'rollback') expect(fs.readFileSync(path.join(dir, 'REVISION'), 'utf8').trim()).toBe('previous');
+  });
   it.each([0, 23])('discards only this install cache on npm exit %i', code => {
     const dir = setup();
     const result = spawnSync(bash, ['-c', [
