@@ -19,7 +19,9 @@ describe('VibeHost supervisor dependency staging', () => {
   it('skips crash delay and a second remote fetch for planned changes, retaining backups and rollback', async () => {
     const source = await readFile(supervisorPath, 'utf8');
     const loop = source.slice(source.indexOf('while [[ "$STOPPING" == false ]]'));
-    expect(loop).toMatch(/if \[\[ "\$UPDATE_REQUESTED" == true \]\]; then[^]*?install_revision "\$TARGET_SHA" \|\| true\s+stop_bot\s+UPDATE_REQUESTED=false\s+elif refresh_target/);
+    expect(loop).toMatch(/if \[\[ "\$UPDATE_REQUESTED" == true \]\]; then[^]*?install_revision "\$TARGET_SHA" \|\| true[^]*?UPDATE_REQUESTED=false\s+elif \[\[ -n "\$RESUME_SHA"[^]*?elif refresh_target/);
+    expect(loop).toMatch(/if ! prepare_dependencies_online[^]*?continue\s+fi[^]*?prepare_update/);
+    expect(loop).toMatch(/! runtime_valid; then[^]*?fi[^]*?stop_bot\s+log "Starting bot[^]*?BOT_PID=\$!\s+cleanup_old_dependency_stages/);
     expect(loop).toMatch(/UPDATE_REQUESTED=true\s+prepare_update\s+break/);
     expect(loop).toMatch(/if \[\[ "\$UPDATE_REQUESTED" == true \]\]; then\s+continue\s+fi[^]*sleep "\$RESTART_DELAY_SECONDS"/);
     expect(source).toContain('if ! backup_databases "$backup_revision"');
