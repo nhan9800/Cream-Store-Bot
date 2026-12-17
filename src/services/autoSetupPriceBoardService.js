@@ -26,7 +26,7 @@ import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
 import { listForumPosts, upsertForumPost } from './forumPublicationService.js';
 
-export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.33';
+export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.34';
 const publicationStates = new Map();
 export function getPriceBoardPublicationState(guildId) {
   return publicationStates.get(String(guildId)) || { status: 'not_started' };
@@ -140,7 +140,18 @@ export const PRICE_GROUPS = [
     note: 'Giải pháp trọn gói cho store từ 500.000đ–1.000.000đ: setup Discord, bot booking/bảng giá/store, website đồng bộ và tặng hosting bot 3 tháng đầu.',
     match: (p) => ['SERVICE', 'service'].includes(p.service_type),
   },
+  {
+    key: 'exitlag', titleSlot: 'cenar_ui26_rocket', title: 'ExitLag', accent: 0xEC3347,
+    note: 'Bảo hành trọn thời hạn của từng gói.',
+    match: (p) => p.service_type === 'exitlag' && Object.hasOwn(exitLagPlans, p.product_key),
+  },
 ];
+
+const exitLagPlans = {
+  'exitlag-1-month': ['Gói tháng', 'Có liền.', 'Monthly', 'Available immediately.'],
+  'exitlag-12-months': ['Gói năm riêng', 'Thường có liền, không cần chờ ghép nhóm.', 'Individual annual', 'Usually available immediately.'],
+  'exitlag-12-months-group': ['Gói năm ghép', 'Kích hoạt khi đủ 5 người. Thường chờ 4–5 ngày, có thể đến 1 tuần.', 'Group annual', 'Starts once all 5 slots fill. Usually 4–5 days, sometimes up to a week.'],
+};
 
 const PRODUCT_SLOT_ALIASES = {
   claude_ai: 'brand_claude',
@@ -320,10 +331,42 @@ export function buildPricePortalPayload(guildId, guildConfig, panels = []) {
   };
 }
 
+function buildExitLagPanel(E, group, products, international) {
+  const icon = slot => E(slot) || '';
+  const container = new ContainerBuilder().setAccentColor(group.accent);
+  const line = content => container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
+  const divide = () => container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  line(`## ${icon(group.titleSlot) || icon('icon_sparkle')} ExitLag\n> ${icon('cenar_ui27_shield')} **${group.note}**`);
+  const select = new StringSelectMenuBuilder().setCustomId('product:select')
+    .setPlaceholder(international ? 'Choose an ExitLag plan' : 'Chọn gói ExitLag để mua');
+  products.forEach((product, index) => {
+    const [label, timing] = exitLagPlans[product.product_key].slice(international ? 2 : 0);
+    const duration = getDurationText(product, international);
+    const price = international ? formatInternationalPrice(product.price) : Number(product.price).toLocaleString('vi-VN') + 'đ';
+    const artwork = ['cenar_ui27_check','cenar_ui27_crown','cenar_ui27_group'][index];
+    divide();
+    line([
+      `### ${icon('cenar_ui27_num'+(index+1))} ${label}`,
+      `> ${icon(['cenar_ui27_money','cenar_ui27_price','cenar_ui27_wallet'][index])} **${international ? 'Price' : 'Giá bán'}:** **${price}**  ·  **${international ? 'Duration' : 'Thời hạn'}:** ${duration}`,
+      `> ${icon(artwork)} ${timing}`,
+    ].join('\n'));
+    const emoji = E.component(['cenar_ui27_play','cenar_ui27_diamond','cenar_ui27_queue'][index]) || E.component('order_product');
+    select.addOptions({ label: international ? label : product.name, value: String(product.id),
+      description: `${price} · ${duration} · ${timing}`.slice(0,100), ...(emoji ? { emoji } : {}) });
+  });
+  divide();
+  line(international
+    ? `${icon('cenar_ui27_ticket_open')} Send only a Gmail address never registered with ExitLag in your private ticket.\n-# ${icon('cenar_ui27_verified')} Never send a password or OTP.`
+    : `${icon('cenar_ui27_ticket_open')} Trong ticket riêng, bạn chỉ cần gửi **địa chỉ Gmail chưa từng đăng ký ExitLag**.\n-# ${icon('cenar_ui27_verified')} Không gửi mật khẩu hay mã OTP.`);
+  return { components: [container, new ActionRowBuilder().addComponents(select)],
+    flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+}
+
 export function buildPriceGroupPayload(guildId, group, products) {
   const E = createPriceBoardEmojiResolver(guildId);
   const international = isInternationalGuild(guildId);
   if (international) group = translateCatalogGroup(group);
+  if (group.key === 'exitlag') return buildExitLagPanel(E, group, products, international);
   const groupArt = { decor_nitro: 'cenar_decor27_pink', decor_no_nitro: 'cenar_decor27_gold', services: 'cenar_code27_dev' }[group.key];
   const groupIcon = (groupArt && E(groupArt)) || E(group.titleSlot);
   const container = new ContainerBuilder().setAccentColor(group.accent || config.accentColorPrimary);

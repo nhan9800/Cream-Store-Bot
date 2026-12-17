@@ -54,6 +54,7 @@ const PRODUCT_HINT_GROUPS = Object.freeze([
   ['claude', ['claude']],
   ['adobe', ['adobe']],
   ['gearup', ['gearup', 'booster']],
+  ['exitlag', ['exitlag', 'exit lag']],
   ['locket', ['locket', 'locket gold']],
   ['windows', ['windows', 'win 10', 'win 11']],
   ['development', ['thiet ke website', 'design website', 'setup server', 'bot custom', 'dev bot', 'dev web']],

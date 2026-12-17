@@ -15,7 +15,7 @@ const services = new Map([
   ['spotify', ['spotify', 'SPOTIFY']],
   ['youtube', ['youtube', 'YOUTUBE']],
   ['nitro', ['discord', 'NITRO']],
-  ...['discord', 'decor', 'ai', 'gearup', 'premium', 'service', 'other'].map(key => [key, [key, 'OTHER']]),
+  ...['discord', 'decor', 'ai', 'gearup', 'exitlag', 'premium', 'service', 'other'].map(key => [key, [key, 'OTHER']]),
 ]);
 
 const aliases = new Map([
@@ -44,6 +44,7 @@ function labelKey(value) {
   if (/\b(setup|bot custom|website custom|duy tri bot|bot booking|fix bot|store custom|thiet ke website)\b/.test(text)) return 'service';
   if (/\b(decor|decoration|nameplate|profile effect|avatar decoration|trang tri ho so)\b/.test(text)) return 'decor';
   if (/\bgear\s*up\b/.test(text)) return 'gearup';
+  if (/\bexit\s*lag\b/.test(text)) return 'exitlag';
   if (/\b(server boosts?|boost server|nang cap may chu)\b/.test(text)) return 'discord';
   const candidates = new Set([
     [/\b(spotify|(?:so\s*)?pot\s*ti\s*fy)\b/, 'spotify'],

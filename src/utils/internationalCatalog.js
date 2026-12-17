@@ -16,6 +16,7 @@ const GROUP_COPY = Object.freeze({
   spotify: ['Spotify Premium', 'Ad-free high-quality music and offline playback for the selected duration.'],
   streaming: ['YouTube Premium & Entertainment', 'Renewal cycles and account requirements are shown for every plan.'],
   gearup: ['GearUP Booster', 'Connection optimization packages for 3–12 months.'],
+  exitlag: ['ExitLag', 'Full warranty throughout the selected term.'],
   locket: ['Locket Gold', 'Long-term premium plans for Locket.'],
   services: ['Bots, Websites & Discord Setup', 'Custom projects are scoped before a final quotation is issued.'],
   other: ['Other Digital Services', 'Currently available products outside the main catalog groups.'],
