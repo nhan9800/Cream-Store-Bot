@@ -1,4 +1,5 @@
 import { db, nowIso } from '../database/db.js';
+import { recordSupportIntake } from './supportQuality.js';
 import { randomDigits } from '../utils/id.js';
 import { addMinutes } from '../utils/time.js';
 import { config } from '../config.js';
@@ -111,7 +112,13 @@ export function createTicket({
     createdAt,
     createdAt,
   );
-  return getTicketById(Number(result.lastInsertRowid));
+  const ticket = getTicketById(Number(result.lastInsertRowid));
+  try {
+    recordSupportIntake(db, ticket);
+  } catch (err) {
+    console.warn('[support-quality] intake', err.code || err.name);
+  }
+  return ticket;
 }
 
 const reserveWebsiteSupportTransaction = db.transaction(({ guildId, customerId, contact, clientRequestId }) => {
@@ -163,7 +170,20 @@ export function closeTicketIfOpen(ticketId, closedById){
   const result = closeOpenTicketStmt().run(nowIso(), closedById, ticketId);
   return { closed: result.changes > 0, ticket: getTicketById(ticketId) };
 }
-export function reopenTicket(ticketId){reopenTicketStmt().run(ticketId); return getTicketById(ticketId);}
+export function reopenTicket(ticketId) {
+  const wasClosed = getTicketById(ticketId)?.status === 'CLOSED';
+  reopenTicketStmt().run(ticketId);
+  if (wasClosed) {
+    // Time spent closed is not time waiting for the next answer.
+    try {
+      db.prepare('UPDATE ticket_response_metrics SET waiting_since_ms=NULL, last_event_ms=? WHERE ticket_id=?')
+        .run(Date.now(), ticketId);
+    } catch (err) {
+      console.warn('[support-quality] reopen', err.code || err.name);
+    }
+  }
+  return getTicketById(ticketId);
+}
 export const getTicketById = (ticketId) => getTicketByIdStmt().get(ticketId) ?? null;
 export function scheduleTicketAutoClose(ticketId, minutes=5){const at=addMinutes(new Date(), minutes).toISOString(); scheduleAutoCloseStmt().run(at, ticketId); return getTicketById(ticketId);}
 export function keepTicketOpen(ticketId){clearAutoCloseStmt().run(ticketId); return getTicketById(ticketId);}

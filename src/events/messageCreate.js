@@ -23,6 +23,7 @@ import { createEmojiResolver } from '../utils/emojiHelper.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from '../database/db.js';
+import { recordSupportMessage } from '../services/supportQuality.js';
 import { getPartnerSettings } from '../services/partnerService.js';
 import { accentFor, stripDiscordUnicode } from '../utils/uiKit.js';
 import { config } from '../config.js';
@@ -315,6 +316,16 @@ export async function execute(message) {
   const isStaff = message.member?.roles?.cache?.has(guildConfig.support_role_id) || 
                   message.member?.roles?.cache?.has(guildConfig.manager_role_id) || 
                   message.member?.permissions?.has('ManageGuild');
+  if (ticket?.status === 'OPEN') {
+    try {
+      const responder = isStaff && (message.member?.permissions?.has('ManageGuild') ||
+        [guildConfig.support_role_id, guildConfig.manager_role_id].some(role =>
+          role && role !== message.guildId && message.member?.roles?.cache?.has(role)));
+      recordSupportMessage(db, ticket, message, responder);
+    } catch (err) {
+      console.warn('[support-quality] message', err.code || err.name);
+    }
+  }
 
   // Kênh req giveaway chỉ nhận ảnh hồ sơ/bio. Xử lý reaction trước bộ quét
   // ảnh quảng cáo để ảnh bằng chứng hợp lệ không bị anti-scam xoá nhầm.

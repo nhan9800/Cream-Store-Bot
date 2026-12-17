@@ -152,6 +152,18 @@ export function initDatabase() {
       closed_by_id TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS ticket_response_metrics (
+      ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+      guild_id TEXT NOT NULL,
+      first_request_ms INTEGER NOT NULL,
+      first_reply_ms INTEGER,
+      first_staff_id TEXT,
+      waiting_since_ms INTEGER,
+      last_event_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ticket_response_period
+      ON ticket_response_metrics (guild_id, first_request_ms);
+
     CREATE TABLE IF NOT EXISTS ticket_transcript_archives (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       archive_code TEXT UNIQUE NOT NULL,
