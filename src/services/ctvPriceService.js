@@ -1,3 +1,4 @@
+import { YOUTUBE_PRODUCTS } from '../config/youtubePremiumPlans.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -34,10 +35,7 @@ export const CTV_OFFICIAL_PRICE_CATALOG = Object.freeze({
     { label: 'Gemini Pro Antigravity 3 Tháng + 5 TB Google One · Full bảo hành', price: 150_000 },
     { label: 'Gemini Pro Antigravity 6 Tháng + 5 TB Google One · Full bảo hành', price: 280_000 },
   ]),
-  youtubeStable: Object.freeze([
-    { label: 'YouTube Premium 6 Tháng · Ổn định cao', price: 250_000 },
-    { label: 'YouTube Premium 12 Tháng · Ổn định cao', price: 400_000 },
-  ]),
+  youtube: Object.freeze(YOUTUBE_PRODUCTS.map(({ name, price }) => ({ label: name, price }))),
   spotify: Object.freeze([
     { label: 'Spotify Premium Add Family 6 Tháng', price: 160_000 },
     { label: 'Spotify Premium Add Family 12 Tháng', price: 260_000 },
@@ -96,10 +94,10 @@ function buildOfficialCtvPricePanel(guildId) {
 
   const youtube = new ContainerBuilder().setAccentColor(accentFor('danger'));
   youtube.addTextDisplayComponents(new TextDisplayBuilder().setContent([
-    `## ${E('brand_youtube')} YouTube Premium · Ổn định cao`,
-    officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.youtubeStable),
+    `## ${E('brand_youtube')} YouTube Premium · Hai mức hỗ trợ`,
+    officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.youtube),
     '',
-    `${E('cenar_verified')} Đây là dòng YouTube duy nhất đang mở bán; không vận hành bằng cơ chế đổi Family mỗi tháng, hạn chế tối đa tình trạng mất Premium và được bảo hành full theo thời hạn gói.`,
+    `${E('cenar_verified')} Loại 1 dành cho tài khoản chưa từng xử lý lỗi đổi nhóm 12 tháng. Loại 2 hỗ trợ lỗi này và hỗ trợ thêm lại trong ngày nếu bị mất quyền Family. Áp dụng điều kiện của Google.`,
     `${E('status_warn')} Dòng gia hạn/đổi Family mỗi tháng đã dừng bán từ ngày 01/09/2026. Đơn cũ vẫn được lưu để shop đối soát và hỗ trợ theo chính sách chuyển đổi.`,
   ].join('\n')));
 

@@ -1,3 +1,4 @@
+import { YOUTUBE_PRODUCTS } from '../src/config/youtubePremiumPlans.js';
 import Database from 'better-sqlite3';
 import { PermissionFlagsBits } from 'discord.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -80,7 +81,7 @@ describe('current-catalog shop relaunch presentation', () => {
   it('builds the full current seed without old sale prices, stock claims or Discord overflow', () => {
     const source = fs.readFileSync(new URL('../src/database/db.js', import.meta.url), 'utf8');
     const literal = `${source.split('export const DEFAULT_PRODUCT_CATALOG = ')[1].split('\n];')[0]}\n]`;
-    const products = Function('GEMINI_PRO_ANTIGRAVITY_PRODUCTS', `return ${literal}`)(GEMINI_PRO_ANTIGRAVITY_PRODUCTS)
+    const products = Function('GEMINI_PRO_ANTIGRAVITY_PRODUCTS', 'YOUTUBE_PRODUCTS', `return ${literal}`)(GEMINI_PRO_ANTIGRAVITY_PRODUCTS, YOUTUBE_PRODUCTS)
       .map((product, index) => ({ id: index + 1, name: product.name, key: product.product_key || String(index),
         price: product.price, originalPrice: product.original_price || 0, service_type: product.service_type, warranty: product.warranty_policy || '' }));
     const payloads = buildShopRelaunchPayloads({ products, E });

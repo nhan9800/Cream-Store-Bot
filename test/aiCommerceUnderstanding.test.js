@@ -1,3 +1,4 @@
+import { YOUTUBE_PRODUCTS } from '../src/config/youtubePremiumPlans.js';
 import { describe, expect, it } from 'vitest';
 import {
   extractRequestedDuration,
@@ -47,6 +48,15 @@ const products = [
 ];
 
 describe('AI commerce understanding', () => {
+  it('asks for the YouTube support tier before deciding between identical durations', () => {
+    const match = content => rankCatalogProducts(YOUTUBE_PRODUCTS, { content });
+    expect(match('YouTube 3 tháng').confidentProduct).toBeNull();
+    expect(match('YouTube loại 1 3 tháng').confidentProduct?.price).toBe(100000);
+    expect(match('YouTube ưu tiên 6 tháng hỗ trợ lỗi 12 tháng').confidentProduct?.price).toBe(380000);
+    expect(match('YouTube loại 2 3 tháng dưới 150k').products).toEqual([]);
+    expect(match('YouTube lỗi đổi nhóm Family 12 tháng').requestedDuration.months).toBeFalsy();
+  });
+
   it('preserves explicit budget and quantity before a same-message product correction', () => {
     const result = rankCatalogProducts(products, { content: '2 gói Netflix ngân sách 100k, đổi sang YouTube 1 tháng' });
     expect(result.quantity).toBe(2);

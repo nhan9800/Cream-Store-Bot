@@ -1,3 +1,4 @@
+import { YOUTUBE_PRODUCTS, youtubeTier } from '../config/youtubePremiumPlans.js';
 // Data-only publication manifest. Never import database/db.js here: importing
 // that module opens SQLite. These public prices contain no customer data.
 // SALE means the owner supplied this campaign price, not an inferred discount.
@@ -137,8 +138,10 @@ export const PROMOTION_CATALOG_ROWS = Object.freeze([
   sale('entertainment', 'sale-spotify-premium-12-months', 'Spotify Premium', 280000, {
     catalogKey: 'spotify-premium-12-months', duration: '12 tháng',
   }),
-  catalog('entertainment', 'youtube-premium-continuous-6-months', 'YouTube Premium · Ổn định', 250000, { duration: '6 tháng' }),
-  catalog('entertainment', 'youtube-premium-continuous-12-months', 'YouTube Premium · Ổn định', 400000, { duration: '12 tháng' }),
+  ...YOUTUBE_PRODUCTS.map(p => catalog('entertainment', p.product_key,
+    'YouTube Premium · ' + youtubeTier(p.product_key).label, p.price, {
+      duration: p.duration_months + ' tháng', account: youtubeTier(p.product_key).support,
+    })),
   catalog('entertainment', 'locket-gold-1-nam', 'Locket Gold', 80000, {
     duration: '1 năm', account: 'Kích hoạt theo username',
   }),

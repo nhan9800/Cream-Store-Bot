@@ -65,8 +65,8 @@ export async function handleProductSelect(interaction) {
         const labelPrefix = selectedLabel.split('(')[0].trim().toLowerCase();
         const allProducts = db.prepare('SELECT * FROM product_catalog WHERE is_active = 1').all();
         
-        // ExitLag has multiple packages with the same prefix, even at 12 months.
-        product = /^exit\s*lag\b/i.test(labelPrefix) ? null : allProducts.find(p => {
+        // A duration alone cannot identify the requested ExitLag or YouTube tier.
+        product = /^(?:exit\s*lag|you\s*tube)\b/i.test(labelPrefix) ? null : allProducts.find(p => {
           const dbPrefix = p.name.split('(')[0].trim().toLowerCase();
           return dbPrefix === labelPrefix;
         }) ?? null;

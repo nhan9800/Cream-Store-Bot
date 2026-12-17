@@ -194,8 +194,8 @@ describe('Partner and CTV system', () => {
       expect(text).toContain('Gemini Pro Antigravity 3 Tháng + 5 TB Google One · Full bảo hành');
       expect(text).toContain('Gemini Pro Antigravity 6 Tháng + 5 TB Google One · Full bảo hành');
       expect(text).not.toMatch(/Gemini Pro.*(24 Tháng|12 Tháng|18 Tháng|CDK)/);
-      expect(text).toContain('YouTube Premium · Ổn định cao');
-      expect(text).toContain('dòng YouTube duy nhất đang mở bán');
+      expect(text).toContain('YouTube Premium · Hai mức hỗ trợ');
+      expect(text).toContain('hỗ trợ thêm lại trong ngày');
       expect(text).toContain('Dòng gia hạn/đổi Family mỗi tháng đã dừng bán');
       expect(text).toContain('Đơn cũ vẫn được lưu');
       expect(text).not.toContain('Chỉ out khi có hướng dẫn từ shop');
@@ -206,7 +206,7 @@ describe('Partner and CTV system', () => {
     expect(CTV_OFFICIAL_PRICE_CATALOG.spotify.map((item) => item.price)).toEqual([160_000, 260_000]);
     expect(CTV_OFFICIAL_PRICE_CATALOG.gemini.map((item) => item.price)).toEqual([150_000, 280_000]);
     expect(CTV_OFFICIAL_PRICE_CATALOG).not.toHaveProperty('youtubeMonthly');
-    expect(CTV_OFFICIAL_PRICE_CATALOG.youtubeStable.map((item) => item.price)).toEqual([250_000, 400_000]);
+    expect(CTV_OFFICIAL_PRICE_CATALOG.youtube.map((item) => item.price)).toEqual([100_000, 200_000, 390_000, 190_000, 380_000, 600_000]);
   });
 
   it('recognizes only bot-authored official and legacy CTV price panels for cleanup', () => {

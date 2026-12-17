@@ -1,3 +1,4 @@
+import { youtubeTier } from '../config/youtubePremiumPlans.js';
 import { getActiveProducts } from './productCatalogService.js';
 import { isApiCreditProduct } from '../config/apiCreditCatalog.js';
 import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
@@ -137,6 +138,7 @@ function extractRequestedDurations(content) {
 
 function durationText(content) {
   return normalizeCommerceText(content)
+    .replace(/\bloi\s+(?:gioi han\s+)?(?:doi nhom\s+)?(?:family\s+)?12\s*(?:thang|t)\b/g, ' ')
     .replace(/\b(\d{1,2})\s*t\b/g, '$1 thang')
     .replace(/\b(\d{1,2})\s*(?:y|yr)\b/g, '$1 nam')
     .replace(/\bgiu\s+(?:mail|email)\s+(?:toi thieu\s+)?\d{1,3}\s*(?:ngay|days?|thang|months?)\b/g, ' ')
@@ -254,6 +256,15 @@ export function rankCatalogProducts(products, { content, contextMessages = [], l
     ranked = ranked.filter(({ product }) => groups.some((group) => productMatchesGroup(product, group)));
   } else {
     ranked = ranked.filter(({ identityMatched }) => identityMatched);
+  }
+  // YouTube durations overlap. Never silently replace a requested support tier with a cheaper one.
+  if (groups.length === 1 && groups[0] === 'youtube') {
+    const standard = /\b(?:loai\s*1|tiet kiem)\b/.test(current);
+    const priority = /\b(?:loai\s*2|uu tien)\b/.test(current);
+    if (standard !== priority) {
+      const tier = priority ? 'priority' : 'standard';
+      ranked = ranked.filter(({ product }) => youtubeTier(product.product_key)?.key === tier);
+    }
   }
   // When a customer compares plans ("1 tháng hay 3 tháng"), retaining only
   // the first duration would make the assistant appear decisive while
