@@ -1,3 +1,4 @@
+import { YOUTUBE_PRODUCTS, YOUTUBE_KEYS } from '../config/youtubePremiumPlans.js';
 import fs from 'node:fs';
 import { GEMINI_PRO_ANTIGRAVITY_PRODUCTS } from '../config/geminiProAntigravity202611.js';
 import { BOOST_PRODUCT_KEY, BOOST_PRICE_SETTING, parseBoostPrice } from '../config/boostCatalog.js';
@@ -2095,9 +2096,7 @@ export const DEFAULT_PRODUCT_CATALOG = [
     { product_key: 'spotify-premium-6-months', name: 'Spotify Premium 6 Tháng', description: 'Spotify Premium không quảng cáo, nghe nhạc chất lượng cao và hỗ trợ tải nhạc để nghe offline trong 6 tháng.', price: 200000, ctv_price: 160000, duration_months: 6, service_type: 'spotify', emoji: 'brand_spotify', original_price: 0, is_featured: 1, virtual_purchase_count: 0 },
     { product_key: 'spotify-premium-12-months', name: 'Spotify Premium 12 Tháng', description: 'Spotify Premium không quảng cáo, nghe nhạc chất lượng cao và hỗ trợ tải nhạc để nghe offline trong 12 tháng.', price: 290000, ctv_price: 260000, duration_months: 12, service_type: 'spotify', emoji: 'brand_spotify', original_price: 0, is_featured: 1, virtual_purchase_count: 0 },
 
-    // YouTube Premium · dòng ổn định cao duy nhất đang mở bán
-    { product_key: 'youtube-premium-continuous-6-months', name: 'YouTube Premium 6 Tháng (Ổn Định Cao)', aliases: ['YouTube Premium 6 Tháng (Gia Hạn Liên Tục)', 'YouTube Premium 6 Tháng (Gia Hạn Đều)'], description: 'Dòng ổn định cao, không vận hành bằng cơ chế đổi Family mỗi tháng; hạn chế tối đa tình trạng mất Premium và bảo hành full trong toàn bộ 6 tháng sử dụng.', warranty_policy: 'Full 6 tháng', price: 250000, ctv_price: 250000, duration_months: 6, service_type: 'STREAMING', emoji: 'brand_youtube', original_price: 0 },
-    { product_key: 'youtube-premium-continuous-12-months', name: 'YouTube Premium 12 Tháng (Ổn Định Cao)', aliases: ['YouTube Premium 12 Tháng (Gia Hạn Liên Tục)', 'YouTube Premium 12 Tháng (Gia Hạn Đều)'], description: 'Dòng ổn định cao, không vận hành bằng cơ chế đổi Family mỗi tháng; hạn chế tối đa tình trạng mất Premium và bảo hành full trong toàn bộ 12 tháng sử dụng.', warranty_policy: 'Full 12 tháng', price: 400000, ctv_price: 400000, duration_months: 12, service_type: 'STREAMING', emoji: 'brand_youtube', original_price: 0 },
+    ...YOUTUBE_PRODUCTS,
 
     // Netflix · Premium 4K, một profile Private, 65k/tháng.
     { product_key: 'netflix-extra-1-month-renewable', name: 'Netflix Premium 4K · Profile Private (1 Tháng)', aliases: ['Netflix Slot 1 Tháng (Ổn Định · Có Gia Hạn)', 'Netflix Extra 1 Tháng (Ổn Định · Có Gia Hạn)', 'Netflix Extra Premium 1 Tháng (Cá Nhân)'], description: 'Netflix Premium — gói cao cấp nhất, chất lượng 4K UHD, 1 profile riêng tư. Có hàng liền; hỗ trợ gia hạn tiếp trên tài khoản đã cấp.', price: 65000, duration_months: 1, service_type: 'netflix', emoji: 'brand_netflix', original_price: 0, is_featured: 1, virtual_purchase_count: 0 },
@@ -2221,10 +2220,7 @@ export function seedProductCatalog(dbInstance) {
       AND (
         (
           LOWER(REPLACE(name, ' ', '')) LIKE '%youtubepremium%'
-          AND COALESCE(product_key, '') NOT IN (
-            'youtube-premium-continuous-6-months',
-            'youtube-premium-continuous-12-months'
-          )
+          AND COALESCE(product_key, '') NOT IN (SELECT value FROM json_each(?))
         )
         OR (
           LOWER(name) LIKE '%netflix%'
@@ -2318,7 +2314,7 @@ export function seedProductCatalog(dbInstance) {
     // không còn xuất hiện trên bot, website hoặc bảng giá Discord.
     retireNitroAndApiCatalogStmt.run();
     retireReplacedAiCatalogStmt.run();
-    retireReplacedStreamingCatalogStmt.run();
+    retireReplacedStreamingCatalogStmt.run(JSON.stringify(YOUTUBE_KEYS));
     retireReplacedNetflixCatalogStmt.run();
     retireReplacedBoostCatalogStmt.run();
     retireReplacedServiceCatalogStmt.run();

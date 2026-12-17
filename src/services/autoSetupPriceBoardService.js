@@ -21,12 +21,13 @@ import { formatInternationalPrice, translateCatalogGroup, translateProductName, 
 import { getNitroTrialEligibility, isNitroTrialProduct } from '../constants/nitroTrial.js';
 import { API_CREDIT_DURATION, isApiCreditProduct } from '../config/apiCreditCatalog.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
+import { YOUTUBE_TIERS, YOUTUBE_FAMILY_NOTE, youtubeTier } from '../config/youtubePremiumPlans.js';
 import { GEMINI_PRO_ANTIGRAVITY_KEYS } from '../config/geminiProAntigravity202611.js';
 import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
 import { listForumPosts, upsertForumPost } from './forumPublicationService.js';
 
-export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.34';
+export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.35';
 const publicationStates = new Map();
 export function getPriceBoardPublicationState(guildId) {
   return publicationStates.get(String(guildId)) || { status: 'not_started' };
@@ -106,9 +107,9 @@ export const PRICE_GROUPS = [
     match: (p) => p.service_type === 'AI' && /(capcut|office)/i.test(p.name),
   },
   {
-    key: 'youtube_stable', titleSlot: 'brand_youtube', title: 'YouTube Premium · Ổn Định Cao', accent: 0xFF0033,
-    note: 'Dòng duy nhất đang mở bán: không dùng cơ chế đổi Family mỗi tháng, hạn chế tối đa tình trạng mất Premium và bảo hành full toàn bộ thời gian sử dụng.',
-    match: (p) => String(p.product_key || '').startsWith('youtube-premium-continuous-'),
+    key: 'youtube_stable', titleSlot: 'brand_youtube', title: 'YouTube Premium · Tiết kiệm & Ưu tiên', accent: 0xFF0033,
+    note: 'Chọn mức hỗ trợ phù hợp với tài khoản rồi chọn thời hạn bạn muốn dùng.',
+    match: (p) => Boolean(youtubeTier(p.product_key)),
   },
   {
     key: 'spotify', titleSlot: 'brand_spotify', title: 'Spotify Premium', accent: 0x1DB954,
@@ -230,8 +231,6 @@ const FULL_WARRANTY_PRODUCT_KEYS = new Set([
   'adobe-creative-cloud-12-months-no-ai-credits',
   'adobe-creative-cloud-4-months-4000-ai-credits',
   'adobe-creative-cloud-12-months-4000-ai-credits',
-  'youtube-premium-continuous-6-months',
-  'youtube-premium-continuous-12-months',
 ]);
 
 function hasFullDurationWarranty(product) {
@@ -243,6 +242,7 @@ export function groupPriceProducts(products) {
   // thủ công cũ được giữ trong DB phục vụ lịch sử đơn hàng nhưng không xuất bản.
   const visibleProducts = products.filter((product) => {
     const key = String(product.product_key || '');
+    if (key.startsWith('youtube-premium-') && !youtubeTier(key)) return false;
     const isSpotify = product.service_type === 'spotify' || /spotify/i.test(String(product.name || ''));
     return !isSpotify || OFFICIAL_SPOTIFY_PRODUCT_KEYS.has(key);
   });
@@ -362,11 +362,47 @@ function buildExitLagPanel(E, group, products, international) {
     flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 
+function buildYouTubePanel(E, group, products, international) {
+  const icon = name => E('cenar_ui27_' + name) || '';
+  const container = new ContainerBuilder().setAccentColor(group.accent);
+  const line = content => container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
+  const divide = () => container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  const select = new StringSelectMenuBuilder().setCustomId('product:select')
+    .setPlaceholder(international ? 'Choose your plan and duration' : 'Chọn loại và thời hạn YouTube Premium');
+  line(`## ${E('brand_youtube')} YouTube Premium\n${icon('tip')} ${international ? 'Choose your support level, then your subscription length.' : group.note}`);
+  const markers = ['clock', 'calendar', 'duration', 'shield', 'diamond', 'crown'];
+  const options = ['play', 'music', 'playlist', 'star', 'verified', 'trophy'];
+  for (const [index, tier] of YOUTUBE_TIERS.entries()) {
+    const plans = products.filter(p => youtubeTier(p.product_key) === tier)
+      .sort((a, b) => a.duration_months - b.duration_months);
+    if (!plans.length) continue;
+    const label = international ? tier.en : tier.label;
+    divide();
+    const block = [`### ${icon('num' + (index + 1))} ${label}`, international ? tier.noteEn : tier.note];
+    for (const product of plans) {
+      const slot = index * 3 + [3, 6, 12].indexOf(Number(product.duration_months));
+      const duration = product.duration_months + (international ? ' months' : ' tháng');
+      const price = international ? formatInternationalPrice(product.price) : Number(product.price).toLocaleString('vi-VN') + 'đ';
+      block.push(`> ${icon(markers[slot])} ${duration}  ·  **${price}**`);
+      const emoji = E.component('cenar_ui27_' + options[slot]);
+      select.addOptions({ label: international ? `${label} · ${duration}` : product.name,
+        value: String(product.id), description: price + ' · ' + (international ? label : tier.support),
+        ...(emoji ? { emoji } : {}) });
+    }
+    line(block.join('\n'));
+  }
+  divide();
+  line(`-# ${icon('info')} ${international ? 'Google requires the same household and limits family group changes to once every 12 months. Check eligibility with us before ordering.' : YOUTUBE_FAMILY_NOTE}`);
+  return { components: [container, new ActionRowBuilder().addComponents(select)],
+    flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+}
+
 export function buildPriceGroupPayload(guildId, group, products) {
   const E = createPriceBoardEmojiResolver(guildId);
   const international = isInternationalGuild(guildId);
   if (international) group = translateCatalogGroup(group);
   if (group.key === 'exitlag') return buildExitLagPanel(E, group, products, international);
+  if (group.key === 'youtube_stable') return buildYouTubePanel(E, group, products, international);
   const groupArt = { decor_nitro: 'cenar_decor27_pink', decor_no_nitro: 'cenar_decor27_gold', services: 'cenar_code27_dev' }[group.key];
   const groupIcon = (groupArt && E(groupArt)) || E(group.titleSlot);
   const container = new ContainerBuilder().setAccentColor(group.accent || config.accentColorPrimary);

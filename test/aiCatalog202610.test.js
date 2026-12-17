@@ -176,11 +176,17 @@ describe('November 6 catalog refresh', () => {
       const duplicate = insert.run(...youtube).lastInsertRowid;
       database.exec('CREATE TABLE historical_orders (product_id INTEGER REFERENCES product_catalog(id), amount INTEGER)');
       database.prepare('INSERT INTO historical_orders VALUES (?, 680000)').run(oldIds[0]);
+      database.prepare('INSERT INTO historical_orders VALUES (?, 320000)').run(retained);
       seedProductCatalog(database);
+      const active = database.prepare("SELECT id FROM product_catalog WHERE product_key LIKE 'youtube-premium-%' AND is_active = 1 ORDER BY id");
+      const ids = active.all();
+      expect(ids).toHaveLength(6);
       seedProductCatalog(database);
+      expect(active.all()).toEqual(ids);
+      expect(database.prepare('SELECT amount FROM historical_orders WHERE product_id = ?').get(retained)).toEqual({ amount: 320000 });
       const find = database.prepare('SELECT price, is_active FROM product_catalog WHERE id = ?');
       oldIds.forEach((id, i) => expect(find.get(id)).toEqual({ price: oldProducts[i][2], is_active: 0 }));
-      expect(find.get(retained)).toEqual({ price: 250000, is_active: 1 });
+      expect(find.get(retained)).toEqual({ price: 320000, is_active: 0 });
       expect(find.get(duplicate)).toEqual({ price: 320000, is_active: 0 });
       expect(database.prepare('SELECT * FROM historical_orders').get()).toEqual({ product_id: oldIds[0], amount: 680000 });
       expect(database.pragma('foreign_key_check')).toEqual([]);

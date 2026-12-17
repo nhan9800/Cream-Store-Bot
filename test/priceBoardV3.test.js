@@ -128,7 +128,7 @@ describe('Cenar price board V3', () => {
     expect(panels.find((panel) => panel.group.key === 'chatgpt')?.items.length).toBeGreaterThan(0);
     expect(panels.find((panel) => panel.group.key === 'gemini')?.items.length).toBeGreaterThan(0);
     expect(panels.find((panel) => panel.group.key === 'adobe')?.items.length).toBeGreaterThan(0);
-    expect(panels.find((panel) => panel.group.key === 'youtube_stable')?.items).toHaveLength(2);
+    expect(panels.find((panel) => panel.group.key === 'youtube_stable')?.items).toHaveLength(6);
     expect(panels.some((panel) => panel.group.key === 'youtube_family_switch')).toBe(false);
     expect(panels.find((panel) => panel.group.key === 'spotify')?.items).toHaveLength(2);
     expect(panels.find((panel) => panel.group.key === 'server_boost')?.items).toHaveLength(1);
@@ -364,29 +364,38 @@ describe('Cenar price board V3', () => {
     expect(panel).not.toContain('Level 2');
   });
 
-  it('publishes only the stable YouTube line and retires monthly Family switching', () => {
+  it('keeps each YouTube support tier and duration tied to its own live product and price', () => {
     const products = getActiveProducts(GUILD_ID);
-    const youtube = products.filter((product) => /youtube premium/i.test(product.name));
-    expect(youtube).toHaveLength(2);
-    expect(youtube.map((product) => [product.product_key, product.price])).toEqual(expect.arrayContaining([
-      ['youtube-premium-continuous-6-months', 250000],
-      ['youtube-premium-continuous-12-months', 400000],
-    ]));
-    expect(youtube.some((product) => product.product_key.includes('monthly-family-switch'))).toBe(false);
-    expect(DEFAULT_PRODUCT_CATALOG.some((product) => (
-      String(product.product_key || '').includes('monthly-family-switch')
-    ))).toBe(false);
-    expect(youtube.every((product) => String(product.warranty_policy).startsWith('Full '))).toBe(true);
-
-    const panels = buildPriceBoardPayloads(GUILD_ID, {}, products).map(serialize);
-    const stablePanel = panels.find((json) => json.includes('YouTube Premium · Ổn Định Cao'));
-    for (const price of ['250.000', '400.000']) {
-      expect(stablePanel).toContain(price);
-    }
-    expect(stablePanel).toContain('không dùng cơ chế đổi Family mỗi tháng');
-    expect(stablePanel).toContain('hạn chế tối đa tình trạng mất Premium');
-    expect(stablePanel).toContain('Full trong suốt thời gian sử dụng');
-    expect(panels.join('\n')).not.toContain('YouTube Premium · Đổi Family Mỗi Tháng');
+    const youtube = products.filter(product => /youtube premium/i.test(product.name));
+    expect(youtube).toHaveLength(6);
+    const entries = buildPriceForumEntries(GUILD_ID, {}, [...products, {
+      ...youtube[0], id: 9999, product_key: 'youtube-premium-continuous-6-months',
+    }]);
+    const entry = entries.find(item => item.key === 'youtube_stable');
+    expect(entry.name).toContain('YouTube Premium · Tiết kiệm & Ưu tiên');
+    expect(entry.payloads).toHaveLength(1);
+    const [panel] = entry.payloads;
+    expect(panel.allowedMentions).toEqual({ parse: [] });
+    const text = collectTextContent(panel);
+    expect(text).toContain('chưa từng xử lý lỗi');
+    expect(text).toContain('hỗ trợ thêm lại trong ngày');
+    expect(text).toContain('cùng địa chỉ');
+    expect(text).not.toContain('Ổn Định Cao');
+    const menu = panel.components.at(-1).toJSON().components[0];
+    expect(menu.custom_id).toBe('product:select');
+    expect(menu.options).toHaveLength(6);
+    const prices = [100000, 200000, 390000, 190000, 380000, 600000];
+    menu.options.forEach((option, i) => {
+      const tier = i < 3 ? 'standard' : 'priority';
+      const months = [3, 6, 12][i % 3];
+      const price = prices[i].toLocaleString('vi-VN') + 'đ';
+      const item = youtube.find(product => product.id === Number(option.value));
+      expect(item).toMatchObject({ product_key: `youtube-premium-${tier}-${months}-months`,
+        price: prices[i], duration_months: months, name: option.label });
+      expect(option.description).toContain(price);
+      expect(text).toContain(price);
+    });
+    expect(JSON.stringify(entries)).not.toContain('"value":"9999"');
   });
 
   it('publishes the four ChatGPT and five Adobe offers at current prices', () => {
@@ -451,14 +460,14 @@ describe('Cenar price board V3', () => {
     expect(payloadJson).toContain('530.000');
     expect(payloadJson).toContain('150.000');
     expect(payloadJson).toContain('280.000');
-    expect(payloadJson).not.toContain('190.000');
+    expect(buildPriceBoardPayloads(GUILD_ID, {}, geminiProducts).map(serialize).join('')).not.toContain('190.000');
     expect(payloadJson).not.toContain('69.000');
     expect(payloadJson).not.toContain('Bảo hành 4 tháng đầu');
 
     expect(() => buildAiCreativePricingAnnouncement(GUILD_ID, products)).toThrow('Thiếu sản phẩm đang mở bán');
   });
 
-  it('renders every product as its own consistently spaced Markdown block', () => {
+  it('renders consistently spaced Markdown blocks per product or YouTube tier', () => {
     const payloads = buildPriceBoardPayloads(GUILD_ID, {}, getActiveProducts(GUILD_ID));
     for (const payload of payloads.slice(1)) {
       const container = payload.components[0].toJSON();
@@ -468,6 +477,11 @@ describe('Cenar price board V3', () => {
       expect(productBlocks.length).toBeGreaterThan(0);
       for (const block of productBlocks) {
         expect(block.content).toContain('\n> ');
+        if (container.components[0].content.includes('YouTube Premium')) {
+          expect(productBlocks).toHaveLength(2);
+          expect(block.content.match(/tháng  ·  \*\*[\d.]+đ\*\*/g)).toHaveLength(3);
+          continue;
+        }
         expect(block.content).toContain('**Giá bán:**');
         expect(block.content).toContain('\n> ');
         expect(block.content).toContain('**Thời hạn:**');

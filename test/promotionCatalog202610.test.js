@@ -1,3 +1,4 @@
+import { YOUTUBE_PRODUCTS } from '../src/config/youtubePremiumPlans.js';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GEMINI_PRO_ANTIGRAVITY_PRODUCTS } from '../src/config/geminiProAntigravity202611.js';
@@ -24,7 +25,7 @@ const ownerPrices = {
 function seedProducts() {
   const source = fs.readFileSync(new URL('../src/database/db.js', import.meta.url), 'utf8');
   const literal = `${source.split('export const DEFAULT_PRODUCT_CATALOG = ')[1].split('\n];')[0]}\n]`;
-  return Function('GEMINI_PRO_ANTIGRAVITY_PRODUCTS', `return ${literal}`)(GEMINI_PRO_ANTIGRAVITY_PRODUCTS);
+  return Function('GEMINI_PRO_ANTIGRAVITY_PRODUCTS', 'YOUTUBE_PRODUCTS', `return ${literal}`)(GEMINI_PRO_ANTIGRAVITY_PRODUCTS, YOUTUBE_PRODUCTS);
 }
 
 function keyOf(product) {
