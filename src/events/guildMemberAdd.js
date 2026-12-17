@@ -134,7 +134,8 @@ export async function execute(member) {
     // ─── Tìm channels ─────────────────────────────────────────────────────
     const welcomeChannel = guild.channels.cache.find(c => c.type === ChannelType.GuildText && (c.name.includes('chào-mừng') || c.name === 'welcome'));
     const verifyChannel  = guild.channels.cache.find(c => (c.name.includes('xác-minh') || c.name === 'verify') && c.type === ChannelType.GuildText);
-    const bangGiaChan    = guild.channels.cache.find(c => (c.name.includes('bảng-giá') || c.name === 'pricing') && c.type === ChannelType.GuildText);
+    const bangGiaChan    = guild.channels.cache.find(c => (c.name.includes('bảng-giá') || c.name === 'pricing')
+      && (c.type === ChannelType.GuildText || (isServer1 && c.type === ChannelType.GuildForum)));
     const hoTroChan      = guild.channels.cache.find(c => (c.name.includes('hỗ-trợ') || c.name === 'support-center') && c.type === ChannelType.GuildText && !c.name.startsWith('ticket'));
 
     const accountAgeDays = Math.floor((Date.now() - user.createdTimestamp) / 86400000);
@@ -164,6 +165,7 @@ export async function execute(member) {
       ].join('\n');
 
       const guideItems = [
+        isServer1 ? `${E.sparkle} **Mở góc của tôi** để xem hướng dẫn, thẻ VIP và đơn hàng riêng. Lần sau bạn chỉ cần gõ \`/cenar\`.` : null,
         verifyChannel ? `${E.verify} ${verifyChannel} — **${international ? 'Verify' : 'Xác minh'}** ${international ? 'to unlock the community' : 'để mở khóa toàn bộ server'}` : null,
         bangGiaChan   ? `${E.pay} ${bangGiaChan} — ${international ? 'Browse live global pricing' : 'Xem bảng giá dịch vụ'}` : null,
         hoTroChan     ? `${E.cart} ${hoTroChan} — ${international ? 'Orders and customer support' : 'Mua hàng & hỗ trợ'}` : null,
@@ -197,6 +199,12 @@ export async function execute(member) {
 
       // Buttons
       const btnRow = new ActionRowBuilder();
+      if (isServer1) {
+        const start = new ButtonBuilder().setCustomId('care:start').setLabel('Mở góc của tôi').setStyle(ButtonStyle.Primary);
+        const startEmoji = emoji.component('icon_sparkle');
+        if (startEmoji) start.setEmoji(startEmoji);
+        btnRow.addComponents(start);
+      }
       if (verifyChannel) {
         const button = new ButtonBuilder()
           .setLabel(international ? 'Verify Now' : 'Xác Minh Ngay')

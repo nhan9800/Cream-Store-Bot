@@ -51,7 +51,9 @@ import { runNitroPriceUpdate } from './services/nitroPriceUpdateService.js';
 import { startVinhDanhMaintenance } from './services/vinhDanhService.js';
 
 function commandDefinitions(commands) {
-  const found = [...commands.values()].filter(command => !command.bookingOnly || String(config.guildId) === STORE_TWO_GUILD_ID);
+  const found = [...commands.values()].filter(command =>
+    (!command.bookingOnly || String(config.guildId) === STORE_TWO_GUILD_ID)
+    && (!command.storeOnly || String(config.guildId) === STORE_ONE_GUILD_ID));
   const base = found.map(command => command.data.toJSON());
   if (!isInternationalGuild(config.guildId)) return base;
   // Keep the Cenar Booking UI in Vietnamese, including the slash command descriptions.

@@ -405,6 +405,11 @@ export function registerInteractionHandler(client, commands) {
         if (handled) return;
       }
 
+      if (interaction.customId?.startsWith('care:')) {
+        await commands.get('cenar').handleMemberCare(interaction);
+        return;
+      }
+
       if (interaction.customId?.startsWith('staff-queue:') && interaction.isButton()) {
         await commands.get('dashboard').handleQueueButton(interaction);
         return;
