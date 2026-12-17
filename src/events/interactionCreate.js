@@ -405,6 +405,11 @@ export function registerInteractionHandler(client, commands) {
         if (handled) return;
       }
 
+      if (interaction.customId?.startsWith('staff-queue:') && interaction.isButton()) {
+        await commands.get('dashboard').handleQueueButton(interaction);
+        return;
+      }
+
       if (interaction.customId && interaction.customId.startsWith('supplier-autobuy:')) {
         if (await handleSupplierAutobuyInteraction(interaction)) return;
       }

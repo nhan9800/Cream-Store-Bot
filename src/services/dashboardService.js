@@ -1,5 +1,4 @@
 import { db } from '../database/db.js';
-import { listFlags } from './blacklistService.js';
 import { getRecentStaffLogs } from './staffLogService.js';
 import { getStaffKpis } from './orderService.js';
 import { getRefundSummary } from './refundLedgerService.js';
@@ -39,7 +38,7 @@ export function getDashboardData(guildId) {
   summary.revenue_gross = summary.revenue_paid ?? 0;
   summary.revenue_refunded = refunds.refunded;
   summary.revenue_paid = (summary.revenue_paid ?? 0) - refunds.refunded;
-  summary.blacklisted = listFlags(guildId, 100).filter((item) => Number(item.is_blacklisted) === 1).length;
+  summary.blacklisted = db.prepare('SELECT COUNT(*) AS n FROM customer_flags WHERE guild_id=? AND is_blacklisted=1').get(guildId).n;
   return {
     summary,
     topProducts: topProductsStmt().all(guildId, 5),
