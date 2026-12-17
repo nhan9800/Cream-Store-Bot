@@ -2173,7 +2173,7 @@ export function buildCreditOfferV2(creditInfo, customerId, guildId = null) {
 
 // Explicit source-owned cards for new command replies. Legacy embed exports stay
 // available for existing edit/DM/credential contracts; no historical conversion.
-function buildCommandInfoV2({ title, subtitle, accent = 'info', sections, thumbnail = null, guildId = null, timestamp = true }) {
+export function buildCommandInfoV2({ title, subtitle, accent = 'info', sections, thumbnail = null, guildId = null, timestamp = true }) {
   const E = createEmojiResolver(guildId);
   const container = new ContainerBuilder().setAccentColor(accentFor(accent));
   const header = new TextDisplayBuilder().setContent(joinLines(h2(title), subtitle));
@@ -2223,13 +2223,14 @@ export function buildAutomationGuideV2(guildId = null) {
   });
 }
 
-export function buildDashboardV2(summary, topProducts = [], recentLogs = [], guildId = null) {
+export function buildDashboardV2(summary, topProducts = [], recentLogs = [], guildId = null, queueSummary = null) {
   const E = createEmojiResolver(guildId);
   const medals = ['icon_gold', 'icon_silver', 'icon_bronze'];
   return buildCommandInfoV2({
     title: `${E('icon_chart')} Dashboard ${brandName('store')}`, guildId, timestamp: false,
     subtitle: subtext(`Cập nhật ${T.rel(new Date())}`),
     sections: [
+      ...(queueSummary ? [{ title: `${E('ticket_staff')} Việc cần theo dõi`, content: queueSummary }] : []),
       { title: `${E('order_product')} Đơn hàng`, content: joinLines(
         `**Tổng đơn:** ${fmt.code(summary.total_orders ?? 0)}`,
         `${E('order_pending')} **Chờ thanh toán:** ${fmt.code(summary.pending_payment ?? 0)}`,
