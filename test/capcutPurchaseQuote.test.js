@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { YOUTUBE_PRODUCTS } from '../src/config/youtubePremiumPlans.js';
 const mocks = vi.hoisted(() => ({ livePrice: 100000, product: {}, quote: vi.fn(), wallet: vi.fn(), createOrder: vi.fn(), pay: vi.fn(), ticket: vi.fn(), close: vi.fn(), locks: new Set() }));
 vi.mock('../src/config.js', () => ({ config: { ticketOpenCooldownSeconds: 1 } }));
 vi.mock('../src/database/db.js', () => ({ db: {} }));
@@ -39,6 +40,19 @@ beforeEach(() => {
   mocks.quote.mockImplementation((id, expected) => {
     if (Number(expected) !== mocks.livePrice) throw new Error(`Giá CapCut hiện tại là ${mocks.livePrice}đ; chưa tạo đơn hoặc trừ ví.`);
     return mocks.livePrice;
+  });
+});
+
+describe('YouTube plan selection', () => {
+  it.each(YOUTUBE_PRODUCTS)('keeps the complete tier and duration in the modal for $name', async product => {
+    mocks.product = { ...product, id: 1, is_active: 1 };
+    const user = interaction();
+    await handleProductSelect(user);
+    const modal = user.showModal.mock.calls[0][0].toJSON();
+    const tier = product.product_key.includes('priority') ? 'Loại 2 · Ưu tiên' : 'Loại 1 · Tiết kiệm';
+    expect(modal.title).toBe(`YouTube · ${tier} · ${product.duration_months} tháng`);
+    expect(modal.title.length).toBeLessThanOrEqual(45);
+    expect(modal.custom_id).toBe('product:purchase:modal:1');
   });
 });
 

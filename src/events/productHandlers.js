@@ -17,6 +17,7 @@ import {
 import { config } from '../config.js';
 import { isApiCreditProduct } from '../config/apiCreditCatalog.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
+import { youtubeTier } from '../config/youtubePremiumPlans.js';
 import { assertCapcutPurchaseQuote } from '../services/capcutPricingService.js';
 import { db } from '../database/db.js';
 import { hasPriorNitroPurchase, isNitroRenewalProduct, NITRO_RENEWAL_NOT_ELIGIBLE } from '../config/nitroPricing202611.js';
@@ -61,7 +62,7 @@ export async function handleProductSelect(interaction) {
       product = getProductByName(interaction.guildId, selectedLabel);
       
       if (!product) {
-        // Fuzzy matching fallback: match up to the first parenthesis (e.g., "YouTube Premium 3 Tháng")
+        // Fuzzy matching fallback for products without ambiguous tiers.
         const labelPrefix = selectedLabel.split('(')[0].trim().toLowerCase();
         const allProducts = db.prepare('SELECT * FROM product_catalog WHERE is_active = 1').all();
         
@@ -120,11 +121,14 @@ export async function handleProductSelect(interaction) {
   }
 
   const capcut = isCapcutProduct(product);
+  const tier = youtubeTier(product.product_key);
   const quotedPrice = capcut ? Number(isCustomerCtv(interaction.guildId, interaction.user.id, interaction.member) && product.ctv_price !== null
     ? product.ctv_price : product.price) : null;
   const modal = new ModalBuilder()
     .setCustomId(`product:purchase:modal:${product.id}${capcut ? `:${quotedPrice}` : ''}`)
-    .setTitle(`Mua: ${product.name}`.slice(0, 45));
+    .setTitle(tier
+      ? `YouTube · ${tier.label} · ${product.duration_months} tháng`
+      : `Mua: ${product.name}`.slice(0, 45));
 
   modal.addComponents(
     new ActionRowBuilder().addComponents(
