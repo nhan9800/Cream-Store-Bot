@@ -394,6 +394,17 @@ export function buildTicketWelcomeV2(ticketCode, customerId, ticketType = 'ORDER
 
   if (purchaseRequest) {
     container.addTextDisplayComponents(textDisplay(purchaseRequest));
+  } else if (ticketType === 'ORDER' && /^ExitLag\s*\(/i.test(productName || '')) {
+    const group = /ghép/i.test(productName);
+    container.addTextDisplayComponents(textDisplay(joinLines(
+      `### ${E('status_info')} ${international ? 'Activate ExitLag' : 'Nhận gói ExitLag'}`,
+      international ? 'Send only a Gmail address never registered with ExitLag in this private ticket.'
+        : 'Bạn chỉ cần gửi **địa chỉ Gmail chưa từng đăng ký ExitLag** ngay trong ticket riêng này.',
+      `${E('warranty_shield')} ${international ? 'Never send passwords or OTPs. Full warranty for the selected term.'
+        : 'Không gửi mật khẩu hay mã OTP. Shop bảo hành trọn thời hạn gói.'}`,
+      group ? `${E('icon_clock')} ${international ? 'Starts when all 5 slots fill. Usually 4–5 days, sometimes up to a week.'
+        : 'Gói ghép kích hoạt khi đủ 5 người. Thường chờ 4–5 ngày, có thể đến 1 tuần.'}` : null,
+    )));
   } else {
     // Một dòng định hướng, sau đó là ba bước cùng nhịp để quét nhanh.
     container.addTextDisplayComponents(textDisplay(joinLines(

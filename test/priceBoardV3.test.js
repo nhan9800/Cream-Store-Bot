@@ -2,9 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Collection, MessageFlags } from 'discord.js';
 import { CORE_UI_EMOJI_ASSETS } from '../src/config/coreEmojiPack2026.js';
 import { DEFAULT_PRODUCT_CATALOG, initDatabase } from '../src/database/db.js';
-import { getActiveProducts } from '../src/services/productCatalogService.js';
+import { findCatalogProductForOrder, getActiveProducts } from '../src/services/productCatalogService.js';
+import { classifyProduct } from '../src/utils/serviceDetection.js';
+import { buildTicketWelcomeV2 } from '../src/utils/embeds.js';
+import { rankCatalogProducts } from '../src/services/aiCommerceUnderstandingService.js';
 import {
   PRICE_BOARD_VERSION,
+  buildPriceForumEntries,
   buildPriceBoardPayloads,
   getPriceBoardProducts,
   groupPriceProducts,
@@ -55,6 +59,54 @@ function collectTextContent(payload) {
 }
 
 describe('Cenar price board V3', () => {
+  it('keeps three distinct ExitLag packages with full warranty and manual activation by unused Gmail address', () => {
+    const products = getActiveProducts(GUILD_ID);
+    const plans = products.filter(p => p.service_type === 'exitlag');
+    expect(plans.map(p => [p.product_key,p.duration_months,p.price])).toEqual([
+      ['exitlag-1-month',1,160000], ['exitlag-12-months',12,650000], ['exitlag-12-months-group',12,560000],
+    ]);
+    for (const plan of plans) {
+      expect(plan).toMatchObject({activation_method:'OWN_ACCOUNT', login_required:0, username_required:0});
+      expect(plan.warranty_policy).toBe(`Bảo hành trọn ${plan.duration_months} tháng`);
+      expect(plan.description).toContain('địa chỉ Gmail chưa từng đăng ký ExitLag');
+      expect(classifyProduct(plan.name).serviceType).toBe('exitlag');
+      expect(findCatalogProductForOrder(GUILD_ID,plan.name)?.id).toBe(plan.id);
+      const ticket = buildTicketWelcomeV2('T','12345','ORDER',null,plan.name,GUILD_ID);
+      const text = collectTextContent({components:[ticket.container]});
+      expect(text).toContain('Gmail chưa từng đăng ký ExitLag');
+      expect(text).toContain('Không gửi mật khẩu hay mã OTP');
+      expect(text.includes('đủ 5 người')).toBe(plan.price === 560000);
+    }
+    expect(plans[0].description).toContain('Có liền');
+    expect(plans[1].description).toContain('Thường có liền');
+    expect(plans[2].description).toMatch(/đủ 5 người.*4–5 ngày.*1 tuần/);
+    const result = rankCatalogProducts(products,{content:'Exit Lag 12 tháng'});
+    expect(result.products.map(p => p.price).sort()).toEqual([560000,650000]);
+    expect(result.confidentProduct).toBeNull();
+  });
+
+  it('preserves existing forum numbering and links each ExitLag choice to its own live SKU without pings', () => {
+    const products = getActiveProducts(GUILD_ID);
+    const entries = buildPriceForumEntries(GUILD_ID,{},products);
+    const old = buildPriceForumEntries(GUILD_ID,{},products.filter(p=>p.service_type !== 'exitlag'));
+    expect(entries.slice(0,-1).map(e=>e.name)).toEqual(old.map(e=>e.name));
+    const entry = entries.at(-1);
+    expect(entry.key).toBe('exitlag');
+    expect(entry.payloads).toHaveLength(1);
+    const [panel] = entry.payloads;
+    expect(panel.allowedMentions).toEqual({parse:[]});
+    const text = collectTextContent(panel);
+    expect(text).toMatch(/160\.000đ.*\n.*Có liền/);
+    expect(text).toMatch(/650\.000đ.*\n.*Thường có liền/);
+    expect(text).toMatch(/560\.000đ.*\n.*đủ 5 người.*4–5 ngày.*1 tuần/);
+    expect(text).toContain('Bảo hành trọn thời hạn');
+    expect(text).toContain('Gmail chưa từng đăng ký ExitLag');
+    const menu = panel.components.at(-1).toJSON().components[0];
+    expect(menu.custom_id).toBe('product:select');
+    expect(menu.options.map(o=>o.value)).toEqual(products.filter(p=>p.service_type==='exitlag').map(p=>String(p.id)));
+    expect(menu.options.map(o=>o.description.split(' · ')[0])).toEqual(['160.000đ','650.000đ','560.000đ']);
+  });
+
   it('uses the distinct live custom artwork for Decor and development headings, cards and selectors', () => {
     const payloads = buildPriceBoardPayloads(GUILD_ID, {}, getActiveProducts(GUILD_ID)).map(serialize);
     for (const [title, name] of [['Tài Khoản Có Nitro', 'cenar_decor27_pink'], ['Tài Khoản Chưa Có Nitro', 'cenar_decor27_gold'], ['Bot, Website & Setup Discord', 'cenar_code27_dev']]) {

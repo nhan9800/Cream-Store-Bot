@@ -1965,7 +1965,8 @@ export function registerBotApiRoutes(app) {
                 try {
                     const { buildTicketWelcomeV2, buildTicketControlComponents } = await import('../utils/embeds.js');
                     const { container: welcomeV2, flags: welcomeV2Flags } = buildTicketWelcomeV2(
-                        orderCode, customerId, 'ORDER', null, null, guildId, { customerLabel },
+                        orderCode, customerId, 'ORDER', null,
+                        firstItem.service_type === 'exitlag' ? firstItem.name : null, guildId, { customerLabel },
                     );
                     await discordChannel.send({
                         components: [welcomeV2, ...buildTicketControlComponents(ticketId, customerId)],
@@ -2293,7 +2294,8 @@ export function registerBotApiRoutes(app) {
                                 
                                 const { buildTicketWelcomeV2, buildTicketControlComponents } = await import('../utils/embeds.js');
                                 const { container: welcomeV2, flags: welcomeV2Flags } = buildTicketWelcomeV2(
-                                    order.order_code, order.customer_id, 'ORDER', null, null, order.guild_id
+                                    order.order_code, order.customer_id, 'ORDER', null,
+                                    order.service_type === 'exitlag' ? order.product_name : null, order.guild_id
                                 );
                                 await channel.send({
                                     components: [welcomeV2, ...buildTicketControlComponents(order.ticket_id, order.customer_id)],

@@ -165,6 +165,9 @@ export const PROMOTION_CATALOG_ROWS = Object.freeze([
   catalog('services', 'gearup-booster-3-thang', 'GearUP Booster', 180000, { duration: '3 tháng' }),
   catalog('services', 'gearup-booster-6-thang', 'GearUP Booster', 380000, { duration: '6 tháng' }),
   catalog('services', 'gearup-booster-12-thang-1-nam', 'GearUP Booster', 460000, { duration: '12 tháng' }),
+  catalog('services', 'exitlag-1-month', 'ExitLag', 160000, { duration: '1 tháng', warranty: 'Full 1 tháng', notes: ['Có liền. Chỉ gửi Gmail chưa từng đăng ký ExitLag trong ticket riêng.'] }),
+  catalog('services', 'exitlag-12-months', 'ExitLag · Gói riêng', 650000, { duration: '12 tháng', warranty: 'Full 12 tháng', notes: ['Thường có liền. Chỉ gửi Gmail chưa từng đăng ký ExitLag trong ticket riêng.'] }),
+  catalog('services', 'exitlag-12-months-group', 'ExitLag · Gói ghép', 560000, { duration: '12 tháng', warranty: 'Full 12 tháng', notes: ['Chờ đủ 5 người, thường 4–5 ngày, có thể đến 1 tuần. Chỉ gửi Gmail chưa từng đăng ký ExitLag trong ticket riêng.'] }),
   catalog('services', 'discord-store-launch-hosting-3-months', 'Setup Discord Store + Bot Custom', 500000, {
     duration: 'Trọn gói', notes: ['Tặng hosting bot 3 tháng đầu.'],
   }),
