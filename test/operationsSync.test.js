@@ -4,7 +4,7 @@ import { STORE_FORUMS } from '../src/config/storeForums202611.js';
 import { getPermissionSummary, readStoreHealth } from '../src/services/operationsSnapshot.js';
 import { listAdminTickets } from '../src/services/adminHistory.js';
 import { readWebCatalog } from '../src/services/webCatalog.js';
-import { applyApprovedPrice, canApprovePrice, inspectPricePosts, priceFingerprint } from '../src/services/priceSync.js';
+import { applyApprovedPrice, canApprovePrice, inspectPricePosts, priceFingerprint, priceChangeKind } from '../src/services/priceSync.js';
 vi.mock('../src/database/db.js', () => ({ db: {}, nowIso: () => new Date().toISOString() }));
 
 it('keeps archive metadata inside active owner guild, excludes expired archives and unrelated product names', () => {
@@ -61,7 +61,7 @@ it('isolates failed stores and never forwards credentials or raw supplier fields
   expect(JSON.stringify(result)).not.toMatch(/sensitive|secret/);
 });
 function sample() {
-  const components = price => [{ type: 1, components: [{ type: 3, customId: 'product:select', description: price }] }];
+  const components = price => [{ type: 1, components: [{ type: 3, customId: 'product:select', options: [{ label: 'Gói', value: '1', description: price + ' VND' }] }] }];
   const message = { id: 'thread', author: {id:'bot'}, flags: {has: () => true}, components: components(1),
     edit: vi.fn(async payload => { message.components = payload.components; }) };
   const thread = { id: 'thread', name: '01 · Test', ownerId: 'bot', parentId: STORE_FORUMS.priceForumId,
@@ -93,5 +93,27 @@ it.each(['new price','message edited','different bot','moved'])('rejects stale a
   if (reason === 'different bot') message.author.id = 'other';
   if (reason === 'moved') thread.parentId = 'other';
   await expect(applyApprovedPrice(pending[0], 'bot', () => drafts)).rejects.toThrow();
+  expect(message.edit).not.toHaveBeenCalled();
+});
+
+it('distinguishes changes to IDs, money, terms and artwork using the Discord wire format', () => {
+  const view = (description = '65.000 VND', text = '65.000đ', icon = '1234', id = '1') => [
+    { type: 17, components: [{ type: 10, content: '<:fee:' + icon + '> **' + text + '**' }] },
+    { type: 1, components: [{ type: 3, custom_id: 'product:select', options: [
+      { label: 'Một tháng', description, value: id, emoji: { id: icon } },
+    ] }] },
+  ];
+  expect(priceChangeKind(view(), view('65.000 VND','65.000đ','4567'))).toBe('presentation');
+  expect(priceChangeKind(view(), view('69.000 VND'))).toBe('prices');
+  expect(priceChangeKind(view(), view('65.000 VND','650.000đ'))).toBe('prices');
+  expect(priceChangeKind(view(), view('65.000 VND','65.000đ · Hỗ trợ 1 tháng'))).toBe('content');
+  expect(priceChangeKind(view(), view('65.000 VND','65.000đ','1234','2'))).toBe('products');
+});
+it('excludes only visual changes from approvals and separately lists unsafe-to-edit groups', async () => {
+  const { drafts, thread, message } = sample();
+  message.components = [...drafts[0].payloads[0].components, {type: 14, divider: true}];
+  const other = { ...drafts[0], name: '02 · Missing' };
+  expect(await inspectPricePosts([thread], [...drafts, other], 'bot'))
+    .toMatchObject({ pending: [], presentation: 1, skipped: 1, skippedGroups: [other.name] });
   expect(message.edit).not.toHaveBeenCalled();
 });
