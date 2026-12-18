@@ -7,6 +7,8 @@ const linked = `o.guild_id = t.guild_id AND o.customer_id = t.customer_id
 function searchText(value) {
   if (typeof value !== 'string') return '';
   const q = value.trim().slice(0, 100);
+  const channel = q.match(/^<#(\d{15,22})>$/) || q.match(/^https:\/\/discord\.com\/channels\/\d{15,22}\/(\d{15,22})(?:\/\d{15,22})?\/?$/i);
+  if (channel) return channel[1];
   const code = q.match(/^#?\s*(CN|CR|TKT)[ _-]?(\d{6})$/i);
   return code ? code[1].toUpperCase() + '_' + code[2] : q;
 }
@@ -34,8 +36,15 @@ function list(db, guild, query, tickets) {
     const contains = column => `instr(lower(${column}), lower(@q)) > 0`;
     const fields = tickets ? ['t.ticket_code', 't.ticket_subject', 't.channel_id'] : ['o.order_code', 'o.product_name', 'o.ticket_channel_id'];
     const matches = [...fields, alias + '.customer_id', 'u.display_name', 'u.discord_username'].map(contains);
+    if (tickets) {
+      // Archive metadata only. Never index token hashes, DMs or private message text.
+      matches.push(`EXISTS (SELECT 1 FROM ticket_transcript_archives a
+        WHERE a.ticket_id = t.id AND a.guild_id = t.guild_id AND a.status = 'ACTIVE'
+          AND a.revoked_at IS NULL AND (a.expires_at IS NULL OR datetime(a.expires_at) > datetime('now'))
+          AND (${contains('a.archive_code')} OR ${contains('a.channel_name')} OR ${contains('a.ticket_code')}))`);
+    }
     matches.push(tickets
-      ? `EXISTS (SELECT 1 FROM orders o WHERE ${linked} AND ${contains('o.order_code')})`
+      ? `EXISTS (SELECT 1 FROM orders o WHERE ${linked} AND (${contains('o.order_code')} OR ${contains('o.product_name')}))`
       : `EXISTS (SELECT 1 FROM tickets t WHERE ${linked} AND ${contains('t.ticket_code')})`);
     conditions.push('(' + matches.join(' OR ') + ')');
     priority = `CASE WHEN ${fields[0]} = upper(@q) THEN 0 ELSE 1 END,`;

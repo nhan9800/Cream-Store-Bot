@@ -28,6 +28,8 @@ import { getAccountSecurity, getWebStaffMfaError, isWebAccountBanned, rejectBann
 import { runtimeCommitSha } from '../utils/revision.js';
 import { discordCollectibleUrl, getDiscordBundleQuote, getDiscordCollectibleShopPrice } from './discordCollectiblePricing.js';
 import { getCustomerDiscordRoleSnapshot, getCustomerMembershipProgress } from './roleService.js';
+import { getPermissionSummary } from './operationsSnapshot.js';
+import { MEMBER_ROLES } from '../config/membershipProgram.js';
 import { getMembershipPresentationStatus } from './membershipPresentationService.js';
 import { bookingStoreSetupStatus } from './bookingStoreSetupService.js';
 import { getCustomerActivitySummary, getCustomerRecentActivities } from './customerActivityService.js';
@@ -65,6 +67,8 @@ import {
     listCustomerQuestRequests,
     listQuestPlans,
 } from './questService.js';
+import { getPriceSyncStatus } from './priceSync.js';
+import { readWebCatalog } from './webCatalog.js';
 import { getPriceBoardProducts, PRICE_BOARD_VERSION } from './autoSetupPriceBoardService.js';
 import { scheduleFeedbackTicketAutoClose } from './feedbackService.js';
 import { getOrderByCode, hasSubmittedFeedback, submitFeedback } from './orderService.js';
@@ -472,12 +476,7 @@ export const PUBLIC_PRODUCT_COLUMNS = `
 `;
 
 function listPublicProducts() {
-    const products = db.prepare(`
-        SELECT ${PUBLIC_PRODUCT_COLUMNS}
-        FROM product_catalog pc
-        WHERE pc.is_active = 1 AND pc.guild_id = 'WEB'
-        ORDER BY pc.is_featured DESC, pc.sort_order ASC, pc.name ASC
-    `).all();
+    const products = readWebCatalog(db, PUBLIC_PRODUCT_COLUMNS);
     const publishedProducts = getPriceBoardProducts(products);
     return isInternationalGuild(config.guildId) ? publishedProducts.map(internationalizeProduct) : publishedProducts;
 }
@@ -566,6 +565,7 @@ export function registerBotApiRoutes(app) {
     // ── HEALTH (PUBLIC & BOT) ───────────────────────────────────
     app.get(['/api/health', '/api/bot/health'], (req, res) => {
         const discordReady = Boolean(req.app.locals.discordClient?.isReady?.());
+        const permissions = getPermissionSummary(req.app.locals.discordClient, config.guildId);
         res.set('Cache-Control', 'no-store');
         res.status(discordReady ? 200 : 503).json({
             ok: discordReady,
@@ -575,6 +575,8 @@ export function registerBotApiRoutes(app) {
             discordReady,
             discordRateLimits: getDiscordRateLimitHealth(req.app.locals.discordClient),
             discordSafety: getDiscordSafetyHealth(req.app.locals.discordClient),
+            permissionChecks: permissions && { missing: permissions.missing.length,
+                forumMissing: permissions.forumMissing?.length ?? null },
             verificationRequests: getOAuthRequestGuardHealth(),
             // Cached, status-only startup probe; reading health never calls
             // the supplier or changes the store's Discord readiness.
@@ -616,6 +618,7 @@ export function registerBotApiRoutes(app) {
             feedbackTicketAutoClose: getFeedbackTicketAutoCloseStatus(),
             membershipPresentation: getMembershipPresentationStatus(req.app.locals.discordClient),
             bookingStore: bookingStoreSetupStatus(req.app.locals.discordClient),
+            priceSync: getPriceSyncStatus(),
             marketingAutomation: { ...getMarketingPauseStatus(), priceBoardResendPaused: AUTOMATIC_PRICE_BOARD_PAUSED },
             uptime: Math.floor(process.uptime()),
             timestamp: Date.now(),
@@ -643,6 +646,7 @@ export function registerBotApiRoutes(app) {
     // supplier probes and the large diagnostic payload on every web request.
     app.get('/api/bot/ready', (req, res) => {
         const discordReady = Boolean(req.app.locals.discordClient?.isReady?.());
+        const permissions = getPermissionSummary(req.app.locals.discordClient, config.guildId);
         const databaseReady = safeQuery(() => db.prepare('SELECT key FROM system_settings LIMIT 1').get()).ok;
         const ok = discordReady && databaseReady;
         res.set('Cache-Control', 'no-store');
@@ -1050,7 +1054,12 @@ export function registerBotApiRoutes(app) {
                     service_activity_count: activitySummary.activityCount,
                     total_spent: membership.totalSpent,
                 },
-                membership,
+                membership: {
+                    ...membership,
+                    perks: MEMBER_ROLES.find(role => role.key === membership.current?.key)?.perks ?? [],
+                    loyalty: db.prepare('SELECT points, lifetime_points FROM loyalty_points WHERE guild_id = ? AND customer_id = ?')
+                        .get(config.guildId, discordId) ?? { points: 0, lifetime_points: 0 },
+                },
             };
         });
         if (result.ok) {

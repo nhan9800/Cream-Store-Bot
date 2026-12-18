@@ -1,3 +1,4 @@
+import { readWebCatalog } from './webCatalog.js';
 import { db, nowIso } from '../database/db.js';
 import { resolveProductEmoji } from './emojiService.js';
 import { aiProductDuration } from '../utils/aiProductFacts.js';
@@ -7,9 +8,7 @@ import { aiProductDuration } from '../utils/aiProductFacts.js';
 // ═══════════════════════════════════════════════
 
 export function getActiveProducts(guildId) {
-  let products = db.prepare(
-    "SELECT * FROM product_catalog WHERE guild_id = 'WEB' AND is_active = 1 ORDER BY is_featured DESC, sort_order ASC, id ASC"
-  ).all();
+  let products = readWebCatalog(db);
   if (!products || products.length === 0) {
     products = db.prepare(
       'SELECT * FROM product_catalog WHERE guild_id = ? AND is_active = 1 ORDER BY sort_order ASC, id ASC'

@@ -951,6 +951,8 @@ export async function exportTicketTranscript(channel, { directory = DEFAULT_ARCH
 
   try {
     atomicWrite(savedArchivePath, compressed);
+    // A ticket may close immediately afterwards. Verify the persisted bytes first.
+    parseArchiveBuffer(fs.readFileSync(savedArchivePath), checksum);
     const result = db.prepare(`INSERT INTO ticket_transcript_archives (
       archive_code, token_hash, guild_id, ticket_id, ticket_code, ticket_type,
       channel_id, channel_name, customer_id, message_count, format_version,

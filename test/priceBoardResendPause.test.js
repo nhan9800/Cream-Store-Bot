@@ -17,9 +17,7 @@ describe('owner-revoked automatic price-board resend', () => {
     });
   });
   it('does not pause an explicitly requested manual rebuild', () => {
-    // The manual /product sync path passes automatic:false; the flag is kept
-    // separate so a future owner-authorized rebuild does not require changing
-    // the automatic safety switch.
+    // Owner previews and individual approvals remain separate from unattended rebuilds.
     expect(AUTOMATIC_PRICE_BOARD_PAUSED).toBe(true);
   });
 });

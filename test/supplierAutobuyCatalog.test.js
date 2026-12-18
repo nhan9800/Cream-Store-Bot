@@ -73,6 +73,12 @@ describe('supplier catalog cache and private quotes', () => {
     getStock.mockResolvedValue([{ ...product, priceVnd: 37000 }]);
     const c = await service.getQuote(key, 1, { force: true });
     expect(c.termsFingerprint).not.toBe(a.termsFingerprint);
+    expect(service.getHealth().changedCostCount).toBe(1);
+    advance(3000);
+    await service.getOffers({ force: true });
+    expect(service.getHealth().changedCostCount).toBe(1);
+    advance(3600000);
+    expect(service.getHealth().changedCostCount).toBe(0);
   });
   it('does not present unlimited stock as a fabricated finite quantity', async () => {
     const { service } = fixture({ clientFactory: () => ({ getStock: async () => [{ ...product, stock: -1, unlimited: true }] }) });

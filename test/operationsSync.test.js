@@ -1,0 +1,97 @@
+import { expect, it, vi } from 'vitest';
+import Database from 'better-sqlite3';
+import { STORE_FORUMS } from '../src/config/storeForums202611.js';
+import { getPermissionSummary, readStoreHealth } from '../src/services/operationsSnapshot.js';
+import { listAdminTickets } from '../src/services/adminHistory.js';
+import { readWebCatalog } from '../src/services/webCatalog.js';
+import { applyApprovedPrice, canApprovePrice, inspectPricePosts, priceFingerprint } from '../src/services/priceSync.js';
+vi.mock('../src/database/db.js', () => ({ db: {}, nowIso: () => new Date().toISOString() }));
+
+it('keeps archive metadata inside active owner guild, excludes expired archives and unrelated product names', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`CREATE TABLE tickets(id,guild_id,customer_id,ticket_code,ticket_subject,channel_id,status,last_activity_at,created_at,related_order_code);
+      CREATE TABLE web_users(id,discord_id,display_name,discord_username,discord_avatar);
+      CREATE TABLE orders(id,guild_id,customer_id,order_code,ticket_id,ticket_channel_id,product_name,created_at);
+      CREATE TABLE ticket_transcript_archives(ticket_id,guild_id,status,revoked_at,expires_at,archive_code,channel_name,ticket_code);
+      INSERT INTO tickets VALUES(1,'g','x','TKT_000001',null,'123456789012345678','CLOSED',null,'2026-01-01',null);
+      INSERT INTO orders VALUES(1,'g','x','CN_000001',1,null,'Spotify',null),(2,'g','y','CN_000002',1,null,'Netflix',null);
+      INSERT INTO ticket_transcript_archives VALUES(1,'g','ACTIVE',null,null,'ARCH1','past-channel',null),
+        (1,'z','ACTIVE',null,null,'ARCH2','private',null),(1,'g','ACTIVE',null,'2001-02-03','ARCH3','expired',null),
+        (1,'g','ACTIVE','2026-01-01',null,'ARCH4','revoked',null);`);
+    for (const q of ['past-channel', 'arch1','spoTIfy','cn000001','<#123456789012345678>',
+      'https://discord.com/channels/999999999999999999/123456789012345678/111111111111111111']) {
+      expect(listAdminTickets(db, 'g', { q }).data[0]?.order_codes).toEqual(['CN_000001']);
+    }
+    for (const q of ['arch2','arch3','arch4','Netflix']) expect(listAdminTickets(db, 'g', { q }).total).toBe(0);
+    expect(listAdminTickets(db, 'z', { q: 'arch1' }).total).toBe(0);
+  } finally { db.close(); }
+});
+it('uses the same active WEB prices and deterministic ordering, never a guild fallback', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`CREATE TABLE product_catalog(id,name,guild_id,is_active,is_featured,sort_order,price);
+      INSERT INTO product_catalog VALUES (1,'x','WEB',0,0,0,1),(2,'x','g',1,0,0,2),
+      (4,'y','WEB',1,0,0,350000),(3,'x','WEB',1,0,0,500000);`);
+    expect(readWebCatalog(db, 'pc.price')).toEqual([{ price: 500000 }, { price: 350000 }]);
+    db.exec("DELETE FROM product_catalog WHERE guild_id='WEB'");
+    expect(readWebCatalog(db)).toEqual([]);
+  } finally { db.close(); }
+});
+it('checks permissions from cache and distinguishes absence of evidence', () => {
+  expect(getPermissionSummary(null, 'g')).toBeNull();
+  const guild = { members: { me: { permissions: { has: () => true } } },
+    channels: { cache: new Map([[STORE_FORUMS.priceForumId, { permissionsFor: () => ({ has: () => false }) }]]) } };
+  const check = getPermissionSummary({ guilds: { cache: new Map([['g',guild]]) } },'g');
+  expect(check.missing).toEqual([]);
+  expect(check.forumMissing).toContain('SendMessagesInThreads');
+});
+it('isolates failed stores and never forwards credentials or raw supplier fields', async () => {
+  const request = vi.fn(async (url, opts) => {
+    expect(opts.headers).toBeUndefined();
+    expect(opts.redirect).toBe('error');
+    if (url.includes(':8080/')) throw Error('sensitive');
+    return { status: 200, json: async () => ({ service: 'cenar-store-bot', discordReady: true,
+      discordSafety: {directMessagesPaused: true}, private: 'secret',
+      supplierAutobuyCatalogs: { dopermind: { enabled: true, status: 'READY', outOfStockCount: 5, raw: 'secret' } } }) };
+  });
+  const result = await readStoreHealth(request, {});
+  expect(result[0]).toMatchObject({ store: 1, ready: true, quarantine: null, paused: true, suppliers: [{ stockouts: 5 }] });
+  expect(result[1]).toEqual({ store: 2, ready: null });
+  expect(JSON.stringify(result)).not.toMatch(/sensitive|secret/);
+});
+function sample() {
+  const components = price => [{ type: 1, components: [{ type: 3, customId: 'product:select', description: price }] }];
+  const message = { id: 'thread', author: {id:'bot'}, flags: {has: () => true}, components: components(1),
+    edit: vi.fn(async payload => { message.components = payload.components; }) };
+  const thread = { id: 'thread', name: '01 · Test', ownerId: 'bot', parentId: STORE_FORUMS.priceForumId,
+    guildId: STORE_FORUMS.guildId, messages: { fetch: async () => message }, fetch: async () => thread };
+  const drafts = [{key:'p', name:thread.name, payloads:[{ components: components(2) }]}];
+  return { message, thread, drafts, scan: () => inspectPricePosts([thread], drafts, 'bot') };
+}
+it('requires the owner on Store 1 and ignores only transport metadata in component hashes', () => {
+  const i = { user: { id: 'owner' }, guild: { ownerId: 'owner' }, guildId: STORE_FORUMS.guildId };
+  expect(canApprovePrice(i)).toBe(true);
+  expect(canApprovePrice({...i, guildId:'other'})).toBe(false);
+  expect(canApprovePrice({...i, user:{id:'other'}})).toBe(false);
+  expect(priceFingerprint({id:42, disabled:false})).toBe(priceFingerprint({}));
+  expect(priceFingerprint({emoji:{id:'42'}})).not.toBe(priceFingerprint({emoji:{id:'43'}}));
+});
+it('scans without edits, edits only the reviewed starter without ping, reads back and becomes a no-op', async () => {
+  const { scan, drafts, message } = sample();
+  const { pending } = await scan();
+  expect(message.edit).not.toHaveBeenCalled();
+  await applyApprovedPrice(pending[0], 'bot', () => drafts);
+  expect(message.edit).toHaveBeenCalledWith(expect.objectContaining({ allowedMentions: {parse:[], repliedUser:false} }));
+  expect((await scan()).pending).toHaveLength(0);
+});
+it.each(['new price','message edited','different bot','moved'])('rejects stale approvals after %s', async reason => {
+  const { scan, drafts, thread, message } = sample();
+  const { pending } = await scan();
+  if (reason === 'new price') drafts[0].payloads[0].components = [];
+  if (reason === 'message edited') message.components.push({type:10,content:'new'});
+  if (reason === 'different bot') message.author.id = 'other';
+  if (reason === 'moved') thread.parentId = 'other';
+  await expect(applyApprovedPrice(pending[0], 'bot', () => drafts)).rejects.toThrow();
+  expect(message.edit).not.toHaveBeenCalled();
+});

@@ -343,6 +343,8 @@ export function registerInteractionHandler(client, commands) {
         return;
       }
 
+      // Ephemeral owner review is handled by the specific preview's collector.
+      if (interaction.customId?.startsWith('cenar-price-approve:')) return;
       if (interaction.customId?.startsWith('booking:')) {
         const { handleBookingInteraction } = await import('./bookingHandlers.js');
         if (await handleBookingInteraction(interaction)) return;
