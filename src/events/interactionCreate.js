@@ -280,8 +280,10 @@ export async function loadCommands() {
 // Xác định category đúng theo loại ticket
 
 
-export function registerInteractionHandler(client, commands) {
+export function registerInteractionHandler(client, commandSource) {
   client.on(Events.InteractionCreate, async (interaction) => {
+    const commands = await commandSource;
+    if (!commands) return;
     console.log(`[INTERACTION-REC] Type: ${interaction.type} | Command: ${interaction.commandName || 'none'} | CustomID: ${interaction.customId || 'none'} | User: ${interaction.user.tag} (${interaction.user.id})`);
     try {
       if (interaction.guildId) {
@@ -2409,6 +2411,7 @@ export function registerInteractionHandler(client, commands) {
       if (!message.inGuild() || message.author.bot) return;
       const parsed = parsePrefixCommand(message.content);
       if (!parsed) return;
+      if (!await commandSource) return;
 
       if (isPublicPrefixCommand(parsed.command)) {
         await handlePrefixThanhChu(message);

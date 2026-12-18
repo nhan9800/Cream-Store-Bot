@@ -63,7 +63,7 @@ function commandDefinitions(commands) {
   ];
 }
 
-export async function buildClient({ serveStartupReads = false } = {}) {
+export async function buildClient({ serveStartupReads = false, connect = false, onListening } = {}) {
   initDatabase();
   console.log('[MARKETING-PAUSE]', JSON.stringify(pauseAutomaticMarketing()));
   const adminOrderAgingMigration = resetLegacyWarrantyAgingStateOnce();
@@ -109,9 +109,9 @@ export async function buildClient({ serveStartupReads = false } = {}) {
   // Let the site read the catalog and check its session while the gateway connects.
   if (serveStartupReads) {
     await startWebhookServer(null, { startupReadsOnly: true });
+    onListening?.();
     console.log('[BOOT] Storefront reads available after %d ms', Math.round(process.uptime() * 1000));
   }
-  const commands = await loadCommands();
   const client = new Client(getClientOptions());
   global.discordClient = client;
   installDiscordEmojiBoundary(client);
@@ -126,14 +126,24 @@ export async function buildClient({ serveStartupReads = false } = {}) {
   });
 
   installDiscordRateLimitHealth(client, { guildId: config.guildId, envFile: process.env.ENV_FILE });
-  // Music is intentionally isolated: extractor/FFmpeg failure must never stop
-  // commerce, wallet, ticket or warranty services from starting.
-  void initializeMusicPlayer(client).catch(() => null);
-
   initErrorLogger(client);
-  registerInteractionHandler(client, commands);
+  // The gateway handshake can overlap command imports, but neither operation
+  // alone permits processing an interaction or opening the write routes.
+  // Defer login one microtask so all synchronous listeners are installed first.
+  const startup = Promise.all([
+    loadCommands(),
+    connect ? Promise.resolve().then(() => client.login(config.botToken)) : undefined,
+  ]).then(([loaded]) => {
+    client.salesCommands = loaded;
+    return loaded;
+  });
+  // Early events fail closed. The caller still receives the original failure.
+  const available = startup.catch(() => null);
+  registerInteractionHandler(client, available);
 
   client.once(Events.ClientReady, async (readyClient) => {
+    const commands = client.salesCommands ?? await available;
+    if (!commands) return;
     console.log(`[READY] Logged in as ${readyClient.user.tag}`);
     console.log(`[READY] Loaded ${commands.size} slash commands`);
 
@@ -151,6 +161,8 @@ export async function buildClient({ serveStartupReads = false } = {}) {
       setTimeout(() => process.exit(1), 50).unref();
       return;
     }
+    // Defer optional FFmpeg/extractor setup until the store is online.
+    void initializeMusicPlayer(readyClient).catch(() => null);
     const discordSafety = await startDiscordSafetyMonitor(readyClient);
     console.log('[DISCORD-SAFETY]', JSON.stringify(discordSafety));
     // Probe from this hosting process only after it owns the HTTP port. The
@@ -493,28 +505,28 @@ export async function buildClient({ serveStartupReads = false } = {}) {
 
   }); // end client.once ClientReady
 
-  import('./events/messageCreate.js').then((module) => {
-    client.on(module.name, (...args) => module.execute(...args));
-  }).catch(err => console.error('Failed to load messageCreate event', err));
+  const attach = (module) => {
+    client.on(module.name, async (...args) => {
+      if (!client.salesCommands && !await available) return;
+      return module.execute(...args);
+    });
+  };
+  import('./events/messageCreate.js').then(attach).catch(err => console.error('Failed to load messageCreate event', err));
+  import('./events/guildMemberAdd.js').then(attach).catch(err => console.error('Failed to load guildMemberAdd event', err));
+  import('./events/guildMemberRemove.js').then(attach).catch(err => console.error('Failed to load guildMemberRemove event', err));
 
-
-  import('./events/guildMemberAdd.js').then((module) => {
-    client.on(module.name, (...args) => module.execute(...args));
-  }).catch(err => console.error('Failed to load guildMemberAdd event', err));
-
-  import('./events/guildMemberRemove.js').then((module) => {
-    client.on(module.name, (...args) => module.execute(...args));
-  }).catch(err => console.error('Failed to load guildMemberRemove event', err));
-
-  client.salesCommands = commands;
+  try {
+    await startup;
+  } catch (error) {
+    try { await client.destroy(); } catch { /* preserve the startup error */ }
+    throw error;
+  }
   return client;
 }
 
-export async function startBot() {
+export async function startBot({ onListening } = {}) {
   assertRuntimeConfig();
-  const client = await buildClient({ serveStartupReads: process.env.IS_CHILD_BOT === 'true' });
-  await client.login(config.botToken);
-  return client;
+  return buildClient({ serveStartupReads: process.env.IS_CHILD_BOT === 'true', connect: true, onListening });
 }
 
 export async function deployCommands() {
