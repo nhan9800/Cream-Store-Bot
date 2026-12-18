@@ -1,3 +1,4 @@
+import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS } from '../config/youtubePremiumPlans.js';
 import {
   ActionRowBuilder,
@@ -36,10 +37,7 @@ export const CTV_OFFICIAL_PRICE_CATALOG = Object.freeze({
     { label: 'Gemini Pro Antigravity 6 Tháng + 5 TB Google One · Full bảo hành', price: 280_000 },
   ]),
   youtube: Object.freeze(YOUTUBE_PRODUCTS.map(({ name, price }) => ({ label: name, price }))),
-  spotify: Object.freeze([
-    { label: 'Spotify Premium Add Family 6 Tháng', price: 160_000 },
-    { label: 'Spotify Premium Add Family 12 Tháng', price: 260_000 },
-  ]),
+  spotify: Object.freeze(SPOTIFY_PRODUCTS.map(({ name, ctv_price }) => ({ label: name, price: ctv_price }))),
 });
 
 function customProductEmoji(guildId, value, E) {
@@ -102,7 +100,7 @@ function buildOfficialCtvPricePanel(guildId) {
   ].join('\n')));
 
   const spotify = new ContainerBuilder().setAccentColor(accentFor('warning'));
-  spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${E('brand_spotify')} Spotify Premium · Add Family`));
+  spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${E('brand_spotify')} Spotify Premium Individual · Chính chủ`));
   spotify.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.spotify)));
   spotify.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));

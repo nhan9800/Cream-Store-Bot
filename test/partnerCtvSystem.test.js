@@ -200,10 +200,11 @@ describe('Partner and CTV system', () => {
       expect(text).toContain('Đơn cũ vẫn được lưu');
       expect(text).not.toContain('Chỉ out khi có hướng dẫn từ shop');
       expect(text).toContain('shop còn nhiều mặt hàng khác');
-      expect(text).toContain('Spotify Premium Add Family 12 Tháng');
+      expect(text).toContain('Spotify Premium Individual 12 Tháng');
+      expect(text).not.toContain('Spotify Premium Add Family');
     }
     expect(CTV_OFFICIAL_PRICE_CATALOG.nitro.map((item) => item.price)).toEqual([85_000, 95_000, 795_000]);
-    expect(CTV_OFFICIAL_PRICE_CATALOG.spotify.map((item) => item.price)).toEqual([160_000, 260_000]);
+    expect(CTV_OFFICIAL_PRICE_CATALOG.spotify.map((item) => item.price)).toEqual([300_000, 450_000]);
     expect(CTV_OFFICIAL_PRICE_CATALOG.gemini.map((item) => item.price)).toEqual([150_000, 280_000]);
     expect(CTV_OFFICIAL_PRICE_CATALOG).not.toHaveProperty('youtubeMonthly');
     expect(CTV_OFFICIAL_PRICE_CATALOG.youtube.map((item) => item.price)).toEqual([100_000, 200_000, 390_000, 190_000, 380_000, 600_000]);

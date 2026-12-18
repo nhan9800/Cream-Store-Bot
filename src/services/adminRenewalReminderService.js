@@ -33,6 +33,7 @@ import { resolveReminderChannel } from './reminderRoutingService.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SERVICE_META = {
   nitro: { label: 'Discord Nitro', emoji: 'brand_nitro' },
+  spotify: { label: 'Spotify Individual', emoji: 'brand_spotify' },
   spotify_family: { label: 'Spotify Family', emoji: 'brand_spotify' },
   youtube: { label: 'YouTube Premium', emoji: 'brand_youtube' },
   netflix: { label: 'Netflix', emoji: 'brand_netflix' },

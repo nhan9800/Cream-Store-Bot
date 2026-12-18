@@ -1,3 +1,4 @@
+import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { db, nowIso } from '../database/db.js';
 import { createHash } from 'node:crypto';
 import { decrypt, encrypt } from '../utils/crypto.js';
@@ -307,13 +308,20 @@ export function snoozeSpotifyFamilyReminder(id, hours = 24) {
   return getSpotifyFamily(existing.id);
 }
 
+function resolveFamilyOrder(code, guildId) {
+  if (!code) return null;
+  const order = resolveOrderLink(code, { expectedService: 'SPOTIFY', guildId });
+  if (isSpotifyIndividual(order.productName)) {
+    throw new Error('Đơn Spotify Individual dùng tài khoản chính chủ, không thể thêm vào Family.');
+  }
+  return order;
+}
+
 export function createSpotifyFamilyMember(familyId, data) {
   const family = familyRow(familyId);
   if (!family) throw new Error('Không tìm thấy Spotify Family.');
   const relatedOrderCode = normalizeLinkedOrderCode(data.relatedOrderCode);
-  const linkedOrder = relatedOrderCode
-    ? resolveOrderLink(relatedOrderCode, { expectedService: 'SPOTIFY', guildId: family.guild_id })
-    : null;
+  const linkedOrder = resolveFamilyOrder(relatedOrderCode, family?.guild_id);
   const username = clean(data.spotifyUsername, 120);
   if (!username) throw new Error('Thiếu username/profile Spotify.');
   const joinedAt = isoDate(data.joinedAt || linkedOrder?.startedAt || nowIso(), 'Ngày tham gia');
@@ -361,9 +369,7 @@ export function updateSpotifyFamilyMember(familyId, memberId, data) {
   const relatedOrderCode = normalizeLinkedOrderCode(
     data.relatedOrderCode !== undefined ? data.relatedOrderCode : existing.related_order_code,
   );
-  const linkedOrder = relatedOrderCode
-    ? resolveOrderLink(relatedOrderCode, { expectedService: 'SPOTIFY', guildId: family?.guild_id })
-    : null;
+  const linkedOrder = resolveFamilyOrder(relatedOrderCode, family?.guild_id);
   const joinedAt = isoDate(data.joinedAt ?? existing.joined_at, 'Ngày tham gia');
   const purchasedMonths = integer(data.purchasedMonths ?? existing.purchased_months, 1, 1, 120);
   const memberExpiryAt = data.memberExpiryAt !== undefined

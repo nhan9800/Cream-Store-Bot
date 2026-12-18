@@ -162,10 +162,13 @@ describe('Cenar price board V3', () => {
     const spotify = publicProducts.filter((product) => String(product.product_key || '').startsWith('spotify-premium-'));
     const serialized = buildPriceBoardPayloads(GUILD_ID, {}, products).map(serialize).join('\n');
 
-    expect(spotify.map((product) => [product.duration_months, product.price])).toEqual([
-      [6, 200000],
-      [12, 290000],
+    expect(spotify.map(product => [product.duration_months, product.price, product.ctv_price])).toEqual([
+      [6, 350000, 300000],
+      [12, 500000, 450000],
     ]);
+    expect(spotify.every(p => p.activation_method === 'OWN_ACCOUNT' && p.name.includes('Individual'))).toBe(true);
+    expect(serialized).toContain('Spotify Premium Individual');
+    expect(serialized).not.toContain('Spotify Premium Add Family');
     expect(serialized).toContain('cenar_spotify');
     expect(serialized).not.toContain('5 Slot Spotify');
     expect(serialized).not.toContain('Sản Phẩm Khác');

@@ -1,3 +1,4 @@
+import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { classifyProduct } from '../utils/serviceDetection.js';
 import { db } from '../database/db.js';
 import { decrypt } from '../utils/crypto.js';
@@ -22,6 +23,7 @@ export function resolveDeliveryServiceStartAt(order, fallback = new Date().toISO
 
 export function detectDeliverySubscriptionService(order) {
   const { serviceFamily } = classifyProduct(order?.product_name, order?.service_type);
+  if (serviceFamily === 'SPOTIFY' && isSpotifyIndividual(order.product_name)) return 'spotify';
   return { NETFLIX: 'netflix', SPOTIFY: 'spotify_family', YOUTUBE: 'youtube', NITRO: 'nitro' }[serviceFamily] ?? null;
 }
 

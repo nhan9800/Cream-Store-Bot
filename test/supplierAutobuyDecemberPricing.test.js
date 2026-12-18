@@ -40,6 +40,11 @@ describe.each([
     for (const old of historical.products) {
       const row = policy.products.find(p => p.productKey === old.productKey);
       if (!old.enabled) expect(row).toEqual(old);
+      if (old.productKey === 'desc_5337258b-66aa-45bd-8315-7d0eea969324') {
+        expect(row.enabled).toBe(false);
+        expect(priceSupplierProduct(source(row), row, policy, { nowMs })).toEqual({ ok: false, reason: 'SPOTIFY_OWN_ACCOUNT_ONLY' });
+        continue;
+      }
       if (old.productKey === 'cdkvietnam:6') {
         expect(row.enabled).toBe(false);
         expect(priceSupplierProduct(source(row), row, policy, { nowMs }).ok).toBe(false);
