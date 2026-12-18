@@ -99,9 +99,13 @@ Mỗi push/merge vào `main` chạy workflow `Bot Production - Verify and Promot
 1. Cài dependency từ lockfile.
 2. Kiểm tra cú pháp supervisor.
 3. Chạy unit test và smoke test.
-4. Chỉ khi tất cả thành công mới cập nhật nhánh `bot-production` tới đúng SHA đã kiểm thử.
-5. Supervisor trên VibeHost phát hiện SHA mới, backup hai SQLite, dừng bot, reset source, chạy `npm ci`, kiểm tra
-   cả hai file môi trường rồi start lại.
+4. Sau khi kiểm thử thành công, so sánh toàn bộ thay đổi với `bot-production`. Nếu chỉ sửa tài liệu Markdown
+   trong `docs/`, README, AGENTS, CHANGELOG ở gốc, tệp `*.test.js` trong `test/` hoặc `tests/` hay các tệp giám sát
+   và triển khai được liệt kê trong workflow, giữ nguyên phiên bản đang chạy. Khi đó SHA của hai bot có thể
+   khác `main`. Đối chiếu trạng thái thực tế với `bot-production`. Nếu còn thay đổi vận hành chưa phát hành,
+   workflow chuyển nhánh này tới đúng SHA đã kiểm thử.
+5. Khi phát hiện SHA mới, supervisor chuẩn bị các thư viện cần đổi khi bot vẫn đang chạy. Sau đó supervisor
+   dừng hai tiến trình, sao lưu cả hai SQLite, chuyển phiên bản và kiểm tra môi trường trước khi chạy lại.
 6. Khi mỗi bot đăng nhập thành công, bot tự đăng ký lại slash commands của đúng source revision vào guild tương
    ứng. Không cần chạy `npm run deploy` thủ công chỉ để cập nhật option hoặc mô tả lệnh.
 
