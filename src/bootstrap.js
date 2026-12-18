@@ -63,7 +63,7 @@ function commandDefinitions(commands) {
   ];
 }
 
-export async function buildClient() {
+export async function buildClient({ serveStartupReads = false } = {}) {
   initDatabase();
   console.log('[MARKETING-PAUSE]', JSON.stringify(pauseAutomaticMarketing()));
   const adminOrderAgingMigration = resetLegacyWarrantyAgingStateOnce();
@@ -105,6 +105,12 @@ export async function buildClient() {
   });
   console.log(`[SUBSCRIPTION-PROGRESS-REPAIR] order=${ownerConfirmedRenewalRepair.orderCode} skipped=${Boolean(ownerConfirmedRenewalRepair.skipped)} changed=${Boolean(ownerConfirmedRenewalRepair.changed)} next=${ownerConfirmedRenewalRepair.nextRenewalAt || 'unchanged'}`);
 
+  // All database migrations, reconciliations and retention checks are complete.
+  // Let the site read the catalog and check its session while the gateway connects.
+  if (serveStartupReads) {
+    await startWebhookServer(null, { startupReadsOnly: true });
+    console.log('[BOOT] Storefront reads available after %d ms', Math.round(process.uptime() * 1000));
+  }
   const commands = await loadCommands();
   const client = new Client(getClientOptions());
   global.discordClient = client;
@@ -506,7 +512,7 @@ export async function buildClient() {
 
 export async function startBot() {
   assertRuntimeConfig();
-  const client = await buildClient();
+  const client = await buildClient({ serveStartupReads: process.env.IS_CHILD_BOT === 'true' });
   await client.login(config.botToken);
   return client;
 }

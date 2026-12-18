@@ -263,8 +263,10 @@ export async function loadCommands() {
   const commandFiles = fs.readdirSync(commandsDirectory).filter((file) => file.endsWith('.js')).sort();
   const commands = new Map();
 
-  for (const file of commandFiles) {
-    const commandModule = await import(pathToFileURL(path.join(commandsDirectory, file)).href);
+  // Read command files concurrently, but keep registration in sorted file order.
+  const modules = await Promise.all(commandFiles.map(file =>
+    import(pathToFileURL(path.join(commandsDirectory, file)).href)));
+  for (const commandModule of modules) {
     commands.set(commandModule.data.name, commandModule);
   }
 

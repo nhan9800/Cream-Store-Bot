@@ -138,6 +138,17 @@ afterEach(() => {
 });
 
 describe('independent price-board publication at startup', () => {
+  it('defers full HTTP and all supplier activity until Discord signals readiness', async () => {
+    state.webhook.mockResolvedValueOnce(undefined).mockImplementationOnce(() => new Promise(() => {}));
+    const client = await buildClient({ serveStartupReads: true });
+    expect(state.webhook.mock.calls).toEqual([[null, { startupReadsOnly: true }]]);
+    expect(state.supplierStart).not.toHaveBeenCalled();
+    expect(state.publish).not.toHaveBeenCalled();
+    void state.handlers.get('clientReady')(client);
+    expect(state.webhook).toHaveBeenNthCalledWith(2, client);
+    expect(state.supplierStart).not.toHaveBeenCalled();
+  });
+
   it('starts monthly board maintenance only after owning HTTP and observes later icon readiness without waiting for optional setup', async () => {
     let openHttp;
     state.webhook.mockImplementation(() => new Promise(resolve => { openHttp = resolve; }));

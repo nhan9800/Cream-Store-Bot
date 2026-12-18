@@ -17,6 +17,7 @@ import {
   isTrustedBotApiRequest,
 } from './rateLimitMiddleware.js';
 import { applyCors } from '../utils/cors.js';
+import { temporarilyUnavailable } from '../utils/launcherResponse.js';
 import { handleCardSwapCallback } from './cardSwapService.js';
 import { config } from '../config.js';
 import { db } from '../database/db.js';
@@ -196,15 +197,33 @@ export function registerPaymentRoutes(app) {
 }
 
 
-export async function startWebhookServer(client = null) {
+export async function startWebhookServer(client = null, { startupReadsOnly = false } = {}) {
   if (httpServer) {
     if (appInstance && client) appInstance.locals.discordClient = client;
+    if (appInstance?.locals.startupReadsOnly && !startupReadsOnly) {
+      registerWebSocketUpgrade(httpServer);
+      appInstance.locals.startupReadsOnly = false;
+    }
     return { app: appInstance, server: httpServer };
   }
 
   const app = express();
   appInstance = app;
   app.locals.discordClient = client;
+  app.locals.startupReadsOnly = startupReadsOnly;
+
+  // Fail closed before parsing callbacks. Eligible reads still go through all
+  // usual API key, rate limit, ban, session and access-control checks below.
+  if (startupReadsOnly) app.use((req, res, next) => {
+    if (!app.locals.startupReadsOnly) return next();
+    res.set('X-Cenar-Startup', 'storefront-reads');
+    if (req.method === 'GET' && isTrustedBotApiRequest(req)) {
+      if (req.path === '/api/bot/products') return next();
+      const own = /^\/api\/bot\/auth\/user\/([A-Za-z0-9_-]{1,80})$/.exec(req.path);
+      if (own && req.header('x-user-id') === own[1]) return next();
+    }
+    return temporarilyUnavailable(res);
+  });
 
   // Global CORS Middleware (allowlist-based)
   app.use((req, res, next) => {
@@ -275,7 +294,7 @@ export async function startWebhookServer(client = null) {
   console.log(`[WEBHOOK] Binance Pay path: ${config.binancePayWebhookPath} (${config.binancePayEnabled ? 'enabled' : 'disabled'})`);
 
   // Register WebSocket upgrade handler
-  registerWebSocketUpgrade(httpServer);
+  if (!startupReadsOnly) registerWebSocketUpgrade(httpServer);
 
   const baseUrl = getBaseUrl();
   if (baseUrl) {
