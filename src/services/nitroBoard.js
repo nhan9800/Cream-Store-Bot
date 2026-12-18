@@ -31,9 +31,10 @@ function render(data,mode='board',page=0) {
         `${icon('receipt')} Rà soát ${matched} đơn · ${once} mua một lần · ${skipped} ngoài diện xử lý`,
         '',`### ${icon('tracking')} Ưu tiên hôm nay`,
         pending.slice(0,5).map((r,i)=>icon('num'+(i+1))+' '+summary(r)).join('\n\n')||'Không có việc cần xử lý ngay.',
-        '', 'Mỗi kỳ cấp 2 tháng. Chỉ xác nhận sau khi đã kiểm tra trên nguồn. Không nhập mật khẩu vào Discord.',
+        '', icon('shield')+' **6 kỳ · 2 tháng/kỳ** — kiểm tra trên nguồn rồi mới xác nhận.',
+        icon('tip')+' Nhận xử lý trước khi cấp. Không nhập mật khẩu vào Discord.',
       ].join('\n'),footer:{text:'Cenar Store · Nội bộ · Giờ hiển thị theo thiết bị'}}],
-      components:[row(btn('due:0','Đến hạn','clock'),btn('review:0','Đối soát','scan'),btn('all:0','Tất cả','folder'),btn('refresh','Làm mới','refresh'))]};
+      components:[row(btn('due:0','Đến hạn','reminder'),btn('review:0','Đối soát','clipboard'),btn('all:0','Tất cả','folder'),btn('refresh','Làm mới','refresh'))]};
   }
   const last=Math.max(0,Math.ceil(group.length/4)-1);
   const p=Math.min(page,last), slice=group.slice(p*4,p*4+4);
@@ -44,12 +45,22 @@ function render(data,mode='board',page=0) {
 }
 
 let running;
+let status = { state: 'waiting' };
+export const nitroBoardHealth = () => ({ ...status });
 export function syncNitroBoard(client){
-  if(!running) running=publish(client).finally(()=>{running=null});
+  if(!running) running=publish(client).then(managed=>{
+    status={ state:'ready', at:Date.now() };
+    return managed;
+  }).catch(error=>{
+    const known=['PRIVATE_CHANNEL_REQUIRED','EMOJI_NOT_READY','WRONG_AUTHOR'];
+    const reason=known.includes(error.message)?error.message:Number(error.code)||'SYNC_FAILED';
+    status={ state:'error', reason, at:Date.now() };
+    throw error;
+  }).finally(()=>{running=null});
   return running;
 }
 async function publish(client){
-  const c=await client.channels.fetch(channelId);
+  const c=await client.channels.fetch(channelId,{force:true});
   if(!privateChannel(c)) throw Error('PRIVATE_CHANNEL_REQUIRED');
   if (!getSetting('firstScan')) putSetting('firstScan',String(Date.now()));
   const data=scanNitro();
@@ -59,7 +70,7 @@ async function publish(client){
   const old=getSetting('board');
   let msg=old && await c.messages.fetch({message:old,force:true}).catch(e=>{if(e.code!==10008)throw e;return null});
   if(!msg) msg=(await c.messages.fetch({limit:50})).find(m=>m.author.id===client.user.id&&m.embeds[0]?.title===title);
-  if(!msg) msg=await c.send({...payload,nonce:'n12board'+channelId,enforceNonce:true});
+  if(!msg) msg=await c.send({...payload,nonce:'n12:'+channelId,enforceNonce:true});
   else if(msg.author.id!==client.user.id) throw Error('WRONG_AUTHOR');
   else if(!old||digest!==getSetting('hash')||msg.embeds[0]?.description!==payload.embeds[0].description) await msg.edit(payload);
   if(old!==msg.id) putSetting('board',msg.id);

@@ -311,7 +311,7 @@ export async function runStoreOneAdminRenewalReminders(client) {
     || await client.guilds.fetch(STORE_ONE_GUILD_ID).catch(() => null);
   if (!guild) return { skipped: false, scanned: 0, sent: 0, errors: 1, reason: 'Store 1 guild unavailable' };
   let managed = new Set();
-  if (guild.channels?.cache?.has('1583517053363429416')) {
+  if (client.channels?.fetch) {
     try {
       const { syncNitroBoard } = await import('./nitroBoard.js');
       managed = await syncNitroBoard(client);

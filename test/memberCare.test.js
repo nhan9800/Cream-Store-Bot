@@ -51,7 +51,7 @@ beforeAll(() => {
   ensureRefundLedger(db);
   upsertGuildConfig({ guild_id:guildId, ticket_panel_channel_id:panel, ticket_category_id:other,
     order_log_channel_id:other, feedback_channel_id:other });
-  for (const key of ('home search gift star sparkles diamond crown ticket_open book num1 num2 num3 num4 shield money verified ' +
+  for (const key of ('home search gift star sparkles diamond crown ticket_open book num1 num2 num3 num4 shield money verified reminder expiry warn folder ' +
     'trophy wallet gold celebrate created history scan next empty receipt info tracking checkout support clock received staff feedback refresh').split(' ')) {
     const e = storefrontComponentEmoji(key);
     custom.set(e.id,e);
@@ -96,6 +96,34 @@ function inspect(payload) {
   expect(text).not.toMatch(/secret|@everyone|CN_001239|CN_001240|\p{Extended_Pictographic}/u);
   return { text, ids, buttons, sections:nodes.filter(n=>n.accessory) };
 }
+
+it('offers member-only plan controls and explicit private alerts without creating tickets', async () => {
+  db.exec('SAVEPOINT member_plans');
+  try {
+    expect(inspect(cenar.memberPanel(interaction(),'plans')).text).toContain('Chưa có gói');
+    db.exec(`UPDATE orders SET product_name='nichu12m', duration_months=12, delivered_at='2026-01-01T00:00:00Z'
+      WHERE order_code IN ('CN_001234','CN_001236','CN_001239','CN_001240')`);
+    db.exec("INSERT INTO system_settings(key,value) VALUES ('n12:firstScan','1')");
+    const click = async view => {
+      const i=interaction(care+view);
+      await cenar.handleMemberCare(i);
+      return inspect(i.update.mock.calls[0][0]);
+    };
+    const p=await click('plans');
+    expect(p.ids).toContain(care+'warranty:CN_001234');
+    expect(p.ids).toContain(care+'notify:0');
+    expect(p.text).not.toContain('CN_001236');
+    expect(p.text).toContain('2/12');
+    expect(p.text).toContain('01/03/2026');
+    expect((await click('cycles:0')).text).toContain('Lịch sử gia hạn');
+    const outsider=interaction(care+'notify:0');
+    outsider.user={id:other};
+    await cenar.handleMemberCare(outsider);
+    expect(outsider.update).not.toHaveBeenCalled();
+    expect((await click('notify:0')).ids).toContain(care+'mute:0');
+    expect((await click('mute:0')).ids).toContain(care+'notify:0');
+  } finally {db.exec('ROLLBACK TO member_plans; RELEASE member_plans')}
+});
 
 it('opens a private guide, reuses ticket intake, hides inaccessible channels and never opens a ticket on its own', async () => {
   const i = interaction('care:start');

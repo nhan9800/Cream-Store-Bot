@@ -10,6 +10,8 @@ import { canRequestWarranty, WARRANTY_ORDER_CODE } from '../utils/warrantyIntake
 import { memberHasVerificationRole, resolveVerificationRole } from '../services/verificationRoleService.js';
 import { buildCommandInfoV2 } from '../utils/embeds.js';
 import { careControls } from '../utils/careControls.js';
+import { nitroCard } from '../utils/memberNitroCard.js';
+import { setNitroInbox, upcomingNitro } from '../services/memberNitro.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 
 export const storeOnly = true;
@@ -163,18 +165,33 @@ export function memberPanel(i, view = 'home', options = {}) {
   const { button, row } = ui;
   const prefix = `care:${i.user.id}:`;
   const canOpen = canOpenTicket(i);
+  const inPlans = view === 'plans' || view === 'cycles';
+  const reportTarget = code => {
+    const order = memberOrders(i.guildId, i.user.id, {code}).rows[0];
+    if (canView(i,order?.warrantyChannel)) return `https://discord.com/channels/${i.guildId}/${order.warrantyChannel}`;
+    if (!canOpen) return site+'/orders/'+code+'#support';
+    return !order?.warrantyChannel && canRequestWarranty(order?.status) && WARRANTY_ORDER_CODE.test(code)
+      ? prefix+'warranty:'+code : 'ticket:intake:open:support';
+  };
   const card = view === 'home' ? homeCard(i, ui)
+    : inPlans ? nitroCard(i,ui,prefix,options.page,view==='cycles',reportTarget)
     : view === 'vip' || view === 'tiers' ? vipCard(i, ui, prefix, view === 'tiers')
     : view === 'points' ? pointsCard(i, ui, prefix, options.page)
     : orderCard(i, ui, prefix, options, canOpen);
+  if (view === 'home') {
+    const due = upcomingNitro(i.guildId,i.user.id);
+    if (due.length) card.sections.unshift({title:ui.icon('reminder')+' Lịch Nitro · '+due.length+' gói cần theo dõi',
+      content:'Mở **Gói của tôi** để xem các kỳ sắp đến hoặc đang chờ xác nhận.'});
+  }
   const { actions, ...info } = card;
   const payload = buildCommandInfoV2({ ...info, guildId: i.guildId, timestamp: false });
   const nav = row(button(prefix+'home', 'Bắt đầu', 'home', 'icon_shop', view === 'home'),
     button(prefix+'vip', 'Thẻ VIP', 'diamond', 'icon_gem', view === 'vip'),
-    button(prefix+'orders', 'Đơn của tôi', 'tracking', 'icon_clipboard', view === 'orders' && !options.page));
+    button(prefix+'orders', 'Đơn của tôi', 'tracking', 'icon_clipboard', view === 'orders' && !options.page),
+    button(prefix+'plans', 'Gói của tôi', 'gift', 'icon_gift', inPlans && !options.page && view === 'plans'));
   if (!canOpen) payload.components[0].addTextDisplayComponents(
     new TextDisplayBuilder().setContent(`-# ${ui.icon('info','status_info')} Nếu chưa thấy nút tạo ticket, hãy kiểm tra xác minh và quyền xem kênh hỗ trợ.`));
-  if (canOpen) actions.push(row(
+  if (canOpen && !inPlans) actions.push(row(
     button('ticket:intake:open:order', 'Mua hàng', 'checkout', 'order_product'),
     button('ticket:intake:open:support', 'Hỗ trợ', 'support', 'panel_support'),
     !['orders', 'lookup'].includes(view) && button('ticket:intake:open:warranty', 'Bảo hành', 'shield', 'panel_warranty'),
@@ -195,7 +212,7 @@ export const execute = i => openMemberPanel(i);
 export function handleMemberCare(i) {
   if (i.guildId !== STORE_ONE_GUILD_ID || !snowflake(i.user?.id)) return deny(i);
   if (i.customId === 'care:start' && i.isButton() && i.message?.author?.id === i.client.user.id) return execute(i);
-  const match = /^care:(\d{17,20}):(home|vip|tiers|points|orders|find|lookup|warranty)(?::([^:]+))?$/.exec(i.customId);
+  const match = /^care:(\d{17,20}):(home|vip|tiers|points|orders|find|lookup|warranty|plans|cycles|notify|mute)(?::([^:]+))?$/.exec(i.customId);
   if (!match || match[1] !== i.user.id || !i.message?.flags?.has?.(MessageFlags.Ephemeral)
     || i.message.author?.id !== i.client.user.id) return deny(i);
   const [, , view, arg] = match;
@@ -206,7 +223,11 @@ export function handleMemberCare(i) {
     if (order?.warrantyChannel) return i.update(memberPanel(i, 'lookup', { code: arg }));
     return import('../events/ticketIntakeHandlers.js').then(({ promptWarrantyIssue }) => promptWarrantyIssue(i, arg));
   }
-  if (arg && (!['orders', 'points'].includes(view) || !/^\d{1,7}$/.test(arg))) return deny(i);
+  if (arg && (!['orders','points','plans','cycles','notify','mute'].includes(view) || !/^\d{1,7}$/.test(arg))) return deny(i);
+  if (view==='notify' || view==='mute') {
+    if (!arg || !i.isButton() || !setNitroInbox(i.guildId,i.user.id,view==='notify')) return deny(i);
+    return i.update(memberPanel(i,'plans',{page:Number(arg)}));
+  }
   if (view === 'lookup' && i.isModalSubmit() && i.isFromMessage()) {
     return i.update(memberPanel(i, 'lookup', { code: i.fields.getTextInputValue(fieldCode) || '' }));
   }

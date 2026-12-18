@@ -220,6 +220,14 @@ export async function buildClient({ serveStartupReads = false, connect = false, 
     // Restore the owned application icon set independently of slow optional
     // setup. Partial uploads/Discord failures retry; commerce stays available.
     const iconSetup=startCoreEmojiMaintenance(readyClient,{guildId:config.guildId,afterSync:refreshBotInterfaces});
+    // The internal queue must be available even while a supplier check is slow.
+    if (String(config.guildId) === STORE_ONE_GUILD_ID) {
+      setTimeout(() => {
+        if (!readyClient.isReady()) return;
+        import('./services/nitroBoard.js').then(m => m.syncNitroBoard(readyClient))
+          .catch(error => console.warn('[NITRO-BOARD]', error.code || error.name));
+      }, 30000).unref();
+    }
     // Calendar rollover must not wait for payment reconciliation, backups or
     // optional interface refreshes. The timer waits for usable custom icons.
     startVinhDanhMaintenance(readyClient, {

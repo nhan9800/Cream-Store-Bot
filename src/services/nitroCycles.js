@@ -11,21 +11,26 @@ export const getSetting = key => db.prepare('SELECT value FROM system_settings W
 export const putSetting = (key,value) => db.prepare(`INSERT INTO system_settings(key,value) VALUES (?,?)
   ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP`).run('n12:'+key,value);
 
-export function scanNitro(now = Date.now()) {
+export function scanNitro(now = Date.now(), customerId = null) {
   // No date window or reminder LIMIT. Only order metadata, never credentials.
+  const personal = customerId !== null;
+  if (personal && !/^\d{17,20}$/.test(customerId)) throw Error('INVALID_CUSTOMER');
   const orders = db.prepare(`SELECT id,order_code code,customer_id,product_name,duration_months,quantity,
     delivered_at,completed_at,status,payment_status FROM orders WHERE guild_id IN (?, 'WEB')
-    AND (lower(product_name) LIKE '%nich%' OR lower(product_name) LIKE '%nitro%')`).all(store);
+    AND (lower(product_name) LIKE '%nich%' OR lower(product_name) LIKE '%nitro%')
+    ${personal ? 'AND customer_id=?' : ''}`).all(...(personal ? [store,customerId] : [store]));
   const links = new Map();
-  for (const s of db.prepare(`SELECT id,related_order_code code,service_type,status,customer_id,renewal_mode,
+  const linked = db.prepare(`SELECT id,related_order_code code,service_type,status,customer_id,renewal_mode,
       total_duration_months,renewal_cycle_months,times_renewed,progress_status,purchase_date,next_renewal_at,
       admin_claimed_by_id,admin_snoozed_until FROM subscription_accounts
-      WHERE guild_id IN (?, 'WEB') AND related_order_code IS NOT NULL`).all(store)) {
+      WHERE guild_id IN (?, 'WEB') AND related_order_code IS NOT NULL ${personal ? 'AND related_order_code=?' : ''}`);
+  for (const s of personal ? [...new Set(orders.map(o=>o.code))].flatMap(code=>linked.all(store,code)) : linked.all(store)) {
     if (!links.has(s.code)) links.set(s.code,[]);
     links.get(s.code).push(s);
   }
-  const notes = new Map(db.prepare("SELECT key,value FROM system_settings WHERE key LIKE 'n12:order:%'").all()
+  const notes = personal ? null : new Map(db.prepare("SELECT key,value FROM system_settings WHERE key LIKE 'n12:order:%'").all()
     .map(x=>[x.key,JSON.parse(x.value)]));
+  const firstScan=Number(getSetting('firstScan')||Infinity);
   const rows = [], managed = new Set();
   let skipped=0, once=0, completed=0, matched=0;
   for (const o of orders) {
@@ -40,7 +45,7 @@ export function scanNitro(now = Date.now()) {
       skipped++; continue;
     }
     if (plan==='once') { once++; continue; }
-    const note=notes.get('n12:order:'+o.id)||{};
+    const note=personal ? JSON.parse(getSetting('order:'+o.id)||'{}') : notes.get('n12:order:'+o.id)||{};
     const start=s?.purchase_date || o.delivered_at || o.completed_at;
     const blocked = o.quantity!==1 || !o.code || !Number.isFinite(Date.parse(start))
       || attached.length>1 || (s && (s.service_type!=='nitro'||s.customer_id!==o.customer_id||
@@ -50,7 +55,7 @@ export function scanNitro(now = Date.now()) {
     const explicit=saved.verified===true;
     if (saved.once) {once++;continue;}
     const delivered = Date.parse(o.delivered_at);
-    const initial = plan==='cycle' && o.duration_months===12 && delivered>=Number(getSetting('firstScan')||Infinity) && delivered<=now;
+    const initial = plan==='cycle' && o.duration_months===12 && delivered>=firstScan && delivered<=now;
     const months=s ? (s.times_renewed+1)*2 : saved.months||(initial?2:0);
     const expected=months>0 && months<12 && !blocked ? addSubscriptionMonths(start,months) : null;
     let reason=blocked ? 'Kiểm tra hồ sơ gốc' :
@@ -58,7 +63,11 @@ export function scanNitro(now = Date.now()) {
       s && (s.progress_status!=='VERIFIED'||s.renewal_cycle_months!==2||months>12||months<2||
         (expected ? Date.parse(expected)!==Date.parse(s.next_renewal_at) : !!s.next_renewal_at)) ? 'Kiểm tra tiến độ' :
       !s && !explicit && !initial ? 'Thiếu lịch đã cấp' : '';
-    if (!reason && months===12) {completed++;continue;}
+    if (!reason && months===12) {
+      completed++;
+      if(personal) rows.push({id:o.id,code:o.code,identity,start,months,stage:'complete',sub:s});
+      continue;
+    }
     const due=expected ? Date.parse(expected) : null;
     const cycle=hash([identity,months,s?.next_renewal_at,reason]);
     const task=saved.cycle===cycle ? saved : {};
