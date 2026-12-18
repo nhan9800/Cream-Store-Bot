@@ -40,7 +40,9 @@ import { getPremiumLayoutHealth, getStoreChannelRoutingHealth } from './storeLay
 import { getFeedbackTicketAutoCloseStatus } from './feedbackTicketAutoCloseService.js';
 import { getPendingPaymentTicketPolicy } from './ticketAutoCloseService.js';
 import { getDiscordNitroEligibility } from '../utils/discordNitro.js';
-import { isInternationalGuild } from '../utils/locale.js';
+import { isInternationalGuild, STORE_ONE_GUILD_ID } from '../utils/locale.js';
+import { nitroBoardHealth } from './nitroBoard.js';
+import { memberNitro, setNitroInbox } from './memberNitro.js';
 import { internationalizeProduct } from '../utils/internationalCatalog.js';
 import { recordStaffLog } from './staffLogService.js';
 import { getLeaderboardRows } from './leaderboardService.js';
@@ -360,11 +362,11 @@ function requireApiKey(req, res, next) {
     next();
 }
 
-function canAccessCustomerResource(req, customerId) {
+function canAccessCustomerResource(req, customerId, selfOnly = false) {
     const requestUserId = String(req.header('x-user-id') || '').trim();
     if (isWebAccountBanned(requestUserId)) return false;
     const role = String(req.header('x-user-role') || '').trim().toLowerCase();
-    if (role === 'admin' || role === 'staff') {
+    if (!selfOnly && (role === 'admin' || role === 'staff')) {
         const userId = String(req.header('x-user-id') || '').trim();
         const current = userId
             ? db.prepare('SELECT role FROM web_users WHERE id = ? LIMIT 1').get(userId)
@@ -613,6 +615,7 @@ export function registerBotApiRoutes(app) {
             customerRoleSync: getCustomerRoleSyncState(),
             memberRecovery: getMemberRecoveryHealth(),
             reminderRouting: getReminderRoutingHealth(),
+            nitroBoard: config.guildId === STORE_ONE_GUILD_ID ? nitroBoardHealth() : undefined,
             premiumLayout: getPremiumLayoutHealth(),
             storeChannelRouting: getStoreChannelRoutingHealth(),
             feedbackTicketAutoClose: getFeedbackTicketAutoCloseStatus(),
@@ -996,6 +999,17 @@ export function registerBotApiRoutes(app) {
     });
 
     // ── CUSTOMER PROFILE — info + spending stats ──────────────
+    const ownsInbox = (req, id) => config.guildId === STORE_ONE_GUILD_ID && /^\d{17,20}$/.test(id)
+        && canAccessCustomerResource(req, id, true);
+    app.post('/api/bot/customer/:discord_id/nitro', (req, res) => {
+        const id = req.params.discord_id;
+        res.set('Cache-Control','private, no-store');
+        if (!ownsInbox(req,id)) return res.status(403).json({ok:false});
+        if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ok:false});
+        if (!setNitroInbox(config.guildId,id,req.body.enabled)) return res.status(409).json({ok:false});
+        return res.json({ok:true,enabled:req.body.enabled});
+    });
+
     app.get('/api/bot/customer/:discord_id', async (req, res) => {
         const discordId = String(req.params.discord_id || '').trim();
         if (!discordId) return res.status(400).json({ ok: false, error: 'Thiếu discord_id' });
@@ -1042,6 +1056,7 @@ export function registerBotApiRoutes(app) {
             return {
                 discord_id: discordId,
                 profiles,
+                nitro: ownsInbox(req,discordId) ? memberNitro(config.guildId,discordId) : undefined,
                 flags,
                 recentOrders,
                 activities,

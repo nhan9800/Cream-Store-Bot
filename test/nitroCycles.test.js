@@ -1,9 +1,12 @@
 import {beforeAll,afterAll,it,expect,vi} from 'vitest';
 import fs from 'node:fs';
+import express from 'express';
+import { registerBotApiRoutes } from '../src/services/botApiRoutes.js';
 import { Collection, PermissionsBitField, PermissionFlagsBits as P } from 'discord.js';
 const file=vi.hoisted(()=>{
   const path='./data/test-n12-'+process.pid+'-'+Date.now()+'.sqlite';
-  Object.assign(process.env,{ENV_FILE:'.env.empty-test',DATABASE_PATH:path,ENCRYPTION_KEY:'test'});
+  Object.assign(process.env,{ENV_FILE:'.env.empty-test',DATABASE_PATH:path,ENCRYPTION_KEY:'test',
+    GUILD_ID:'1282637033340403754',BOT_API_KEY:'test-key'});
   return path;
 });
 import {db,initDatabase} from '../src/database/db.js';
@@ -11,6 +14,7 @@ import {createTicket} from '../src/services/ticketService.js';
 import {annualNitroPlan,classifyProduct} from '../src/utils/serviceDetection.js';
 import {scanNitro,updateNitro,channelId,DAY} from '../src/services/nitroCycles.js';
 import {syncNitroBoard} from '../src/services/nitroBoard.js';
+import {memberNitro,setNitroInbox,upcomingNitro} from '../src/services/memberNitro.js';
 import {STORE_ONE_GUILD_ID as store} from '../src/utils/locale.js';
 import {storefrontComponentEmoji} from '../src/utils/storefrontEmoji.js';
 const old=global.discordClient;
@@ -36,6 +40,13 @@ it('requires reconciliation then advances only one verified cycle per click and 
   db.exec('SAVEPOINT n12');
   try{
     const now=Date.parse('2026-03-31T00:00:00Z');
+    const user='112233445566778899';
+    db.prepare("UPDATE orders SET customer_id=?").run(user);
+    const view=()=>memberNitro(store,user,now);
+    expect(view()).toEqual({enabled:false,plans:[{code:'CN_000001',state:'review',months:null,expiresAt:null,nextAt:null,history:[]}]});
+    expect(memberNitro(store,'1122334455667788990').plans).toHaveLength(0);
+    expect(()=>memberNitro('elsewhere',user)).toThrow();
+    expect(()=>setNitroInbox(store,user,'true')).toThrow();
     const read=()=>scanNitro(now).rows[0];
     expect(scanNitro(now)).toMatchObject({matched:3,once:1,skipped:1});
     expect(read().stage).toBe('review');
@@ -43,6 +54,11 @@ it('requires reconciliation then advances only one verified cycle per click and 
     act('claim');expect(()=>act('done')).toThrow();
     act('verify',2);
     expect(read().due).toBe(now);
+    expect(view().plans[0]).toMatchObject({months:2,nextAt:now,state:'late',history:[{kind:'checked',months:2,at:now}]});
+    expect(upcomingNitro(store,user)).toHaveLength(0);
+    setNitroInbox(store,user,true);
+    expect(memberNitro(store,user,now-7*DAY).plans[0].state).toBe('soon');
+    expect(memberNitro(store,user,now-8*DAY).plans[0].state).toBe('active');
     expect(scanNitro(now-7*DAY).rows[0].stage).toBe('week');
     expect(scanNitro(now-DAY).rows[0].stage).toBe('urgent');
     for(let k=1;k<=5;k++){
@@ -52,11 +68,43 @@ it('requires reconciliation then advances only one verified cycle per click and 
       expect(()=>updateNitro(prev.id,prev.rev,'manager','done',null,t)).toThrow();
     }
     expect(scanNitro(now).completed).toBe(1);
+    expect(view().plans[0]).toMatchObject({months:12,nextAt:null,state:'complete',expiresAt:Date.parse('2027-01-31T00:00:00Z')});
+    expect(view().plans[0].history).toHaveLength(6);
+    expect(JSON.stringify(view())).not.toMatch(/manager|actor|owner|identity|ticket/);
+    expect(memberNitro(store,user,Date.parse('2027-02-01')).plans[0].state).toBe('expired');
   } finally {db.exec('ROLLBACK TO n12; RELEASE n12');}
+});
+it('authorizes web preferences only for the linked owner and the current session',async()=>{
+  db.exec('SAVEPOINT web_n12');
+  const user='112233445566778899';
+  const app=express();
+  app.use(express.json());
+  registerBotApiRoutes(app);
+  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
+  try {
+    db.prepare("UPDATE orders SET customer_id=?").run(user);
+    db.prepare("INSERT INTO web_users (id,email,discord_id,role) VALUES ('web1','test@example.com',?,'member')").run(user);
+    const request=(id,enabled,version='0')=>fetch('http://127.0.0.1:'+server.address().port+'/api/bot/customer/'+id+(enabled===null?'':'/nitro'),{
+      method:enabled===null?'GET':'POST',headers:{'content-type':'application/json','x-bot-api-key':'test-key',
+        'x-user-id':'web1','x-session-version':version,'x-discord-id':id},
+      body:enabled===null?undefined:JSON.stringify({enabled})});
+    expect((await request(user+'0',true)).status).toBe(403);
+    expect((await request(user,true,'55')).status).toBe(403);
+    expect((await request(user,'true')).status).toBe(400);
+    expect((await request(user,true)).status).toBe(200);
+    const response=await (await request(user,null)).json();
+    expect(response.data.nitro).toEqual(memberNitro(store,user));
+    expect(response.data.nitro.enabled).toBe(true);
+    expect((await request(user,false)).status).toBe(200);
+    expect(memberNitro(store,user).enabled).toBe(false);
+  } finally {
+    await new Promise(resolve=>server.close(resolve));
+    db.exec('ROLLBACK TO web_n12; RELEASE web_n12');
+  }
 });
 it('writes a single silent staff board with verified emoji and no account data',async()=>{
   const emojis=new Collection();
-  for(const key of 'clock created scan receipt tracking folder refresh num1 num2 num3 num4 num5'.split(' ')){
+  for(const key of 'clock created scan receipt tracking folder refresh num1 num2 num3 num4 num5 shield tip reminder clipboard'.split(' ')){
     const e=storefrontComponentEmoji(key);emojis.set(e.id,e);
   }
   const bot={id:'bot'};
@@ -68,6 +116,10 @@ it('writes a single silent staff board with verified emoji and no account data',
   await syncNitroBoard(global.discordClient);
   expect(send).toHaveBeenCalledTimes(1);
   const payload=send.mock.calls[0][0];
+  expect(payload.nonce.length).toBeLessThanOrEqual(25);
+  expect(payload.enforceNonce).toBe(true);
+  expect(payload.embeds[0].description).toContain('cenar_ui27_shield');
+  expect(new Set(payload.components[0].toJSON().components.map(b=>b.emoji.id)).size).toBe(4);
   expect(payload.allowedMentions.parse).toEqual([]);
   expect(JSON.stringify(payload)).not.toContain('customer');
   expect(payload.embeds[0].description).toContain('CN_000001');
