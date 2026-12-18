@@ -7,6 +7,7 @@ import { storefrontComponentEmoji, storefrontEmoji as icon } from './storefrontE
 export const WARRANTY_PICK_ID = 'ticket:intake:pick:warranty';
 export const WARRANTY_FORM_PREFIX = 'ticket:intake:form:warranty:';
 export const WARRANTY_ORDER_CODE = /^[A-Z0-9_-]{3,32}$/;
+export const canRequestWarranty = status => status === 'COMPLETED' || status === 'WARRANTY_OPEN';
 export const WARRANTY_QUESTIONS = [
   { id: 'issue', label: 'Bạn đang gặp lỗi gì?', max: 500, paragraph: true,
     placeholder: 'Ví dụ: đăng nhập báo sai mật khẩu, mất gói Premium, bị đăng xuất liên tục' },
@@ -73,7 +74,7 @@ export function buildWarrantyOrderPicker(orders) {
     ].join('\n')))
     .addSeparatorComponents(divider())
     .addActionRowComponents(new ActionRowBuilder().addComponents(select))
-    .addTextDisplayComponents(text(`-# ${icon('info')} Hiển thị ${Math.min(orders.length, 25)} đơn gần nhất. Không thấy đơn? Bấm **Hỗ trợ** ở bảng ticket.`)));
+    .addTextDisplayComponents(text(`-# ${icon('info')} Hiển thị ${Math.min(orders.length, 25)} đơn gần nhất. Tìm đơn cũ hơn trong **/cenar** → **Đơn của tôi** → **Tìm theo mã**.`)));
 }
 
 export function buildWarrantyIssueModal(orderCode) {

@@ -4,7 +4,9 @@ import {
 } from 'discord.js';
 import { MEMBER_ROLES } from '../config/membershipProgram.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
-import { memberProgress, memberOrders, openMemberTickets } from '../services/memberCare.js';
+import { memberProgress, memberOrders, memberPointHistory, openMemberTickets } from '../services/memberCare.js';
+import { creditForPoints } from '../services/loyaltyService.js';
+import { canRequestWarranty, WARRANTY_ORDER_CODE } from '../utils/warrantyIntakeView.js';
 import { memberHasVerificationRole, resolveVerificationRole } from '../services/verificationRoleService.js';
 import { buildCommandInfoV2 } from '../utils/embeds.js';
 import { careControls } from '../utils/careControls.js';
@@ -29,6 +31,8 @@ const kind = { ORDER: 'Mua hàng', WARRANTY: 'Bảo hành', SUPPORT: 'Hỗ trợ
 const tierIcons = { explorer: 'search', active: 'gift', vip: 'star', elite: 'sparkles', diamond: 'diamond', ruby: 'crown' };
 const fieldCode = 'member_order';
 const visible = (channel, member) => !!member && channel?.permissionsFor?.(member)?.has(PermissionFlagsBits.ViewChannel);
+const canView = (i, id) => snowflake(id) && visible(i.guild.channels.cache.get(id), i.member);
+const canOpenTicket = i => canView(i, getGuildConfig(i.guildId)?.ticket_panel_channel_id);
 const cleanName = name => String(name ?? '').replace(/<a?:\w+:\d+>/g, '')
   .replace(/[^\p{L}\p{M}\p{N} /.,+()\-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 62) || 'Dịch vụ Cenar';
 
@@ -73,13 +77,17 @@ function vipCard(i, { icon, button, row }, prefix, all) {
     title: `${badge(tier)} ${all ? 'Các hạng Cenar Circle' : heading}`,
     subtitle: all ? 'Các mốc được tính bằng chi tiêu hợp lệ. Điểm tích lũy được theo dõi riêng.'
       : active ? target : 'Xác minh để mở hạng Cenar Explorer. ' + target,
-    actions: all ? [] : [row(button(prefix + 'tiers', 'So sánh các hạng', 'trophy', 'icon_trophy'))],
+    actions: all ? [] : [row(button(prefix + 'points', 'Lịch sử điểm', 'history', 'icon_history'),
+      button(prefix + 'tiers', 'So sánh các hạng', 'trophy', 'icon_trophy'))],
     sections: all ? [...MEMBER_ROLES].reverse().map(r => ({
       title: `${badge(r)} ${r.label}${r.key === tier.key && active ? '  ·  Hạng của bạn' : ''}`,
       content: `**${level(r)}**\n${r.perks.join(' ')}`,
     })) : [
       { title: `${icon('wallet', 'payment_money')} Tích lũy hợp lệ  ·  ${money(p.totalSpent)}`,
-        content: `Đơn hàng **${money(p.orderSpent)}**  ·  Dịch vụ **${money(p.serviceSpent)}**\n${icon('gold', 'icon_gold')} Điểm khả dụng **${p.points.toLocaleString('vi-VN')}**  ·  Dùng \`/loyalty history\` để xem lịch sử.` },
+        content: `Đơn hàng **${money(p.orderSpent)}**  ·  Dịch vụ **${money(p.serviceSpent)}**` },
+      { title: `${icon('gold','icon_gold')} ${p.points.toLocaleString('vi-VN')} điểm khả dụng`,
+        content: p.points ? `Có thể đổi **${money(creditForPoints(p.points))}** vào ví. Xem **Lịch sử điểm** để kiểm tra từng giao dịch.`
+          : `Mỗi điểm tích được có thể đổi lấy **${money(creditForPoints(1))}** vào ví.` },
       { title: `${icon('celebrate', 'icon_sparkle')} ${active ? 'Quyền lợi của bạn' : 'Sau khi xác minh'}`,
         content: tier.perks.map((perk,n)=>`${icon('num'+(n+1),'status_check')} ${perk}`).join('\n') },
       { content: '-# Hạng tính theo giao dịch của tài khoản Discord này. Vai trò trên máy chủ có thể cập nhật sau.' },
@@ -87,17 +95,54 @@ function vipCard(i, { icon, button, row }, prefix, all) {
   };
 }
 
-function orderCard(i, { icon, button, row }, prefix, options) {
+function pointsCard(i, { icon, button, row }, prefix, page) {
+  const p = memberPointHistory(i.guildId, i.user.id, page);
+  const entries = p.rows.map(t => {
+    const order = t.type === 'ORDER_COMPLETE' || t.type === 'ORDER_CANCEL';
+    const label = t.type === 'ORDER_COMPLETE' ? 'Hoàn thành đơn' : t.type === 'ORDER_CANCEL' ? 'Hủy đơn'
+      : t.type === 'REDEEM' ? 'Đổi điểm' : 'Điều chỉnh điểm';
+    const code = order && WARRANTY_ORDER_CODE.test(t.code || '') ? ' `' + t.code + '`' : '';
+    const mark = t.points > 0 ? icon('gold','icon_gold') : icon('history','icon_history');
+    return `${mark} **${t.points > 0 ? '+' : ''}${t.points.toLocaleString('vi-VN')} điểm**  ·  ${label}${code}\n-# ${t.created ? `<t:${t.created}:f>` : 'Chưa có ngày'}`;
+  });
+  return {
+    title: `${icon('history','icon_history')} Lịch sử điểm`,
+    subtitle: p.points ? `**${p.points.toLocaleString('vi-VN')} điểm** khả dụng  ·  Có thể đổi **${money(creditForPoints(p.points))}** vào ví`
+      : 'Bạn chưa có điểm khả dụng.',
+    sections: [
+      { title: p.count ? `Mới nhất trước  ·  Trang ${p.page + 1}/${p.pages}` : 'Chưa có giao dịch điểm',
+        content: entries.join('\n\n') || 'Khi đơn hàng được cộng điểm, bạn sẽ thấy giao dịch tại đây.' },
+      { title: `${icon('wallet','payment_money')} 1 điểm = ${money(creditForPoints(1))}`,
+        content: 'Để đổi điểm vào ví, dùng `/loyalty redeem` và nhập số điểm muốn đổi.' },
+    ],
+    actions: p.pages > 1 ? [row(
+      p.page > 0 && button(prefix+'points:'+(p.page-1), 'Trước', 'history', 'icon_left'),
+      p.page+1 < p.pages && button(prefix+'points:'+(p.page+1), 'Tiếp', 'next', 'icon_next'),
+    )] : [],
+  };
+}
+
+function orderCard(i, { icon, button, row }, prefix, options, canOpen) {
   const r = memberOrders(i.guildId, i.user.id, options);
   const sections = r.rows.map((o, n) => {
-    const code = /^[A-Z0-9_-]{3,32}$/.test(o.code || '') ? o.code : null;
+    const code = WARRANTY_ORDER_CODE.test(o.code || '') ? o.code : null;
     const lines = [`**${cleanName(o.product)}** · ${money(o.amount)}`,
       `${icon('created', 'icon_calendar')} Đặt ${date(o.created)}`];
     if (o.expiry && ['COMPLETED','WARRANTY_OPEN','DELIVERED'].includes(o.status)) lines.push(`Hết hạn ${date(o.expiry)}`);
-    if (snowflake(o.channel) && visible(i.guild.channels.cache.get(o.channel), i.member)) lines.push(`<#${o.channel}>`);
+    let actionButton;
+    if (o.warrantyChannel) {
+      if (canView(i, o.warrantyChannel)) {
+        actionButton = button(`https://discord.com/channels/${i.guildId}/${o.warrantyChannel}`, 'Mở ticket', 'ticket_open', 'ticket_open');
+      } else lines.push('Đã có ticket bảo hành. Chọn **Hỗ trợ** để kiểm tra quyền xem.');
+    } else {
+      if (canView(i, o.channel)) lines.push(`<#${o.channel}>`);
+      if (canOpen && code && canRequestWarranty(o.status)) {
+        actionButton = button(prefix+'warranty:'+code, 'Bảo hành', 'shield', 'panel_warranty');
+      }
+    }
     if (code) lines.push(`[Chi tiết trên web](${site}/orders/${code})`);
     return { title: `${icon('num'+(n+1),'order_product')} ${code || 'Đơn hàng'}  ·  ${states.get(o.status) || 'Cần kiểm tra'}`,
-      content: lines[0] + '\n' + lines.slice(1).join('  ·  ') };
+      content: lines[0] + '\n' + lines.slice(1).join('  ·  '), actionButton };
   });
   const actions = [row(
     !r.lookup && r.page > 0 && button(prefix+'orders:'+(r.page-1), 'Trước', 'history', 'icon_left'),
@@ -117,12 +162,13 @@ export function memberPanel(i, view = 'home', options = {}) {
   const ui = careControls(i.guildId);
   const { button, row } = ui;
   const prefix = `care:${i.user.id}:`;
-  const card = view === 'home' ? homeCard(i, ui) : view === 'vip' || view === 'tiers'
-    ? vipCard(i, ui, prefix, view === 'tiers') : orderCard(i, ui, prefix, options);
+  const canOpen = canOpenTicket(i);
+  const card = view === 'home' ? homeCard(i, ui)
+    : view === 'vip' || view === 'tiers' ? vipCard(i, ui, prefix, view === 'tiers')
+    : view === 'points' ? pointsCard(i, ui, prefix, options.page)
+    : orderCard(i, ui, prefix, options, canOpen);
   const { actions, ...info } = card;
   const payload = buildCommandInfoV2({ ...info, guildId: i.guildId, timestamp: false });
-  const panelId = getGuildConfig(i.guildId)?.ticket_panel_channel_id;
-  const canOpen = panelId && visible(i.guild.channels.cache.get(panelId), i.member);
   const nav = row(button(prefix+'home', 'Bắt đầu', 'home', 'icon_shop', view === 'home'),
     button(prefix+'vip', 'Thẻ VIP', 'diamond', 'icon_gem', view === 'vip'),
     button(prefix+'orders', 'Đơn của tôi', 'tracking', 'icon_clipboard', view === 'orders' && !options.page));
@@ -131,7 +177,7 @@ export function memberPanel(i, view = 'home', options = {}) {
   if (canOpen) actions.push(row(
     button('ticket:intake:open:order', 'Mua hàng', 'checkout', 'order_product'),
     button('ticket:intake:open:support', 'Hỗ trợ', 'support', 'panel_support'),
-    button('ticket:intake:open:warranty', 'Bảo hành', 'shield', 'panel_warranty'),
+    !['orders', 'lookup'].includes(view) && button('ticket:intake:open:warranty', 'Bảo hành', 'shield', 'panel_warranty'),
   ));
   return { ...payload, components: [...payload.components, nav, ...actions], allowedMentions: mentions };
 }
@@ -149,10 +195,18 @@ export const execute = i => openMemberPanel(i);
 export function handleMemberCare(i) {
   if (i.guildId !== STORE_ONE_GUILD_ID || !snowflake(i.user?.id)) return deny(i);
   if (i.customId === 'care:start' && i.isButton() && i.message?.author?.id === i.client.user.id) return execute(i);
-  const match = /^care:(\d{17,20}):(home|vip|tiers|orders|find|lookup)(?::(\d{1,7}))?$/.exec(i.customId);
+  const match = /^care:(\d{17,20}):(home|vip|tiers|points|orders|find|lookup|warranty)(?::([^:]+))?$/.exec(i.customId);
   if (!match || match[1] !== i.user.id || !i.message?.flags?.has?.(MessageFlags.Ephemeral)
-    || i.message.author?.id !== i.client.user.id || (match[3] && match[2] !== 'orders')) return deny(i);
-  const view = match[2];
+    || i.message.author?.id !== i.client.user.id) return deny(i);
+  const [, , view, arg] = match;
+  if (view === 'warranty') {
+    if (!i.isButton() || !WARRANTY_ORDER_CODE.test(arg || '') || !canOpenTicket(i)) return deny(i);
+    // A ticket may have opened since this card was shown. Refresh the matching order instead of asking twice.
+    const order = memberOrders(i.guildId, i.user.id, { code: arg }).rows[0];
+    if (order?.warrantyChannel) return i.update(memberPanel(i, 'lookup', { code: arg }));
+    return import('../events/ticketIntakeHandlers.js').then(({ promptWarrantyIssue }) => promptWarrantyIssue(i, arg));
+  }
+  if (arg && (!['orders', 'points'].includes(view) || !/^\d{1,7}$/.test(arg))) return deny(i);
   if (view === 'lookup' && i.isModalSubmit() && i.isFromMessage()) {
     return i.update(memberPanel(i, 'lookup', { code: i.fields.getTextInputValue(fieldCode) || '' }));
   }
@@ -164,5 +218,5 @@ export function handleMemberCare(i) {
     return i.showModal(new ModalBuilder().setTitle('Tra cứu đơn hàng').setCustomId(`care:${i.user.id}:lookup`)
       .addComponents(new ActionRowBuilder().addComponents(field)));
   }
-  return i.update(memberPanel(i, view, { page: Number(match[3] || 0) }));
+  return i.update(memberPanel(i, view, { page: Number(arg || 0) }));
 }

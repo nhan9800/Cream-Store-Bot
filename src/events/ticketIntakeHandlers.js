@@ -6,7 +6,7 @@ import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { buildPurchaseIntake } from '../utils/ticketIntakeView.js';
 import {
   buildWarrantyIssueModal, buildWarrantyIssueReport, buildWarrantyOrderPicker, buildWarrantySubmitted,
-  warrantyNotice, WARRANTY_ORDER_CODE, WARRANTY_PICK_ID, WARRANTY_QUESTIONS,
+  canRequestWarranty, warrantyNotice, WARRANTY_ORDER_CODE, WARRANTY_PICK_ID, WARRANTY_QUESTIONS,
 } from '../utils/warrantyIntakeView.js';
 import { storefrontEmoji as icon } from '../utils/storefrontEmoji.js';
 import { handleTicketCreate } from './ticketHandlers.js';
@@ -63,7 +63,7 @@ function isRestricted(interaction) {
 function eligibleOrder(interaction, orderCode) {
   const order = WARRANTY_ORDER_CODE.test(orderCode) ? getOrderByCode(orderCode) : null;
   if (order?.guild_id !== interaction.guildId || order?.customer_id !== interaction.user.id) return { error: 'missing' };
-  if (!['COMPLETED', 'WARRANTY_OPEN'].includes(order.status)) return { error: 'status' };
+  if (!canRequestWarranty(order.status)) return { error: 'status' };
   return { order };
 }
 
@@ -80,8 +80,8 @@ async function showWarrantyPicker(interaction) {
   return interaction.reply(buildWarrantyOrderPicker(listWarrantyEligibleOrders(interaction.guildId, interaction.user.id)));
 }
 
-async function pickWarrantyOrder(interaction) {
-  const { order, error } = eligibleOrder(interaction, String(interaction.values?.[0] ?? ''));
+export async function promptWarrantyIssue(interaction, orderCode) {
+  const { order, error } = eligibleOrder(interaction, orderCode);
   if (error) return rejectOrder(interaction, error);
   if (isRestricted(interaction)) return restricted(interaction);
   return interaction.showModal(buildWarrantyIssueModal(order.order_code));
@@ -153,7 +153,7 @@ export async function handleTicketIntakeInteraction(interaction) {
     return true;
   }
   if (interaction.customId === WARRANTY_PICK_ID && interaction.isStringSelectMenu?.()) {
-    await pickWarrantyOrder(interaction);
+    await promptWarrantyIssue(interaction, String(interaction.values?.[0] ?? ''));
     return true;
   }
   if (action !== 'form' || !interaction.isModalSubmit()) return true;

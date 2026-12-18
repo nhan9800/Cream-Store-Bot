@@ -9,6 +9,7 @@ import {
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import {
   getPoints,
+  creditForPoints,
   getPointHistory,
   redeemForCredit,
   getLoyaltyLeaderboard,
@@ -82,7 +83,7 @@ export async function execute(interaction) {
         `> ${E('icon_target')} **Điểm khả dụng:** \`${points.points}\``,
         `> ${E('icon_chart')} **Tổng điểm đã tích:** \`${points.lifetime_points}\``,
       ].join('\n'),
-      footer: `${E('icon_tip')} Mỗi 10.000đ mua hàng = 1 điểm · 1 điểm = 100đ khi đổi`,
+      footer: `${E('icon_tip')} Mỗi 10.000đ mua hàng = 1 điểm · 1 điểm = ${creditForPoints(1)}đ khi đổi`,
     });
     await interaction.reply(v2Payload(container));
     return;
