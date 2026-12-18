@@ -11,6 +11,7 @@ import { startLauncherMonitor } from './utils/launcherMonitor.js';
 import { temporarilyUnavailable } from './utils/launcherResponse.js';
 import { resolveOAuthCallbackStore } from './utils/oauthCallbackRouting.js';
 import { isBookingPayosCode } from './utils/bookingPayos.js';
+import { enableStartupCache } from './utils/startupCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +26,7 @@ function safeKeyMatch(provided, expected) {
 }
 
 if (process.env.IS_CHILD_BOT === 'true') {
+  const flushCache = enableStartupCache();
   // --- CHILD PROCESS MODE ---
   // Import and run the actual bot bootstrap
   const { startBot } = await import('./bootstrap.js');
@@ -64,6 +66,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
   async function main() {
     try {
       activeClient = await startBot();
+      if (flushCache) setTimeout(flushCache, 30000).unref();
     } catch (error) {
       // Log lỗi thật để debug
       console.error(`[BOOT] [${process.env.ENV_FILE}] Lỗi khởi động:`, error.code, error.message);

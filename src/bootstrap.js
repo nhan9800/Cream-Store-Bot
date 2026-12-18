@@ -134,6 +134,7 @@ export async function buildClient() {
     startPresenceRotation(readyClient);
     try {
       await startWebhookServer(readyClient);
+      console.log('[BOOT] Discord + HTTP ready after %d ms', Math.round(process.uptime() * 1000));
     } catch (error) {
       // A port collision means another launcher/store process is already
       // serving this instance. Staying logged in would create two Discord bot
