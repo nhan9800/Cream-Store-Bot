@@ -646,7 +646,6 @@ export function registerBotApiRoutes(app) {
     // supplier probes and the large diagnostic payload on every web request.
     app.get('/api/bot/ready', (req, res) => {
         const discordReady = Boolean(req.app.locals.discordClient?.isReady?.());
-        const permissions = getPermissionSummary(req.app.locals.discordClient, config.guildId);
         const databaseReady = safeQuery(() => db.prepare('SELECT key FROM system_settings LIMIT 1').get()).ok;
         const ok = discordReady && databaseReady;
         res.set('Cache-Control', 'no-store');

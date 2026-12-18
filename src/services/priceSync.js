@@ -32,6 +32,39 @@ function canonical(value) {
 export const priceFingerprint = data => createHash('sha256')
   .update(JSON.stringify(canonical(data))).digest('hex');
 
+// Compare money separately from layout. Keep the full fingerprints as the
+// optimistic concurrency guard, including the exact artwork approved by the owner.
+function commercialView(rows) {
+  const text = [];
+  const menu = [];
+  const clean = value => String(value ?? '').replace(/<a?:\w+:\d+>/g, ' ').replace(/\s+/gu, ' ').trim();
+  const money = value => Array.from(clean(value).matchAll(/(\d+(?:[., ]\d{3})*)\s*(?:VND|VNĐ|đ|₫)(?![a-z])/giu),
+    match => match[1].replace(/\D/g, ''));
+  function visit(row) {
+    if (typeof row.content === 'string') text.push(clean(row.content));
+    if ((row.custom_id ?? row.customId) === 'product:select') {
+      for (const opt of row.options ?? []) {
+        menu.push({ id: String(opt.value), label: clean(opt.label), price: money(opt.description)[0] ?? null,
+          description: clean(opt.description), disabled: Boolean(row.disabled) });
+      }
+    }
+    for (const child of row.components ?? []) visit(child);
+  }
+  canonical(rows).forEach(visit);
+  return { text, menu, amounts: text.flatMap(money) };
+}
+
+export function priceChangeKind(before, after) {
+  const a = commercialView(before);
+  const b = commercialView(after);
+  const sorted = rows => [...rows].sort((x, y) => x.id.localeCompare(y.id));
+  const diff = select => priceFingerprint(sorted(a.menu).map(select)) !== priceFingerprint(sorted(b.menu).map(select));
+  if (!a.menu.length || !b.menu.length || diff(row => row.id)) return 'products';
+  if (diff(row => row.price) || priceFingerprint(a.amounts) !== priceFingerprint(b.amounts)) return 'prices';
+  if (priceFingerprint(a) !== priceFingerprint(b)) return 'content';
+  return 'presentation';
+}
+
 function entries() {
   // No fallback to old guild-only products if the public catalog is empty.
   const products = readWebCatalog(db);
@@ -51,18 +84,24 @@ function owned(thread, message, botId, name) {
 const starter = thread => thread.messages.fetch({ message: thread.id, force: true });
 export async function inspectPricePosts(posts, drafts, botId) {
   const pending = [];
-  let skipped = 0;
+  const skippedGroups = [];
+  let presentation = 0;
   for (const { key, name, payloads } of drafts) {
     const matches = [...posts.values()].filter(post => post.name === name && post.ownerId === botId);
-    if (matches.length !== 1 || payloads.length !== 1) { skipped++; continue; }
+    if (matches.length !== 1 || payloads.length !== 1) { skippedGroups.push(name); continue; }
     const thread = matches[0];
     const message = await starter(thread).catch(() => null);
-    if (!owned(thread, message, botId, name)) { skipped++; continue; }
+    if (!owned(thread, message, botId, name)) { skippedGroups.push(name); continue; }
     const before = priceFingerprint(message.components);
     const after = priceFingerprint(payloads[0].components);
-    if (before !== after) pending.push({ key, name, thread, before, after, payload: payloads[0] });
+    if (before === after) continue;
+    const kind = priceChangeKind(message.components, payloads[0].components);
+    if (kind === 'presentation') { presentation++; continue; }
+    pending.push({ key, name, thread, before, after, kind, payload: payloads[0] });
   }
-  return { pending, skipped };
+  const rank = { prices: 0, products: 1, content: 2 };
+  pending.sort((a, b) => rank[a.kind] - rank[b.kind]);
+  return { pending, skipped: skippedGroups.length, skippedGroups, presentation };
 }
 
 async function scan(guild, drafts) {
@@ -70,7 +109,13 @@ async function scan(guild, drafts) {
   const forum = await guild.channels.fetch(priceForumId);
   if (forum?.type !== ChannelType.GuildForum || forum.id !== priceForumId) throw Error('Expected price forum');
   const result = await inspectPricePosts(await listForumPosts(forum), drafts, guild.client.user.id);
-  status = { status: 'checked', checkedAt: Date.now(), pending: result.pending.length, skipped: result.skipped };
+  status = {
+    status: 'checked', checkedAt: Date.now(), pending: result.pending.length, skipped: result.skipped,
+    prices: result.pending.filter(row => row.kind === 'prices').length,
+    products: result.pending.filter(row => row.kind === 'products').length,
+    content: result.pending.filter(row => row.kind === 'content').length,
+    presentation: result.presentation,
+  };
   return result;
 }
 
@@ -127,7 +172,8 @@ export async function previewPriceSync(interaction) {
   running = true;
   let done = 0;
   try {
-    const { pending, skipped } = await scan(interaction.guild, entries());
+    const { pending, skippedGroups, presentation } = await scan(interaction.guild, entries());
+    const reasons = { prices: 'Mức tiền thay đổi', products: 'Danh sách sản phẩm thay đổi', content: 'Nội dung hoặc thứ tự thay đổi' };
     for (const change of pending) {
       const prefix = 'cenar-price-approve:' + interaction.id + ':' + change.key;
       // Show the actual Components V2 layout. Disable purchase actions in the private copy.
@@ -141,7 +187,7 @@ export async function previewPriceSync(interaction) {
       // The largest board already uses 38 of Discord's 40 components.
       if (size(components) <= 37) actions.push({ type: 2, style: 2, label: 'Dừng', custom_id: prefix + ':stop' });
       components.push({ type: 1, components: actions });
-      await report(change.name + ' · Còn ' + (pending.length - done) + ' bài cần duyệt. Chỉ sửa bài vừa xem, không tag. Tự dừng sau 60 giây.');
+      await report(change.name + ' · ' + reasons[change.kind] + ' · Còn ' + (pending.length - done) + ' bài cần duyệt. Chỉ sửa bài vừa xem, không tag. Tự dừng sau 60 giây.');
       const preview = await interaction.followUp({ components, allowedMentions: quiet,
         flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2, fetchReply: true });
       const click = await preview.awaitMessageComponent({ time: 60000, filter: i =>
@@ -152,10 +198,12 @@ export async function previewPriceSync(interaction) {
       await applyApprovedPrice(change, interaction.client.user.id);
       done++;
       status.pending = pending.length - done;
+      status[change.kind]--;
       if (Date.now() - interaction.createdTimestamp > 720000) break;
     }
     return report('Đã sửa và kiểm tra ' + done + ' bài. Còn ' + (pending.length - done)
-      + ' bài chờ duyệt. Cần kiểm tra riêng ' + skipped + ' nhóm thiếu bài, trùng tên hoặc nhiều trang.');
+      + ' bài chờ duyệt. Giữ nguyên ' + presentation + ' bài chỉ khác trình bày.'
+      + (skippedGroups.length ? '\nCần kiểm tra riêng\n' + skippedGroups.join('\n') : ''));
   } catch {
     status = { status: 'unavailable' };
     return report('Đã xác nhận ' + done + ' bài. Dừng vì không xác minh được dữ liệu. Chạy lại /product sync để đối chiếu.');
