@@ -9,6 +9,13 @@ const root = path.resolve(process.argv[2] || '.');
 const requireFromRoot = createRequire(path.join(root, 'package.json'));
 try {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  // Node 22.12 crashes in the native SQLite 13 binding before JS can catch it.
+  // Pin the verified VibeHost floor before opening even an in-memory database.
+  const [major, minor, patch] = process.versions.node.split('.').map(Number);
+  if (Number.parseInt(manifest.dependencies?.['better-sqlite3'], 10) >= 13 &&
+      !(major >= 24 || (major === 22 && (minor > 23 || (minor === 23 && patch >= 4))))) {
+    throw Object.assign(new Error('Unsupported Node runtime for SQLite'), { code: 'SQLITE_NODE_VERSION' });
+  }
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   // A stage lives below the application directory. Node can otherwise silently
   // resolve missing packages from the OLD installation in its parent directory.
