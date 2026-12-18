@@ -49,19 +49,19 @@
     "check:staged-runtime": "node scripts/check-staged-runtime.mjs"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^22.23.4 || >=24.0.0"
   },
   "dependencies": {
     "@discord-player/extractor": "^7.2.0",
-    "@google/genai": "1.52.0",
-    "@snazzah/davey": "0.1.12",
+    "@google/genai": "3.6.1",
+    "@snazzah/davey": "0.2.0",
     "@tesseract.js-data/eng": "1.0.0",
-    "better-sqlite3": "12.11.1",
+    "better-sqlite3": "13.2.0",
     "discord-player": "^7.2.0",
     "discord-voip": "file:vendor/discord-voip-7.2.0-cenar.1.tgz",
-    "discord-player-youtubedlp": "1.2.2",
-    "discord.js": "14.27.0",
-    "dotenv": "16.6.1",
+    "discord-player-youtubedlp": "1.2.4",
+    "discord.js": "14.28.1",
+    "dotenv": "18.0.10",
     "express": "4.22.3",
     "ffmpeg-static": "^5.3.0",
     "mediaplex": "1.0.0",
@@ -72,15 +72,15 @@
   },
   "devDependencies": {
     "@discord-player/equalizer": "7.2.0",
-    "vitest": "^4.1.12"
+    "vitest": "5.1.2"
   },
   "allowScripts": {
     "@google/genai": true,
-    "better-sqlite3": true,
     "esbuild": true,
     "ffmpeg-static": true,
     "protobufjs": true,
-    "ytdlp-nodejs": false
+    "ytdlp-nodejs": false,
+    "better-sqlite3": false
   },
   "overrides": {
     "file-type": "21.3.4",

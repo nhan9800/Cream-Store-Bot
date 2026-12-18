@@ -15,7 +15,7 @@ const envFileExists = fs.existsSync(envPath);
 function loadStoreEnvironment() {
   const pairedChild = process.env.IS_CHILD_BOT === 'true' && envFileName === '.env.store2';
   const primary = pairedChild ? { ...process.env } : null;
-  const loaded = dotenv.config({ path: envPath, override: true });
+  const loaded = dotenv.config({ path: envPath, override: true, quiet: true });
   if (!pairedChild || loaded.error) return false;
   const shared = sharedBookingConfig(primary, process.env);
   if (!shared) return false;
