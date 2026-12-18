@@ -160,9 +160,9 @@ export function buildGeminiTermsAddendum() {
   return {
     components: [section(0x5575EA, [
       `## ${E('icon_brain')} BỔ SUNG ĐIỀU KHOẢN GEMINI PRO`,
-      '-# Cập nhật 09/12/2026',
+      '-# Cập nhật 19/12/2026',
       `${E('icon_doc')} **Trước khi đặt**`,
-      'Shop xác nhận cách kích hoạt, dung lượng và thời hạn bảo hành theo gói. Nếu bạn mua để dùng Antigravity, gửi shop nhu cầu trước để kiểm tra tính năng và hạn mức. Gói có dùng Google Family cần đáp ứng điều kiện chia sẻ của Google.',
+      'Cả hai gói 3 và 6 tháng đều đăng ký trực tiếp trên tài khoản Google chính chủ của bạn. Không cần tham gia nhóm Google Family. Mỗi gói có 5 TB Google One và được bảo hành trọn thời hạn đã mua. Nếu cần dùng Antigravity, bạn hãy báo shop trước khi đặt để kiểm tra tính năng và hạn mức.',
       '',
       `${E('panel_support')} **Khi gói bị gián đoạn**`,
       'Gửi mã đơn, thời điểm và ảnh lỗi đã che thông tin nhạy cảm trong ticket riêng. Shop đối chiếu quyền lợi lúc mua để khôi phục, thay thế hoặc xử lý bảo hành theo cam kết trên đơn.',

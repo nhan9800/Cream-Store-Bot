@@ -18,6 +18,7 @@ import { rankCatalogProducts, extractRequestedDuration } from '../src/services/a
 import { buildPriceBoardPayloads, groupPriceProducts, PRICE_BOARD_VERSION } from '../src/services/autoSetupPriceBoardService.js';
 import { CORE_UI_EMOJI_ASSETS } from '../src/config/coreEmojiPack2026.js';
 import { GEMINI_PRO_CDK_KEY } from '../src/config/geminiProCdk202611.js';
+import { translateGeminiAntigravityDescription } from '../src/config/geminiProAntigravity202611.js';
 import { AUTOMATIC_MARKETING_PAUSED, AUTOMATIC_PRICE_BOARD_PAUSED } from '../src/config/marketingAutomationPolicy.js';
 
 const GUILD_ID = '1282637033340403754';
@@ -78,6 +79,10 @@ describe('Gemini Pro Antigravity plans (2026-11-27)', () => {
       ]);
     const knowledge = generateProductKnowledgeText(GUILD_ID);
     for (const product of gemini) {
+      expect(product.activation_method).toBe('OWN_ACCOUNT');
+      expect(product.description).toContain('tài khoản Google chính chủ');
+      expect(product.description).toContain('Không cần tham gia nhóm Google Family');
+      expect(translateGeminiAntigravityDescription(product.description)).toContain('on your own Google account');
       expect(product.description).toContain('model mới trong Antigravity');
       expect(product.name).toContain('+ 5 TB Google One');
       expect(product.description).toContain('5 TB lưu trữ Google One');
