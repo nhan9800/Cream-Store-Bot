@@ -6,6 +6,7 @@ import { db } from '../database/db.js';
 
 const POINTS_PER_10K_VND = 1; // 1 point per 10,000đ spent
 const POINTS_MULTIPLIER_DEFAULT = 1; // Normal multiplier
+export const creditForPoints = points => points * 100;
 
 /**
  * Calculate points for an order amount
@@ -158,7 +159,7 @@ export function getLoyaltyLeaderboard(guildId, limit = 10) {
  * Redeem points for wallet credit
  */
 export function redeemForCredit(guildId, customerId, points) {
-  const creditAmount = points * 100; // 1 point = 100đ
+  const creditAmount = creditForPoints(points);
   const result = deductPoints(guildId, customerId, points, `Đổi ${points} điểm → ${creditAmount.toLocaleString('vi-VN')}đ vào ví`);
   
   if (!result.success) return result;

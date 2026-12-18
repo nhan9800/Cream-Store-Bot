@@ -2198,10 +2198,13 @@ export function buildCommandInfoV2({ title, subtitle, accent = 'info', sections,
   for (const section of sections) {
     if (!section.content) continue;
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(joinLines(
+    const body = new TextDisplayBuilder().setContent(joinLines(
       section.title ? h3(section.title) : null,
       section.content,
-    )));
+    ));
+    if (section.actionButton) {
+      container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(body).setButtonAccessory(section.actionButton));
+    } else container.addTextDisplayComponents(body);
   }
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
