@@ -4,8 +4,13 @@ import { STORE_FORUMS } from '../src/config/storeForums202611.js';
 import { getPermissionSummary, readStoreHealth } from '../src/services/operationsSnapshot.js';
 import { listAdminTickets } from '../src/services/adminHistory.js';
 import { readWebCatalog } from '../src/services/webCatalog.js';
-import { applyApprovedPrice, canApprovePrice, inspectPricePosts, priceFingerprint, priceChangeKind } from '../src/services/priceSync.js';
-vi.mock('../src/database/db.js', () => ({ db: {}, nowIso: () => new Date().toISOString() }));
+import { applyApprovedPrice, canApprovePrice, inspectPricePosts, priceFingerprint, priceChangeKind, previewPriceSync, getAdminPriceIssues, getPriceSyncStatus } from '../src/services/priceSync.js';
+import { ChannelType } from 'discord.js';
+vi.mock('../src/database/db.js', () => ({ db: { prepare: () => ({ all: () => [{}] }) }, nowIso: () => new Date().toISOString() }));
+vi.mock('../src/services/autoSetupPriceBoardService.js', () => ({
+  buildPriceForumEntries: () => [{ key: 'test', name: '01 · Missing', payloads: [{}] }],
+}));
+vi.mock('../src/services/guildConfigService.js', () => ({ getGuildConfig: () => ({}) }));
 
 it('keeps archive metadata inside active owner guild, excludes expired archives and unrelated product names', () => {
   const db = new Database(':memory:');
@@ -114,6 +119,41 @@ it('excludes only visual changes from approvals and separately lists unsafe-to-e
   message.components = [...drafts[0].payloads[0].components, {type: 14, divider: true}];
   const other = { ...drafts[0], name: '02 · Missing' };
   expect(await inspectPricePosts([thread], [...drafts, other], 'bot'))
-    .toMatchObject({ pending: [], presentation: 1, skipped: 1, skippedGroups: [other.name] });
+    .toMatchObject({ pending: [], presentation: 1, skipped: 1, skippedGroups: [other.name],
+      issues: [{name: other.name, reason: 'Không tìm thấy bài cùng tên'}] });
   expect(message.edit).not.toHaveBeenCalled();
+});
+it.each([
+  ['foreign', 'tài khoản khác'], ['locked', 'đang khóa'], ['duplicate', 'nhiều bài'],
+  ['multi', 'nhiều trang'], ['invalid', 'bố cục'], ['unreadable', 'Không đọc được'],
+  ['mixed owners', 'nhiều bài'],
+])('explains %s without leaking message details or editing it', async (reason, detail) => {
+  const { drafts, thread, message } = sample();
+  if (reason === 'foreign') thread.ownerId = 'other';
+  if (reason === 'locked') thread.locked = true;
+  if (reason === 'multi') drafts[0].payloads.push({});
+  if (reason === 'invalid') message.content = 'private';
+  if (reason === 'unreadable') thread.messages.fetch = async () => { throw Error('private'); };
+  const posts = reason === 'duplicate' ? [thread, thread] : [thread];
+  if (reason === 'mixed owners') posts.push({ ...thread, ownerId: 'other' });
+  const result = await inspectPricePosts(posts, drafts, 'bot');
+  expect(result.pending).toEqual([]);
+  expect(result.issues).toEqual([{ name: thread.name, reason: expect.stringContaining(detail) }]);
+  expect(JSON.stringify(result)).not.toContain('private');
+  expect(message.edit).not.toHaveBeenCalled();
+});
+it('returns board names only to the owner preview and the matching admin snapshot', async () => {
+  const empty = async () => ({ threads: new Map(), hasMore: false });
+  const forum = { id: STORE_FORUMS.priceForumId, type: ChannelType.GuildForum,
+    threads: { fetchActive: empty, fetchArchived: empty } };
+  const client = { user: { id: 'bot' } };
+  const guild = { id: STORE_FORUMS.guildId, channels: { fetch: async () => forum }, client, ownerId: 'owner' };
+  const editReply = vi.fn();
+  await previewPriceSync({ guild, client, editReply, guildId: guild.id, user: { id: 'owner' } });
+  const health = getPriceSyncStatus();
+  expect(health).toMatchObject({ status: 'checked', skipped: 1 });
+  expect(JSON.stringify(health)).not.toContain('Missing');
+  expect(getAdminPriceIssues(health.checkedAt)).toEqual([{ name: '01 · Missing', reason: 'Không tìm thấy bài cùng tên' }]);
+  expect(getAdminPriceIssues(health.checkedAt - 1)).toEqual([]);
+  expect(editReply).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('01 · Missing — Không tìm thấy') }));
 });

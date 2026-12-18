@@ -1,4 +1,5 @@
 import { readStoreHealth } from './operationsSnapshot.js';
+import { getAdminPriceIssues } from './priceSync.js';
 import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { db } from '../database/db.js';
 import crypto from 'node:crypto';
@@ -1093,9 +1094,12 @@ export function registerAdminRoutes(app) {
     try {
       const memUsage = process.memoryUsage();
       const dbSizeRow = db.prepare("SELECT page_count * page_size as size FROM pragma_page_count(), pragma_page_size()").get();
+      const stores = await readStoreHealth();
+      const prices = stores.find(entry => entry.store === 1)?.prices;
+      if (prices?.skipped) prices.issues = getAdminPriceIssues(prices.checkedAt);
       
       return successResponse(res, {
-        stores: await readStoreHealth(),
+        stores,
         uptime: process.uptime(),
         memory: {
           rss: Math.round(memUsage.rss / 1024 / 1024),

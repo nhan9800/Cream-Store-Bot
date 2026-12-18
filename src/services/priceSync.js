@@ -11,9 +11,15 @@ import { readWebCatalog } from './webCatalog.js';
 const { guildId, priceForumId } = STORE_FORUMS;
 const quiet = { parse: [], repliedUser: false };
 let status = { status: 'waiting' };
+// Keep per-board diagnostics off public health, even when the scan fails.
+let issues = [];
 let running = false;
 let timer;
 export const getPriceSyncStatus = () => ({ ...status });
+export function getAdminPriceIssues(checkedAt) {
+  if (status.status !== 'checked' || status.checkedAt !== checkedAt) return [];
+  return issues.map(({ name, reason }) => ({ name, reason }));
+}
 
 // Discord assigns numeric component IDs and fills in defaults. Custom emoji IDs are strings.
 function canonical(value) {
@@ -84,14 +90,22 @@ function owned(thread, message, botId, name) {
 const starter = thread => thread.messages.fetch({ message: thread.id, force: true });
 export async function inspectPricePosts(posts, drafts, botId) {
   const pending = [];
-  const skippedGroups = [];
+  const issues = [];
   let presentation = 0;
   for (const { key, name, payloads } of drafts) {
-    const matches = [...posts.values()].filter(post => post.name === name && post.ownerId === botId);
-    if (matches.length !== 1 || payloads.length !== 1) { skippedGroups.push(name); continue; }
+    // Only report the configured board name. No Discord message text or IDs.
+    const skip = reason => issues.push({ name, reason });
+    const named = [...posts.values()].filter(post => post.name === name);
+    const matches = named.filter(post => post.ownerId === botId);
+    if (!named.length) { skip('Không tìm thấy bài cùng tên'); continue; }
+    if (!matches.length) { skip('Bài đăng thuộc tài khoản khác'); continue; }
+    if (named.length !== 1) { skip('Có nhiều bài cùng tên'); continue; }
+    if (payloads.length !== 1) { skip('Bảng giá cần chia thành nhiều trang'); continue; }
     const thread = matches[0];
+    if (thread.locked) { skip('Chủ đề đang khóa'); continue; }
     const message = await starter(thread).catch(() => null);
-    if (!owned(thread, message, botId, name)) { skippedGroups.push(name); continue; }
+    if (!message) { skip('Không đọc được bài mở đầu'); continue; }
+    if (!owned(thread, message, botId, name)) { skip('Cần kiểm tra tác giả, bố cục hoặc menu chọn sản phẩm'); continue; }
     const before = priceFingerprint(message.components);
     const after = priceFingerprint(payloads[0].components);
     if (before === after) continue;
@@ -101,7 +115,7 @@ export async function inspectPricePosts(posts, drafts, botId) {
   }
   const rank = { prices: 0, products: 1, content: 2 };
   pending.sort((a, b) => rank[a.kind] - rank[b.kind]);
-  return { pending, skipped: skippedGroups.length, skippedGroups, presentation };
+  return { pending, skipped: issues.length, skippedGroups: issues.map(row => row.name), issues, presentation };
 }
 
 async function scan(guild, drafts) {
@@ -109,6 +123,7 @@ async function scan(guild, drafts) {
   const forum = await guild.channels.fetch(priceForumId);
   if (forum?.type !== ChannelType.GuildForum || forum.id !== priceForumId) throw Error('Expected price forum');
   const result = await inspectPricePosts(await listForumPosts(forum), drafts, guild.client.user.id);
+  issues = result.issues;
   status = {
     status: 'checked', checkedAt: Date.now(), pending: result.pending.length, skipped: result.skipped,
     prices: result.pending.filter(row => row.kind === 'prices').length,
@@ -172,7 +187,7 @@ export async function previewPriceSync(interaction) {
   running = true;
   let done = 0;
   try {
-    const { pending, skippedGroups, presentation } = await scan(interaction.guild, entries());
+    const { pending, issues, presentation } = await scan(interaction.guild, entries());
     const reasons = { prices: 'Mức tiền thay đổi', products: 'Danh sách sản phẩm thay đổi', content: 'Nội dung hoặc thứ tự thay đổi' };
     for (const change of pending) {
       const prefix = 'cenar-price-approve:' + interaction.id + ':' + change.key;
@@ -203,7 +218,7 @@ export async function previewPriceSync(interaction) {
     }
     return report('Đã sửa và kiểm tra ' + done + ' bài. Còn ' + (pending.length - done)
       + ' bài chờ duyệt. Giữ nguyên ' + presentation + ' bài chỉ khác trình bày.'
-      + (skippedGroups.length ? '\nCần kiểm tra riêng\n' + skippedGroups.join('\n') : ''));
+      + (issues.length ? '\nCần kiểm tra riêng\n' + issues.map(row => row.name + ' — ' + row.reason).join('\n').slice(0, 1750) : ''));
   } catch {
     status = { status: 'unavailable' };
     return report('Đã xác nhận ' + done + ' bài. Dừng vì không xác minh được dữ liệu. Chạy lại /product sync để đối chiếu.');
