@@ -21,6 +21,7 @@ import {
   buildPublicOrderLogV2,
 } from '../utils/embeds.js';
 import { getCenarHub } from '../services/cenarHub.js';
+import { annualNitroPlan } from '../utils/serviceDetection.js';
 import {
   detectDeliverySubscriptionService,
   syncDeliverySubscription,
@@ -85,7 +86,9 @@ export async function execute(interaction) {
   const subKeywords = ['youtube', 'netflix', 'spotify', 'canva', 'capcut', 'office', 'zoom', 'chatgpt', 'vpn', 'prime', 'hbo'];
   const productNameLower = order.product_name?.toLowerCase() || '';
   const isSubProduct = subKeywords.some(kw => productNameLower.includes(kw));
-  const trackedSubscriptionService = detectDeliverySubscriptionService(order);
+  const annual = annualNitroPlan(order.product_name, order.duration_months);
+  const trackedSubscriptionService = annual && (!credentialEmail?.trim() || !credentialPassword?.trim())
+    ? null : detectDeliverySubscriptionService(order);
 
   if (isSubProduct) {
     if (!credentialEmail || credentialEmail.trim() === '') {

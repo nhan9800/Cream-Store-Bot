@@ -243,7 +243,7 @@ export function buildAdminRenewalReminderV2(sub, {
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
     `### ${E('cenar_admin')} BÀN GIAO XỬ LÝ`,
     `${E('ticket_claim')} **Phụ trách** — ${claim}`,
-    `${E('icon_search')} **Checklist** — ${isDisconnect ? 'Kiểm tra đã đủ thời hạn · ngắt quyền/gói trên nguồn · bấm **Xác Nhận Đã Ngắt Gói**.' : 'Kiểm tra nguồn · đăng nhập · cấp thêm đúng 1 tháng · bấm **Xác Nhận Đã Gia Hạn**.'}`,
+    `${E('icon_search')} **Checklist** — ${isDisconnect ? 'Kiểm tra đã đủ thời hạn · ngắt quyền/gói trên nguồn · bấm **Xác Nhận Đã Ngắt Gói**.' : 'Kiểm tra nguồn · cấp thêm đúng ' + Math.min(progress.remainingMonths, progress.cycleMonths) + ' tháng · bấm **Xác Nhận Đã Gia Hạn**.'}`,
     `${E('cenar_cooldown')} Nếu chưa thể xử lý, chọn **Nhắc Lại** để hoãn đúng ${config.subscriptionAdminSnoozeHours} giờ; bot sẽ không spam trong thời gian này.`,
     `-# ${E('verify_shield')} Cenar Renewal Control · Không hiển thị mật khẩu trên Discord · Cập nhật tự động với website`,
   ].join('\n')));
@@ -310,6 +310,13 @@ export async function runStoreOneAdminRenewalReminders(client) {
   const guild = client.guilds.cache.get(STORE_ONE_GUILD_ID)
     || await client.guilds.fetch(STORE_ONE_GUILD_ID).catch(() => null);
   if (!guild) return { skipped: false, scanned: 0, sent: 0, errors: 1, reason: 'Store 1 guild unavailable' };
+  let managed = new Set();
+  if (guild.channels?.cache?.has('1583517053363429416')) {
+    try {
+      const { syncNitroBoard } = await import('./nitroBoard.js');
+      managed = await syncNitroBoard(client);
+    } catch (error) { console.error('[NITRO-BOARD]', error.code || error.name); }
+  }
   const settings = getGuildConfig(STORE_ONE_GUILD_ID);
   const channel = await resolveReminderChannel(client, guild, settings);
   if (!channel?.isTextBased()) {
@@ -325,6 +332,7 @@ export async function runStoreOneAdminRenewalReminders(client) {
   let sent = 0;
   let errors = 0;
   for (const sub of candidates) {
+    if (managed.has(sub.id)) continue;
     const stage = resolveAdminReminderStage(sub);
     if (!shouldSendAdminReminder(sub, stage)) continue;
     const reservation = reserveAdminReminderDispatch(sub.id, {
