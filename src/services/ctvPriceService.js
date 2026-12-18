@@ -86,7 +86,7 @@ function buildOfficialCtvPricePanel(guildId) {
     `## ${E('brand_boost')} Boost Server`,
     officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.boost),
     '',
-    `## ${E('brand_gemini')} Gemini Pro`,
+    `## ${E('brand_gemini')} Gemini Pro · Chính chủ`,
     officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.gemini),
   ].join('\n')));
 

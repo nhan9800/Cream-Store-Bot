@@ -109,11 +109,11 @@ export const PROMOTION_CATALOG_ROWS = Object.freeze([
   }),
   catalog('creation', 'gemini-pro-antigravity-3-months-full-warranty', 'Gemini Pro Antigravity + 5 TB Google One', 150000, {
     duration: '3 tháng', warranty: 'Full BH 3 tháng',
-    notes: ['Đủ model mới trong Antigravity theo xác nhận của shop; kèm 5 TB Google One (Drive, Gmail, Photos); nguồn bền, dùng lâu dài.'],
+    notes: ['Đăng ký trực tiếp trên tài khoản Google chính chủ của bạn. Không cần tham gia nhóm Google Family. Kèm 5 TB Google One cho Drive, Gmail và Photos.'],
   }),
   catalog('creation', 'gemini-pro-antigravity-6-months-full-warranty', 'Gemini Pro Antigravity + 5 TB Google One', 280000, {
     duration: '6 tháng', warranty: 'Full BH 6 tháng',
-    notes: ['Đủ model mới trong Antigravity theo xác nhận của shop; kèm 5 TB Google One (Drive, Gmail, Photos); nguồn bền, dùng lâu dài.'],
+    notes: ['Đăng ký trực tiếp trên tài khoản Google chính chủ của bạn. Không cần tham gia nhóm Google Family. Kèm 5 TB Google One cho Drive, Gmail và Photos.'],
   }),
   sale('creation', 'sale-office-365-onedrive-12-months', 'Office 365 + OneDrive 1 TB', 200000, {
     catalogKey: 'office-365-onedrive-12-months', duration: '12 tháng',

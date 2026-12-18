@@ -86,7 +86,7 @@ export const PRICE_GROUPS = [
   },
   {
     key: 'gemini', titleSlot: 'brand_gemini', title: 'Gemini & Google One', accent: 0x4285F4,
-    note: 'Gemini Pro 3 tháng và 6 tháng kèm 5 TB Google One, đủ model mới trong Antigravity, bảo hành full suốt thời gian sử dụng.',
+    note: 'Cả hai gói 3 và 6 tháng đều đăng ký trực tiếp trên tài khoản Google chính chủ của bạn. Không cần tham gia nhóm Google Family.',
     match: (p) => p.service_type === 'AI' && /gemini/i.test(p.name),
   },
   {
