@@ -354,6 +354,11 @@ export function registerInteractionHandler(client, commandSource) {
         if (await handleBookingInteraction(interaction)) return;
       }
 
+      if (interaction.customId?.startsWith('n12:')) {
+        const { handleNitroBoard } = await import('../services/nitroBoard.js');
+        await handleNitroBoard(interaction);
+        return;
+      }
       if (interaction.customId?.startsWith('ticket:intake:')) {
         const { handleTicketIntakeInteraction } = await import('./ticketIntakeHandlers.js');
         if (await handleTicketIntakeInteraction(interaction)) return;

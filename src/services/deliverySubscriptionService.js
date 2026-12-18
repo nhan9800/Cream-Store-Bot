@@ -1,5 +1,5 @@
 import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
-import { classifyProduct } from '../utils/serviceDetection.js';
+import { annualNitroPlan, classifyProduct } from '../utils/serviceDetection.js';
 import { db } from '../database/db.js';
 import { decrypt } from '../utils/crypto.js';
 import { upsertSubscriptionFromDelivery } from './subscriptionService.js';
@@ -55,7 +55,9 @@ export function buildDeliverySubscriptionInput({
   let renewalMode = 'one_time';
   let renewalCycleMonths = 0;
 
-  if (totalDurationMonths > 1) {
+  const annual = serviceType === 'nitro' && annualNitroPlan(order.product_name, totalDurationMonths);
+  if (annual === 'review') progressStatus = 'NEEDS_REVIEW';
+  if (totalDurationMonths > 1 && annual !== 'once') {
     renewalMode = 'auto_cycle';
     renewalCycleMonths = serviceType === 'nitro' ? Math.min(2, totalDurationMonths) : 1;
   }
@@ -108,6 +110,9 @@ export function backfillRecentDeliverySubscriptions({ lookbackDays = 3650 } = {}
   const failed = [];
   for (const order of candidates) {
     try {
+      // The staff board reconciles unlinked annual orders without reading credentials
+      // or assigning a first cycle to historical deliveries on startup.
+      if (annualNitroPlan(order.product_name, order.duration_months)) { skipped++; continue; }
       const deliveredAt = new Date(order.delivered_at);
       const ageDays = Number.isFinite(deliveredAt.getTime())
         ? Math.floor((Date.now() - deliveredAt.getTime()) / (24 * 60 * 60 * 1000))
