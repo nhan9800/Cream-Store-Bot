@@ -130,3 +130,57 @@ describe('supervisor dependency recovery', () => {
     expect(fs.readFileSync(path.join(dir, '.vibehost', 'installed-revision'), 'utf8').trim()).toBe('targetsha');
   });
 });
+
+describe('planned outage budget', () => {
+  it.each(['ok', 'first fails', 'second fails'])('joins independent store tasks before returning: %s', scenario => {
+    const dir = setup();
+    fs.writeFileSync(path.join(dir, 'scripts/backup-production.js'), '');
+    const result = spawnSync(bash, ['-c', [
+      'export VIBEHOST_APP_ROOT="$PWD"',
+      'source functions.sh',
+      'touch .env .env.store2',
+      'node() {',
+      '  [[ "$1" == scripts/backup-production.js && "$DEPLOY_REVISION" == before ]] || return 11',
+      '  touch "$ENV_FILE.started"',
+      '  for n in {1..30}; do [[ -f .env.started && -f .env.store2.started ]] && break; sleep 0.05; done',
+      '  [[ -f .env.started && -f .env.store2.started ]] || return 12',
+      '  if [[ "$ENV_FILE" == .env && "$scenario" == "first fails" ]]; then return 13; fi',
+      '  if [[ "$ENV_FILE" == .env.store2 && "$scenario" == "second fails" ]]; then return 14; fi',
+      '  sleep 0.1; touch "$ENV_FILE.done"',
+      '}',
+      'backup_databases before',
+      'code=$?',
+      '[[ "$scenario" == "first fails" || -f .env.done ]] || exit 20',
+      '[[ "$scenario" == "second fails" || -f .env.store2.done ]] || exit 21',
+      'exit "$code"',
+    ].join('\n')], { cwd: dir, env: { ...process.env, scenario }, encoding: 'utf8', timeout: 8000 });
+    expect(result.status, result.stderr + result.stdout).toBe(scenario === 'ok' ? 0 : 1);
+  });
+
+  it('fails preflight before drain and still checks the activated runtime on a source-only update', () => {
+    const dir = setup();
+    const result = spawnSync(bash, ['-c', [
+      'export VIBEHOST_APP_ROOT="$PWD"',
+      'source functions.sh',
+      'git() { case "$1" in rev-parse) echo before;; diff|reset) return 0;; *) return 99;; esac; }',
+      'write_marker "$INSTALLED_REVISION_FILE" before',
+      'runtime_valid() { return 0; }',
+      'preflight_update before && exit 30',
+      'touch .env .env.store2 scripts/backup-production.js',
+      'preflight_update unrelated && exit 31',
+      'runtime_valid() { return 1; }',
+      'preflight_update before && exit 32',
+      '[[ -z "$PREFLIGHT_SHA" ]] || exit 33',
+      'runtime_valid() { echo checked >> checks; }',
+      'preflight_update before || exit 34',
+      'backup_databases() { echo backup >> checks; }',
+      'validate_environment() { return 0; }',
+      'sha256sum() { echo supervisor; }',
+      'SUPERVISOR_HASH=supervisor',
+      'install_revision after || exit 35',
+      '[[ "$CHECKED_SHA" == after ]] || exit 36',
+    ].join('\n')], { cwd: dir, encoding: 'utf8' });
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    expect(fs.readFileSync(path.join(dir, 'checks'), 'utf8').trim().split(/\r?\n/)).toEqual(['checked', 'backup', 'checked']);
+  });
+});
