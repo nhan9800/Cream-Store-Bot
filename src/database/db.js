@@ -205,6 +205,9 @@ export function initDatabase() {
       ON ticket_transcript_archives(token_hash);
     CREATE INDEX IF NOT EXISTS idx_transcript_archives_ticket
       ON ticket_transcript_archives(ticket_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_active_ticket_archive_lookup
+      ON ticket_transcript_archives(guild_id, ticket_id, created_at DESC)
+      WHERE status = 'ACTIVE' AND revoked_at IS NULL;
     CREATE INDEX IF NOT EXISTS idx_transcript_archives_expiry
       ON ticket_transcript_archives(status, expires_at);
 

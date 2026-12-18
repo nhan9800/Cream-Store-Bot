@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { ChannelType, PermissionsBitField } from 'discord.js';
-import { createSupplierMonitor } from '../src/services/supplierAutobuyAlertService.js';
+import { createSupplierMonitor, supplierRiskSummary } from '../src/services/supplierAutobuyAlertService.js';
 import { STORE_ONE_GUILD_ID as store } from '../src/utils/locale.js';
 
 vi.mock('../src/database/db.js', () => ({ db: {}, nowIso: () => new Date().toISOString() }));
@@ -60,4 +60,12 @@ describe('AutoBuy private operations digest', () => {
     expect(restart.getHealth()).toMatchObject({ status: 'CHECK_PREVIOUS_SEND', pricingWarnings: 2 });
     expect(t.channel.send).toHaveBeenCalledOnce();
   });
+});
+
+it('summarizes reviewed availability, changed costs and margin risk without leaking cost details', () => {
+  const input = { outOfStockCount: 2, changedCostCount: 3, rawCost: 987654, blockedReasons: { NO_PROFITABLE_PRICE: 4 } };
+  expect(supplierRiskSummary({ ...input, status: 'UNAVAILABLE' })).toBe('');
+  const text = supplierRiskSummary({ ...input, status: 'READY' });
+  expect(text).toMatch(/2 gói hết hàng.*3 gói đổi giá.*4 gói bị chặn/);
+  expect(text).not.toContain('987654');
 });

@@ -1,0 +1,54 @@
+import { STORE_FORUMS } from '../config/storeForums202611.js';
+import { PermissionFlagsBits } from 'discord.js';
+import { resolveLauncherPorts } from '../utils/ports.js';
+
+const core = ['ViewChannel', 'ReadMessageHistory', 'SendMessages', 'EmbedLinks', 'ManageChannels'];
+export function getPermissionSummary(client, guildId) {
+  const guild = client?.guilds?.cache?.get(guildId);
+  const member = guild?.members?.me;
+  if (!member?.permissions?.has) return null;
+  const missing = core.filter(name => !member.permissions.has(PermissionFlagsBits[name]));
+  const forum = guild.channels?.cache?.get(STORE_FORUMS.priceForumId);
+  const effective = forum?.permissionsFor?.(member);
+  const forumMissing = effective ? [...core.slice(0, 4), 'SendMessagesInThreads']
+    .filter(name => !effective.has(PermissionFlagsBits[name])) : null;
+  return { missing, forumMissing };
+}
+
+const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
+const flag = v => typeof v === 'boolean' ? v : null;
+export async function readStoreHealth(request = fetch, env = process.env) {
+  const { store1Port, store2Port } = resolveLauncherPorts(env);
+  return Promise.all([store1Port, store2Port].map(async (port, index) => {
+    const store = index + 1;
+    try {
+      const response = await request('http://127.0.0.1:' + port + '/api/health', {
+        signal: AbortSignal.timeout(1500), redirect: 'error',
+      });
+      const data = await response.json();
+      if (data?.service !== 'cenar-store-bot' || typeof data.discordReady !== 'boolean'
+        || ![200, 503].includes(response.status)) throw Error('Unexpected health response');
+      const safety = data.discordSafety;
+      return {
+        store, ready: response.status === 200 && data.discordReady,
+        paused: flag(safety?.directMessagesPaused), quarantine: flag(safety?.applicationQuarantined),
+        permissionBlocks: count(safety?.permissionBlocks), missing: count(data.permissionChecks?.missing),
+        forumMissing: count(data.permissionChecks?.forumMissing),
+        prices: store === 1 && data.priceSync?.status === 'checked' ? {
+          pending: count(data.priceSync.pending), skipped: count(data.priceSync.skipped),
+          checkedAt: Number.isFinite(data.priceSync.checkedAt) ? data.priceSync.checkedAt : null,
+        } : null,
+        suppliers: ['cdkvietnam', 'dopermind'].flatMap(name => {
+          const source = data.supplierAutobuyCatalogs?.[name];
+          if (!source?.enabled) return [];
+          if (source.status !== 'READY') return [{ name, ready: false }];
+          return [{ name, ready: true, stockouts: count(source.outOfStockCount),
+            costChanges: count(source.changedCostCount),
+            blocked: count(source.blockedReasons?.NO_PROFITABLE_PRICE ?? 0) }];
+        }),
+      };
+    } catch {
+      return { store, ready: null };
+    }
+  }));
+}

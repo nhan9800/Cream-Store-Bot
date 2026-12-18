@@ -117,6 +117,7 @@ export function createSupplierAutobuyCatalog({
     policies.set(item.productKey, item);
   }
   let initialized = false, products = [], checkedAtMs = 0, flight = null, reviewedRows = [];
+  let costChanges = new Map();
   let productsByKey = new Map(), sourceRevision = 0, readModel = null, lastOverrides = null, readOverridesStatement;
   let status = 'NOT_STARTED', availableCount = 0, reviewedCount = 0;
   let coverage = { sourceCount: 0, blockedCount: 0, unreviewedCount: 0, outOfStockCount: 0,
@@ -150,6 +151,16 @@ export function createSupplierAutobuyCatalog({
         if (!validText(row?.productKey, 200) || indexed.has(row.productKey)) fail('SUPPLIER_UNAVAILABLE');
         indexed.set(row.productKey, Object.freeze({ ...row }));
       }
+      // Retain cost-change signals for a monitor cycle even if another quote refreshes the source.
+      const cutoff = now() - 60 * 60_000;
+      const recent = new Map();
+      for (const [key, row] of indexed) {
+        const before = productsByKey.get(key)?.priceVnd;
+        if (!policies.has(key) || !integer(row.priceVnd, 1)) continue;
+        if (integer(before, 1) && before !== row.priceVnd) recent.set(key, now());
+        else if (costChanges.get(key) > cutoff) recent.set(key, costChanges.get(key));
+      }
+      costChanges = recent;
       productsByKey = indexed;
       products = [...indexed.values()];
       sourceRevision++; readModel = null;
@@ -218,6 +229,7 @@ export function createSupplierAutobuyCatalog({
     await refresh(force);
     const model = currentReadModel(readOverrides());
     return { status: 'READY', checkedAt: new Date(checkedAtMs).toISOString(), offers: model.offers.map(offer => ({ ...offer })),
+      changedCostCount: [...costChanges.values()].filter(time => time > now() - 60 * 60_000).length,
       ...coverage, blockedReasons: { ...coverage.blockedReasons } };
   }
   async function getQuote(productKey, quantity = 1, { force = false } = {}) {
@@ -278,6 +290,7 @@ export function createSupplierAutobuyCatalog({
       pricingStatus, nextReferenceExpiry: Number.isFinite(expiry) ? new Date(expiry).toISOString() : null,
       checkedAt: checkedAtMs ? new Date(checkedAtMs).toISOString() : null, pricingVersion: policy.version,
       reviewRevision: typeof policy.reviewRevision === 'string' ? policy.reviewRevision : null,
+      changedCostCount: [...costChanges.values()].filter(time => time > now() - 60 * 60_000).length,
       ...coverage, blockedReasons: Object.freeze({ ...coverage.blockedReasons }) });
   }
   // Operator-only cached source metadata. Never include this in public health.

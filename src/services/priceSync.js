@@ -1,0 +1,163 @@
+import { createHash } from 'node:crypto';
+import { ChannelType, MessageFlags } from 'discord.js';
+import { db } from '../database/db.js';
+import { config } from '../config.js';
+import { STORE_FORUMS } from '../config/storeForums202611.js';
+import { buildPriceForumEntries } from './autoSetupPriceBoardService.js';
+import { listForumPosts } from './forumPublicationService.js';
+import { getGuildConfig } from './guildConfigService.js';
+import { readWebCatalog } from './webCatalog.js';
+
+const { guildId, priceForumId } = STORE_FORUMS;
+const quiet = { parse: [], repliedUser: false };
+let status = { status: 'waiting' };
+let running = false;
+let timer;
+export const getPriceSyncStatus = () => ({ ...status });
+
+// Discord assigns numeric component IDs and fills in defaults. Custom emoji IDs are strings.
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!value || typeof value !== 'object') return value;
+  if (value.toJSON) return canonical(value.toJSON());
+  return Object.fromEntries(Object.keys(value).sort().flatMap(key => {
+    const v = value[key];
+    if (v == null || (key === 'id' && typeof v === 'number')
+      || (v === false && ['disabled', 'default', 'animated', 'spoiler'].includes(key))
+      || (v === 1 && ['min_values', 'max_values'].includes(key))) return [];
+    return [[key, canonical(v)]];
+  }));
+}
+
+export const priceFingerprint = data => createHash('sha256')
+  .update(JSON.stringify(canonical(data))).digest('hex');
+
+function entries() {
+  // No fallback to old guild-only products if the public catalog is empty.
+  const products = readWebCatalog(db);
+  if (!products.length) throw Error('Empty web catalog');
+  return buildPriceForumEntries(guildId, getGuildConfig(guildId), products)
+    .filter(entry => entry.key !== 'portal');
+}
+
+function owned(thread, message, botId, name) {
+  return thread.guildId === guildId && thread.parentId === priceForumId && thread.name === name
+    && thread.ownerId === botId && !thread.locked && message?.id === thread.id
+    && message.author?.id === botId && !message.content && !message.attachments?.size
+    && !message.embeds?.length && message.flags?.has(MessageFlags.IsComponentsV2)
+    && message.components.some(row => row.components?.some(item => item.customId === 'product:select'));
+}
+
+const starter = thread => thread.messages.fetch({ message: thread.id, force: true });
+export async function inspectPricePosts(posts, drafts, botId) {
+  const pending = [];
+  let skipped = 0;
+  for (const { key, name, payloads } of drafts) {
+    const matches = [...posts.values()].filter(post => post.name === name && post.ownerId === botId);
+    if (matches.length !== 1 || payloads.length !== 1) { skipped++; continue; }
+    const thread = matches[0];
+    const message = await starter(thread).catch(() => null);
+    if (!owned(thread, message, botId, name)) { skipped++; continue; }
+    const before = priceFingerprint(message.components);
+    const after = priceFingerprint(payloads[0].components);
+    if (before !== after) pending.push({ key, name, thread, before, after, payload: payloads[0] });
+  }
+  return { pending, skipped };
+}
+
+async function scan(guild, drafts) {
+  if (guild?.id !== guildId) throw Error('Unexpected store');
+  const forum = await guild.channels.fetch(priceForumId);
+  if (forum?.type !== ChannelType.GuildForum || forum.id !== priceForumId) throw Error('Expected price forum');
+  const result = await inspectPricePosts(await listForumPosts(forum), drafts, guild.client.user.id);
+  status = { status: 'checked', checkedAt: Date.now(), pending: result.pending.length, skipped: result.skipped };
+  return result;
+}
+
+// Read-only. Check prices locally every 5 minutes and query Discord only after changes or every 6h.
+export function startPriceMonitor(client) {
+  if (timer || config.guildId !== guildId) return;
+  let last;
+  const tick = async () => {
+    timer = setTimeout(tick, 300000);
+    timer.unref?.();
+    if (running || !client.isReady()) return;
+    running = true;
+    try {
+      const drafts = entries();
+      const signature = priceFingerprint(drafts);
+      if (signature === last && Date.now() - status.checkedAt < 21600000) return;
+      await scan(client.guilds.cache.get(guildId), drafts);
+      last = signature;
+    } catch { status = { status: 'unavailable' }; }
+    finally { running = false; }
+  };
+  timer = setTimeout(tick, 90000);
+  timer.unref?.();
+}
+
+export function canApprovePrice(interaction) {
+  return interaction.guildId === guildId && Boolean(interaction.user?.id)
+    && (interaction.user.id === interaction.guild?.ownerId
+      || config.ownerRoleIds.some(id => interaction.member?.roles?.cache?.has(id)));
+}
+
+export async function applyApprovedPrice(change, botId, getEntries = entries) {
+  const thread = await change.thread.fetch(true);
+  const message = await starter(thread);
+  const current = getEntries().find(entry => entry.key === change.key);
+  if (current?.name !== change.name || current.payloads.length !== 1
+    || !owned(thread, message, botId, change.name)
+    || priceFingerprint(current.payloads[0].components) !== change.after
+    || priceFingerprint(message.components) !== change.before) throw Error('Preview expired');
+  const archived = thread.archived;
+  if (archived) await thread.setArchived(false);
+  try {
+    await message.edit({ components: current.payloads[0].components, allowedMentions: quiet });
+    if (priceFingerprint((await starter(thread)).components) !== change.after) throw Error('Readback mismatch');
+  } finally {
+    if (archived) await thread.setArchived(true);
+  }
+}
+
+export async function previewPriceSync(interaction) {
+  const report = content => interaction.editReply({ content, components: [], allowedMentions: quiet });
+  if (!canApprovePrice(interaction)) return report('Chỉ chủ shop được duyệt bảng giá thường của Cenar Store.');
+  if (running) return report('Đang đối chiếu bảng giá. Vui lòng thử lại sau.');
+  running = true;
+  let done = 0;
+  try {
+    const { pending, skipped } = await scan(interaction.guild, entries());
+    for (const change of pending) {
+      const prefix = 'cenar-price-approve:' + interaction.id + ':' + change.key;
+      // Show the actual Components V2 layout. Disable purchase actions in the private copy.
+      const components = change.payload.components.map(builder => {
+        const row = builder.toJSON();
+        if (row.type === 1) row.components = row.components.map(item => ({ ...item, disabled: true }));
+        return row;
+      });
+      const size = rows => rows.reduce((n, row) => n + 1 + size(row.components ?? []), 0);
+      const actions = [{ type: 2, style: 3, label: 'Duyệt sửa bài này', custom_id: prefix + ':yes' }];
+      // The largest board already uses 38 of Discord's 40 components.
+      if (size(components) <= 37) actions.push({ type: 2, style: 2, label: 'Dừng', custom_id: prefix + ':stop' });
+      components.push({ type: 1, components: actions });
+      await report(change.name + ' · Còn ' + (pending.length - done) + ' bài cần duyệt. Chỉ sửa bài vừa xem, không tag. Tự dừng sau 60 giây.');
+      const preview = await interaction.followUp({ components, allowedMentions: quiet,
+        flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2, fetchReply: true });
+      const click = await preview.awaitMessageComponent({ time: 60000, filter: i =>
+        i.user.id === interaction.user.id && [prefix + ':yes', prefix + ':stop'].includes(i.customId) }).catch(() => null);
+      if (click) await click.deferUpdate();
+      await interaction.webhook.deleteMessage(preview.id).catch(() => null);
+      if (!click || !canApprovePrice(click) || click.customId !== prefix + ':yes') break;
+      await applyApprovedPrice(change, interaction.client.user.id);
+      done++;
+      status.pending = pending.length - done;
+      if (Date.now() - interaction.createdTimestamp > 720000) break;
+    }
+    return report('Đã sửa và kiểm tra ' + done + ' bài. Còn ' + (pending.length - done)
+      + ' bài chờ duyệt. Cần kiểm tra riêng ' + skipped + ' nhóm thiếu bài, trùng tên hoặc nhiều trang.');
+  } catch {
+    status = { status: 'unavailable' };
+    return report('Đã xác nhận ' + done + ' bài. Dừng vì không xác minh được dữ liệu. Chạy lại /product sync để đối chiếu.');
+  } finally { running = false; }
+}

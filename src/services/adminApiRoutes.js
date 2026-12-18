@@ -1,3 +1,4 @@
+import { readStoreHealth } from './operationsSnapshot.js';
 import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { db } from '../database/db.js';
 import crypto from 'node:crypto';
@@ -1088,12 +1089,13 @@ export function registerAdminRoutes(app) {
   });
 
   // ==== 6. SYSTEM HEALTH ====
-  app.get('/api/bot/admin/system-health', requireAdminRole, (req, res) => {
+  app.get('/api/bot/admin/system-health', requireAdminRole, async (req, res) => {
     try {
       const memUsage = process.memoryUsage();
       const dbSizeRow = db.prepare("SELECT page_count * page_size as size FROM pragma_page_count(), pragma_page_size()").get();
       
       return successResponse(res, {
+        stores: await readStoreHealth(),
         uptime: process.uptime(),
         memory: {
           rss: Math.round(memUsage.rss / 1024 / 1024),
@@ -1289,7 +1291,7 @@ export function registerAdminRoutes(app) {
       const client = req.app.locals.discordClient;
       const latestTranscript = db.prepare(`SELECT archive_code, message_count, partial, created_at, expires_at
         FROM ticket_transcript_archives
-        WHERE ticket_id = ? AND status = 'ACTIVE' AND revoked_at IS NULL
+        WHERE ticket_id = ? AND guild_id = ? AND status = 'ACTIVE' AND revoked_at IS NULL
           AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
         ORDER BY datetime(created_at) DESC, id DESC LIMIT 1`);
 
@@ -1301,7 +1303,7 @@ export function registerAdminRoutes(app) {
           || (t.channel_id?.startsWith('web-') || t.channel_id?.startsWith('live-')
             ? (t.ticket_type === 'ORDER' ? 'WEBSITE_ORDER' : 'WEBSITE_AI')
             : (['ORDER', 'WARRANTY'].includes(t.ticket_type) ? 'DISCORD_ORDER' : 'DISCORD_SUPPORT'));
-        const transcript = latestTranscript.get(t.id) || null;
+        const transcript = latestTranscript.get(t.id, config.guildId) || null;
         return {
           ...t,
           customer_name: name,

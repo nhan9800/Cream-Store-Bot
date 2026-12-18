@@ -42,6 +42,17 @@ export function restrictedToManagers(channel, guild, managerRole, botId) {
   return true;
 }
 
+export function supplierRiskSummary(snapshot) {
+  if (snapshot?.status !== 'READY') return '';
+  const signals = [
+    [snapshot.outOfStockCount, 'gói hết hàng'],
+    [snapshot.changedCostCount, 'gói đổi giá nhập trong 60 phút'],
+    [snapshot.blockedReasons?.NO_PROFITABLE_PRICE, 'gói bị chặn do không đạt biên lợi nhuận hoặc vượt trần giá'],
+  ];
+  return signals.filter(([n]) => Number.isSafeInteger(n) && n > 0)
+    .map(([count, text]) => count + ' ' + text).join(' · ');
+}
+
 export function buildManagerDigest({ count, oldest, pricing }) {
   const E = createEmojiResolver(STORE);
   const card = new ContainerBuilder().setAccentColor(count || pricing.length ? 0xe8b977 : 0x41b899)
@@ -72,6 +83,8 @@ export function createSupplierMonitor({ db, health, now = Date.now, settings = g
       for (const provider of ['cdkvietnam', 'dopermind']) {
         const p = health(provider);
         if (!p?.enabled) continue;
+        const risk = supplierRiskSummary(p);
+        if (risk) pricing.push({ provider, message: risk });
         if (p.pricingStatus === 'EXPIRING' && Number.isFinite(Date.parse(p.nextReferenceExpiry)))
           pricing.push({ provider, message: `Cần rà giá trước <t:${Math.floor(Date.parse(p.nextReferenceExpiry)/1000)}:f>` });
         else if (p.pricingStatus === 'NO_OFFERS') pricing.push({ provider, message: 'Hết gói đủ điều kiện bán' });
