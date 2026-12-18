@@ -136,6 +136,23 @@ describe('Cenar price board V3', () => {
     expect(panels.some((panel) => panel.group.key === 'other')).toBe(false);
   });
 
+  it('keeps the Individual migration notice and derives both display and menu from the current catalog', () => {
+    const products = getActiveProducts(GUILD_ID).filter(p => p.product_key.startsWith('spotify-premium-'));
+    const board = rows => buildPriceForumEntries(GUILD_ID, {}, rows).find(e => e.key === 'spotify').payloads[0];
+    const next = board(products.map(p => ({ ...p, price: p.duration_months === 6 ? 369000 : 529000 })).reverse());
+    const panel = JSON.stringify(next.components[0]);
+    expect(panel).toContain('Đã mua Family trước đây?');
+    expect(panel).toContain('6 tháng  ·  **369.000đ**');
+    expect(panel).toContain('12 tháng  ·  **529.000đ**');
+    const menu = next.components.at(-1).toJSON().components[0];
+    expect(menu.options.map(o => o.description)).toEqual(['369.000đ · Tài khoản chính chủ', '529.000đ · Tài khoản chính chủ']);
+    expect(menu.options.map(o => o.value)).toEqual([...products].sort((a,b) => a.duration_months - b.duration_months).map(p => String(p.id)));
+    expect(next.allowedMentions).toEqual({ parse: [] });
+    const single = board(products.filter(p => p.duration_months === 12));
+    expect(single.components.at(-1).toJSON().components[0].options).toHaveLength(1);
+    expect(JSON.stringify(single)).not.toContain('350.000đ');
+  });
+
   it('publishes only the official Spotify catalog to Discord and website', () => {
     const products = [
       ...getActiveProducts(GUILD_ID),
