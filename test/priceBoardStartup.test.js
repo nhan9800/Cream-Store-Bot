@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   handlers: new Map(),
+  login: vi.fn(),
+  load: vi.fn(),
+  music: vi.fn(),
+  register: vi.fn(),
   publish: vi.fn(),
   webhook: vi.fn(),
   scheduler: vi.fn(),
@@ -35,6 +39,7 @@ vi.mock('discord.js', async (importOriginal) => ({
     once(name, handler) { state.handlers.set(name, handler); return this; }
     on() { return this; }
     destroy() { state.destroy(); }
+    login() { return state.login(this); }
   },
   REST: class { setToken() { return this; } async put() {} },
   Routes: { applicationGuildCommands: () => '/test-commands' },
@@ -67,7 +72,7 @@ vi.mock('../src/services/supplierAutobuyPaymentNoticeService.js', () => ({
   repairSupplierPaymentNotices: state.supplierPaymentRepair,
   startSupplierPaymentNoticeMaintenance: state.supplierPaymentMaintenance,
 }));
-vi.mock('../src/events/interactionCreate.js', () => ({ getClientOptions: () => ({}), loadCommands: async () => new Map(), registerInteractionHandler: vi.fn() }));
+vi.mock('../src/events/interactionCreate.js', () => ({ getClientOptions: () => ({}), loadCommands: state.load, registerInteractionHandler: state.register }));
 vi.mock('../src/services/schedulerService.js', () => ({ startScheduler: state.scheduler }));
 vi.mock('../src/services/webhookServer.js', () => ({ startWebhookServer: state.webhook }));
 vi.mock('../src/services/presenceService.js', () => ({ startPresenceRotation: vi.fn() }));
@@ -85,7 +90,7 @@ vi.mock('../src/services/adminOrderCenterService.js', () => ({ resetLegacyWarran
 vi.mock('../src/services/errorLogService.js', () => ({ initErrorLogger: vi.fn() }));
 vi.mock('../src/services/autoSetupDiscountBoardService.js', () => ({ autoSetupDiscountBoard: async () => undefined }));
 vi.mock('../src/utils/internationalCommands.js', () => ({ localizeCommandsForInternationalStore: (commands) => commands }));
-vi.mock('../src/services/musicPlayerService.js', () => ({ initializeMusicPlayer: async () => undefined }));
+vi.mock('../src/services/musicPlayerService.js', () => ({ initializeMusicPlayer: state.music }));
 vi.mock('../src/services/autoSetupPriceBoardService.js', () => ({ autoSetupPriceBoard: state.publish }));
 vi.mock('../src/services/coreEmojiPackService.js', () => ({
   startCoreEmojiMaintenance: state.icons, getCoreEmojiPackStatus: state.iconStatus,
@@ -107,12 +112,15 @@ vi.mock('../src/events/messageCreate.js', () => ({ name: 'messageCreate', execut
 vi.mock('../src/events/guildMemberAdd.js', () => ({ name: 'guildMemberAdd', execute: vi.fn() }));
 vi.mock('../src/events/guildMemberRemove.js', () => ({ name: 'guildMemberRemove', execute: vi.fn() }));
 
-import { buildClient } from '../src/bootstrap.js';
+import { buildClient, startBot } from '../src/bootstrap.js';
 const previousClient = global.discordClient;
 
 beforeEach(() => {
   vi.clearAllMocks();
   state.handlers.clear();
+  state.load.mockResolvedValue(new Map());
+  state.music.mockResolvedValue(undefined);
+  state.login.mockResolvedValue(undefined);
   state.guildId = '1070676180103086132';
   state.supplierConfigured.mockReturnValue(false);
   state.supplierOffers.mockResolvedValue({ offers: [{ available: true }] });
@@ -138,6 +146,55 @@ afterEach(() => {
 });
 
 describe('independent price-board publication at startup', () => {
+  it('overlaps login and imports but holds early ready and interaction events until both finish', async () => {
+    const imports = Promise.withResolvers();
+    const login = Promise.withResolvers();
+    state.load.mockReturnValueOnce(imports.promise);
+    state.login.mockReturnValueOnce(login.promise);
+    vi.stubEnv('IS_CHILD_BOT', 'true');
+    const onListening = vi.fn();
+    const boot = startBot({ onListening });
+    await vi.waitFor(() => expect(state.login).toHaveBeenCalledTimes(1));
+    expect(onListening).toHaveBeenCalledExactlyOnceWith();
+    expect(state.webhook).toHaveBeenCalledBefore(onListening);
+    expect(onListening).toHaveBeenCalledBefore(state.login);
+    expect(state.load).toHaveBeenCalledTimes(1);
+    expect(state.register).toHaveBeenCalledBefore(state.login);
+    const [client, gate] = state.register.mock.calls[0];
+    const early = vi.fn();
+    void gate.then(early);
+    void state.handlers.get('clientReady')(client);
+    const commands = new Map();
+    imports.resolve(commands);
+    await Promise.resolve();
+    expect(early).not.toHaveBeenCalled();
+    expect(state.webhook.mock.calls).toEqual([[null, { startupReadsOnly: true }]]);
+    expect(state.music).not.toHaveBeenCalled();
+    login.resolve();
+    expect(await boot).toBe(client);
+    expect(client.salesCommands).toBe(commands);
+    expect(early).toHaveBeenCalledWith(commands);
+    expect(state.webhook).toHaveBeenNthCalledWith(2, client);
+    expect(state.music).toHaveBeenCalledWith(client);
+  });
+
+  it.each(['imports', 'login'])('closes the client on failed %s without opening writes', async (failure) => {
+    const pending = Promise.withResolvers();
+    (failure === 'imports' ? state.load : state.login).mockReturnValueOnce(pending.promise);
+    const boot = startBot();
+    await vi.waitFor(() => expect(state.login).toHaveBeenCalledTimes(1));
+    const [client, gate] = state.register.mock.calls[0];
+    const ready = state.handlers.get('clientReady')(client);
+    pending.reject(new Error(failure));
+    await expect(boot).rejects.toThrow(failure);
+    await ready;
+    expect(await gate).toBeNull();
+    expect(state.destroy).toHaveBeenCalledOnce();
+    expect(state.webhook).not.toHaveBeenCalled();
+    expect(state.music).not.toHaveBeenCalled();
+    expect(state.supplierStart).not.toHaveBeenCalled();
+  });
+
   it('defers full HTTP and all supplier activity until Discord signals readiness', async () => {
     state.webhook.mockResolvedValueOnce(undefined).mockImplementationOnce(() => new Promise(() => {}));
     const client = await buildClient({ serveStartupReads: true });

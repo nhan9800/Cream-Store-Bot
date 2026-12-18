@@ -8,7 +8,7 @@ import { resolveLauncherPorts } from './utils/ports.js';
 import { acquireProcessLock } from './utils/processLock.js';
 import { watchLauncherConnection } from './utils/launcherConnection.js';
 import { startLauncherMonitor } from './utils/launcherMonitor.js';
-import { temporarilyUnavailable } from './utils/launcherResponse.js';
+import { startupReadGate, temporarilyUnavailable } from './utils/launcherResponse.js';
 import { resolveOAuthCallbackStore } from './utils/oauthCallbackRouting.js';
 import { isBookingPayosCode } from './utils/bookingPayos.js';
 import { enableStartupCache } from './utils/startupCache.js';
@@ -65,7 +65,9 @@ if (process.env.IS_CHILD_BOT === 'true') {
 
   async function main() {
     try {
-      activeClient = await startBot();
+      activeClient = await startBot({ onListening: () => {
+        if (process.connected) process.send('storefront-listening', () => {});
+      } });
       if (flushCache) setTimeout(flushCache, 30000).unref();
     } catch (error) {
       // Log lỗi thật để debug
@@ -160,6 +162,9 @@ if (process.env.IS_CHILD_BOT === 'true') {
     console.error('[LAUNCHER] Store 2 fork error:', err);
   });
   child2.on('exit', (code, signal) => handleChildExit('Store 2', code, signal));
+  const trustedRead = key => safeKeyMatch(key, process.env.BOT_API_KEY);
+  const reads1 = startupReadGate(child1, trustedRead);
+  const reads2 = startupReadGate(child2, trustedRead);
 
   function handleChildExit(label, code, signal) {
     console.log(`[LAUNCHER] ${label} exited with code ${code} and signal ${signal}`);
@@ -196,6 +201,8 @@ if (process.env.IS_CHILD_BOT === 'true') {
       return;
     }
     launcherStopping = true;
+    reads1.close();
+    reads2.close();
     stopMonitor?.();
     publicMonitor?.stop();
     console.log(`[LAUNCHER] ${signal} received. Stopping child processes...`);
@@ -415,6 +422,9 @@ if (process.env.IS_CHILD_BOT === 'true') {
     }
 
     // Standard routing for other URLs
+    const gate = targetPort === STORE2_PORT ? reads2 : reads1;
+    const waiting = gate.wait(req, res, targetUrl);
+    if (waiting && (!await waiting || launcherStopping || res.destroyed)) return temporarilyUnavailable(res);
     const connector = http.request({
       hostname: '127.0.0.1',
       port: targetPort,
