@@ -19,6 +19,8 @@ DEPENDENCY_STAGE=""
 PREPARED_STAGE=""
 PREPARED_SHA=""
 UPDATE_STARTED=0
+PREFLIGHT_SHA=""
+CHECKED_SHA=""
 RUNTIME_CHECK="${STATE_DIR}/check-runtime-dependencies.mjs"
 SUPERVISOR_HASH=""
 LAST_DEPENDENCY_CLEANUP_SECONDS=0
@@ -52,38 +54,43 @@ write_marker() {
   printf '%s\n' "$value" > "$marker_file"
 }
 
+# Run independent store jobs together, but always join BOTH, even on error.
+# Each backup owns only its store-prefixed files. No writer may run during
+# these snapshots and a failed check must never race rollback or startup.
+run_store_pair() {
+  local script="$1" first second failed=0
+  ENV_FILE=.env node "$script" &
+  first=$!
+  ENV_FILE=.env.store2 node "$script" &
+  second=$!
+  wait "$first" || { fail "Store 1 failed: $script"; failed=1; }
+  wait "$second" || { fail "Store 2 failed: $script"; failed=1; }
+  return "$failed"
+}
+
 backup_databases() {
   local revision="$1"
-
-  if [[ ! -f scripts/backup-production.js ]]; then
-    fail "scripts/backup-production.js is missing; refusing to update"
+  if [[ ! -f scripts/backup-production.js || ! -f .env || ! -f .env.store2 ]]; then
+    fail "Missing production backup tool or store environment; refusing to update"
     return 1
   fi
-
-  log "Creating verified Store 1 backup before source update"
-  if ! ENV_FILE=.env DEPLOY_REVISION="$revision" node scripts/backup-production.js; then
-    fail "Store 1 backup failed; keeping the current source"
-    return 1
-  fi
-
-  if [[ ! -f .env.store2 ]]; then
-    fail ".env.store2 is missing; refusing to update a two-store production server"
-    return 1
-  fi
-
-  log "Creating verified Store 2 backup before source update"
-  if ! ENV_FILE=.env.store2 DEPLOY_REVISION="$revision" node scripts/backup-production.js; then
-    fail "Store 2 backup failed; keeping the current source"
-    return 1
-  fi
+  log "Creating verified backups for both stores before source update"
+  DEPLOY_REVISION="$revision" run_store_pair scripts/backup-production.js
 }
 
 validate_environment() {
-  log "Validating Store 1 environment"
-  ENV_FILE=.env node scripts/check-env.js || return 1
+  log "Validating both store environments"
+  run_store_pair scripts/check-env.js
+}
 
-  log "Validating Store 2 environment"
-  ENV_FILE=.env.store2 node scripts/check-env.js || return 1
+# Read-only preflight while Discord and both stores are still available.
+# Never reuse this result to validate the NEW checkout.
+preflight_update() {
+  PREFLIGHT_SHA=""
+  [[ -n "$1" && "$1" == "$(git rev-parse HEAD)" && "$1" == "$(read_marker "$INSTALLED_REVISION_FILE")" ]] || return 1
+  [[ -f .env && -f .env.store2 && -f scripts/backup-production.js ]] || return 1
+  runtime_valid || return 1
+  PREFLIGHT_SHA="$1"
 }
 
 run_staged_npm() (
@@ -209,15 +216,9 @@ install_dependencies_for_transition() {
     return 0
   fi
 
-  if ! runtime_valid; then
-    log "Dependencies are missing or incomplete; repairing the installation"
-    install_dependencies
-    return $?
-  fi
-
   git diff --quiet "$from_sha" "$to_sha" -- package.json package-lock.json scripts/patch-dependency-compat.js vendor/
   diff_status=$?
-  if [[ "$diff_status" -eq 0 ]]; then
+  if [[ "$diff_status" -eq 0 ]] && { [[ "${3:-}" == verified-before-reset ]] || runtime_valid; }; then
     log "Dependency manifests are unchanged; reusing verified node_modules"
     return 0
   fi
@@ -261,6 +262,7 @@ install_revision() {
   local installed_sha
   local failed_sha
 
+  CHECKED_SHA=""
   current_sha="$(git rev-parse HEAD 2>/dev/null)" || return 1
   installed_sha="$(read_marker "$INSTALLED_REVISION_FILE")"
   failed_sha="$(read_marker "$FAILED_REVISION_FILE")"
@@ -275,7 +277,7 @@ install_revision() {
   fi
 
   # Repair a partial installation before running dependency-backed backup tools.
-  if ! runtime_valid; then
+  if [[ "$current_sha" != "$PREFLIGHT_SHA" || "$installed_sha" != "$current_sha" ]] && ! runtime_valid; then
     write_marker "$INSTALLED_REVISION_FILE" ''
     install_dependencies || return 1
   fi
@@ -303,7 +305,7 @@ install_revision() {
   local install_failed=false
   if ! git reset --hard "$target_sha"; then
     install_failed=true
-  elif ! install_dependencies_for_transition "$current_sha" "$target_sha"; then
+  elif ! install_dependencies_for_transition "$current_sha" "$target_sha" verified-before-reset; then
     install_failed=true
   elif ! runtime_valid || ! validate_environment; then
     install_failed=true
@@ -323,6 +325,7 @@ install_revision() {
   write_marker "$INSTALLED_REVISION_FILE" "$target_sha"
   write_marker "$REVISION_FILE" "$target_sha"
   rm -f "$FAILED_REVISION_FILE"
+  CHECKED_SHA="$target_sha"
   log "Revision ${target_sha} is ready"
   if [[ "$SUPERVISOR_HASH" != "$(sha256sum scripts/vibehost-supervisor.sh | cut -d' ' -f1)" ]]; then
     log 'Reloading updated supervisor before starting stores'
@@ -515,10 +518,12 @@ UPDATE_REQUESTED=false
 RESUME_SHA=""
 if [[ "${1:-}" == --resume-verified ]]; then RESUME_SHA="${2:-}"; fi
 while [[ "$STOPPING" == false ]]; do
+  CHECKED_SHA=""
   if [[ "$UPDATE_REQUESTED" == true ]]; then
     # Install the exact SHA already fetched while both stores were online.
     # Keep the maintenance socket until all offline validation is complete.
     install_revision "$TARGET_SHA" || true
+    PREFLIGHT_SHA=""
     log "Offline validation completed after $((SECONDS - UPDATE_STARTED))s"
     PREPARED_STAGE=""
     PREPARED_SHA=""
@@ -532,7 +537,10 @@ while [[ "$STOPPING" == false ]]; do
 
   CURRENT_READY_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
   INSTALLED_READY_SHA="$(read_marker "$INSTALLED_REVISION_FILE")"
-  if [[ -z "$CURRENT_READY_SHA" || "$CURRENT_READY_SHA" != "$INSTALLED_READY_SHA" ]] || ! runtime_valid; then
+  # Only a successful install in this iteration already ran the final
+  # runtime check. Rollback, supervisor exec, crashes and retries always recheck.
+  if [[ -z "$CURRENT_READY_SHA" || "$CURRENT_READY_SHA" != "$INSTALLED_READY_SHA" ]] ||
+     { [[ "$CURRENT_READY_SHA" != "$CHECKED_SHA" ]] && ! runtime_valid; }; then
     stop_bot
     log "No validated revision is ready; retrying in ${POLL_SECONDS}s"
     sleep "$POLL_SECONDS" &
@@ -570,6 +578,10 @@ while [[ "$STOPPING" == false ]]; do
         fi
         [[ "$STOPPING" == false ]] || break
         kill -0 "$BOT_PID" 2>/dev/null || break
+        if ! preflight_update "$CURRENT_SHA"; then
+          log "Runtime preflight failed; keeping stores online and retrying next poll"
+          continue
+        fi
         UPDATE_STARTED=$SECONDS
         UPDATE_REQUESTED=true
         prepare_update
