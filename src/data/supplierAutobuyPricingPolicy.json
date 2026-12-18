@@ -1,5 +1,5 @@
 {
-  "version": "dopermind-2026-12-14-v2",
+  "version": "dopermind-2026-12-18-v1",
   "reviewRevision": "reference-check-20261214-v2",
   "checkedAt": "2026-12-13T19:01:00.000Z",
   "referenceMaxAgeDays": 30,
@@ -573,6 +573,7 @@
   "blockedReasonDescriptions": {
     "OWNER_RETIRED_CLAUDE_API": "Chủ shop đã yêu cầu ngừng toàn bộ Claude API/Gateway; yêu cầu autobuy hiện tại không mở lại sản phẩm này.",
     "OWNER_RETIRED_GEMINI_18M": "Gemini 18 tháng đã được chủ shop loại khỏi danh mục; không tự mở lại qua nguồn autobuy.",
+    "SPOTIFY_OWN_ACCOUNT_ONLY": "Đơn Spotify mới chỉ nâng cấp Individual trên tài khoản chính chủ.",
     "OWNER_RETIRED_SPOTIFY_3M": "Spotify 3 tháng đã được chủ shop loại khỏi danh mục; không tự mở lại qua nguồn autobuy.",
     "OPAQUE_TOKEN_PLAN": "Tên token/credit chưa xác định được dịch vụ, model, hạn mức và quyền sử dụng để định giá hoặc giao đúng quyền lợi.",
     "FREE_ACCOUNT_NOT_PAID_PLAN": "Nguồn ghi Free; không bán như một gói thuê bao trả phí khi chưa rõ quyền lợi trả phí.",
@@ -1969,7 +1970,7 @@
       "productKey": "desc_5337258b-66aa-45bd-8315-7d0eea969324",
       "expectedName": "Spotify Pre Acc 1 Tháng",
       "category": "Âm nhạc",
-      "enabled": true,
+      "enabled": false,
       "markupVnd": 20000,
       "reserveVnd": 3000,
       "referenceId": "spotify_individual_month_vn",
@@ -1978,7 +1979,7 @@
       "durationMonths": 1,
       "warrantyLabel": "Nguồn chưa công bố bảo hành; không cam kết BHF.",
       "accountForm": "Tài khoản được nguồn cấp; không phải nâng cấp tài khoản riêng của khách.",
-      "reason": null,
+      "reason": "SPOTIFY_OWN_ACCOUNT_ONLY",
       "comparisonDisclosure": "So với giá gia hạn Individual VN 65.000đ/tháng, chưa tính ưu đãi dùng thử. Hình thức cấp tài khoản theo nguồn."
     },
     {

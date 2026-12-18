@@ -1,3 +1,4 @@
+import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS, youtubeTier } from '../config/youtubePremiumPlans.js';
 // Data-only publication manifest. Never import database/db.js here: importing
 // that module opens SQLite. These public prices contain no customer data.
@@ -131,13 +132,11 @@ export const PROMOTION_CATALOG_ROWS = Object.freeze([
     duration: '12 tháng', account: 'Chính chủ',
   }),
 
-  // 05: Retain every original entertainment campaign price.
-  sale('entertainment', 'sale-spotify-premium-6-months', 'Spotify Premium', 180000, {
-    catalogKey: 'spotify-premium-6-months', duration: '6 tháng',
-  }),
-  sale('entertainment', 'sale-spotify-premium-12-months', 'Spotify Premium', 280000, {
-    catalogKey: 'spotify-premium-12-months', duration: '12 tháng',
-  }),
+  // 05: Use regular Individual prices after retiring the Spotify promotion.
+  ...SPOTIFY_PRODUCTS.map(p => catalog('entertainment', p.product_key,
+    'Spotify Premium Individual', p.price, {
+      duration: p.duration_months + ' tháng', account: 'Chính chủ',
+    })),
   ...YOUTUBE_PRODUCTS.map(p => catalog('entertainment', p.product_key,
     'YouTube Premium · ' + youtubeTier(p.product_key).label, p.price, {
       duration: p.duration_months + ' tháng', account: youtubeTier(p.product_key).support,

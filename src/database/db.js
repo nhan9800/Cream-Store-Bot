@@ -1,3 +1,4 @@
+import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS, YOUTUBE_KEYS } from '../config/youtubePremiumPlans.js';
 import fs from 'node:fs';
 import { GEMINI_PRO_ANTIGRAVITY_PRODUCTS } from '../config/geminiProAntigravity202611.js';
@@ -2093,8 +2094,7 @@ export const DEFAULT_PRODUCT_CATALOG = [
     { name: 'Gearup Booster 12 Tháng (1 Năm)', description: 'Gói Gearup Booster giảm giật lag chơi game 12 tháng (1 năm).', price: 460000, duration_months: 12, service_type: 'gearup', emoji: 'brand_gearup', original_price: 0 },
 
     // Spotify Premium · bảng giá chính thức
-    { product_key: 'spotify-premium-6-months', name: 'Spotify Premium 6 Tháng', description: 'Spotify Premium không quảng cáo, nghe nhạc chất lượng cao và hỗ trợ tải nhạc để nghe offline trong 6 tháng.', price: 200000, ctv_price: 160000, duration_months: 6, service_type: 'spotify', emoji: 'brand_spotify', original_price: 0, is_featured: 1, virtual_purchase_count: 0 },
-    { product_key: 'spotify-premium-12-months', name: 'Spotify Premium 12 Tháng', description: 'Spotify Premium không quảng cáo, nghe nhạc chất lượng cao và hỗ trợ tải nhạc để nghe offline trong 12 tháng.', price: 290000, ctv_price: 260000, duration_months: 12, service_type: 'spotify', emoji: 'brand_spotify', original_price: 0, is_featured: 1, virtual_purchase_count: 0 },
+    ...SPOTIFY_PRODUCTS,
 
     ...YOUTUBE_PRODUCTS,
 

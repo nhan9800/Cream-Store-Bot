@@ -1,3 +1,4 @@
+import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { db } from '../database/db.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -353,6 +354,7 @@ export function registerAdminRoutes(app) {
     const duration = order.durationMonths > 0
       ? order.durationMonths
       : Math.max(1, Number(body.totalDurationMonths || 1));
+    const individual = isSpotifyIndividual(order.productName);
     return {
       ...body,
       serviceType: subscriptionServiceFromOrder(order),
@@ -363,7 +365,8 @@ export function registerAdminRoutes(app) {
       customerDiscordName: order.customerName || body.customerDiscordName || null,
       purchaseDate: order.startedAt || body.purchaseDate,
       totalDurationMonths: duration,
-      spotifyFamilyName: order.serviceFamily === 'SPOTIFY'
+      spotifySlotsUsed: individual ? 0 : body.spotifySlotsUsed,
+      spotifyFamilyName: individual ? null : order.serviceFamily === 'SPOTIFY'
         ? (order.credentialProfile || body.spotifyFamilyName || null)
         : (body.spotifyFamilyName || null),
     };
@@ -1577,7 +1580,7 @@ export function registerAdminRoutes(app) {
       const resolvedOrderCode = linkedInput?.relatedOrderCode || relatedOrderCode;
       const resolvedPurchaseDate = linkedInput?.purchaseDate || purchaseDate;
       const resolvedDuration = linkedInput?.totalDurationMonths || totalDurationMonths;
-      const resolvedSpotifyFamilyName = linkedInput?.spotifyFamilyName || spotifyFamilyName;
+      const resolvedSpotifyFamilyName = linkedInput ? linkedInput.spotifyFamilyName : spotifyFamilyName;
 
       db.prepare(`
         UPDATE subscription_accounts
@@ -1626,7 +1629,7 @@ export function registerAdminRoutes(app) {
           renewalMode || existing.renewal_mode || 'auto_cycle',
         ),
         resolvedSpotifyFamilyName || null,
-        Number(spotifySlotsUsed || 0),
+        Number((linkedInput?.spotifySlotsUsed ?? spotifySlotsUsed) || 0),
         note || null,
         status || 'ACTIVE',
         nextRenewalAt || null,

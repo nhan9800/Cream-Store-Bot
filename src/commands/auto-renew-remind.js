@@ -13,8 +13,8 @@ import { runDeepNotifications, runSubscriptionNotifications } from '../services/
 import { getExpiringOrdersRaw } from '../services/v11DbHelpers.js';
 import { getSubscriptionProgress, getSubscriptionsDueInDays } from '../services/subscriptionService.js';
 
-const SERVICE_LABEL = { nitro: 'Discord Nitro', spotify_family: 'Spotify Family', youtube: 'YouTube Premium', netflix: 'Netflix' };
-const SERVICE_SLOT = { nitro: 'brand_nitro', spotify_family: 'brand_spotify', youtube: 'brand_youtube', netflix: 'brand_netflix' };
+const SERVICE_LABEL = { nitro: 'Discord Nitro', spotify: 'Spotify Individual', spotify_family: 'Spotify Family', youtube: 'YouTube Premium', netflix: 'Netflix' };
+const SERVICE_SLOT = { nitro: 'brand_nitro', spotify: 'brand_spotify', spotify_family: 'brand_spotify', youtube: 'brand_youtube', netflix: 'brand_netflix' };
 
 function serviceEmoji(E, type) {
   return E(SERVICE_SLOT[type]) || E('order_product');

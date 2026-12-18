@@ -1,3 +1,4 @@
+import { SPOTIFY_PRODUCTS } from '../src/config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS } from '../src/config/youtubePremiumPlans.js';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -16,8 +17,6 @@ const ownerPrices = {
   'sale-office-365-onedrive-12-months': 200000,
   'sale-capcut-pro-1-month': 55000,
   'sale-capcut-pro-6-months': 290000,
-  'sale-spotify-premium-6-months': 180000,
-  'sale-spotify-premium-12-months': 280000,
 };
 
 // Read only the static seed literal rather than importing a module that opens
@@ -25,7 +24,7 @@ const ownerPrices = {
 function seedProducts() {
   const source = fs.readFileSync(new URL('../src/database/db.js', import.meta.url), 'utf8');
   const literal = `${source.split('export const DEFAULT_PRODUCT_CATALOG = ')[1].split('\n];')[0]}\n]`;
-  return Function('GEMINI_PRO_ANTIGRAVITY_PRODUCTS', 'YOUTUBE_PRODUCTS', `return ${literal}`)(GEMINI_PRO_ANTIGRAVITY_PRODUCTS, YOUTUBE_PRODUCTS);
+  return Function('GEMINI_PRO_ANTIGRAVITY_PRODUCTS', 'YOUTUBE_PRODUCTS', 'SPOTIFY_PRODUCTS', `return ${literal}`)(GEMINI_PRO_ANTIGRAVITY_PRODUCTS, YOUTUBE_PRODUCTS, SPOTIFY_PRODUCTS);
 }
 
 function keyOf(product) {
@@ -37,6 +36,14 @@ function keyOf(product) {
 const byKey = (key) => PROMOTION_CATALOG_ROWS.find((row) => row.key === key);
 
 describe('Current promotion catalog data', () => {
+  it('uses only current Spotify Individual retail prices', () => {
+    expect(PROMOTION_CATALOG_ROWS.filter(row => row.label.startsWith('Spotify'))
+      .map(row => [row.source, row.key, row.price])).toEqual([
+        ['CATALOG', 'spotify-premium-6-months', 350000],
+        ['CATALOG', 'spotify-premium-12-months', 500000],
+      ]);
+  });
+
   it('retains unaffected owner sale prices exactly', () => {
     expect(Object.fromEntries(PROMOTION_CATALOG_ROWS.filter((row) => row.source === 'SALE')
       .map((row) => [row.key, row.price]))).toEqual(ownerPrices);

@@ -13,7 +13,7 @@ const GROUP_COPY = Object.freeze({
   claude: ['Claude Pro', 'One month on your own account, with one month of subscription warranty. Locked accounts are excluded.'],
   adobe: ['Adobe Creative Cloud', 'All Apps, trial duration and device limits are shown per package.'],
   creative_tools: ['CapCut Pro & Microsoft 365', 'Video, productivity and cloud storage tools.'],
-  spotify: ['Spotify Premium', 'Ad-free high-quality music and offline playback for the selected duration.'],
+  spotify: ['Spotify Premium Individual', 'Upgrade your own account without switching Family groups. Keep your playlists with regular renewals during the purchased term.'],
   streaming: ['YouTube Premium & Entertainment', 'Renewal cycles and account requirements are shown for every plan.'],
   gearup: ['GearUP Booster', 'Connection optimization packages for 3–12 months.'],
   exitlag: ['ExitLag', 'Full warranty throughout the selected term.'],

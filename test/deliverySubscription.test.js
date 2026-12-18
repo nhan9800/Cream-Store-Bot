@@ -42,6 +42,18 @@ describe('/giaohang subscription synchronization', () => {
     else process.env.ENCRYPTION_KEY = originalEncryptionKey;
   });
 
+  it('tracks Individual renewals without assigning old Family data', () => {
+    const build = product_name => buildDeliverySubscriptionInput({
+      order: { ...netflixOrder, product_name, service_type: 'spotify', duration_months: 6 },
+      profile: 'Family A', gmailEmail: 'test@example.com', gmailPassword: 'mock-password',
+    });
+    expect(build('<:spotify:123456789012345678> Spotify Premium Individual 6 Tháng')).toMatchObject({
+      serviceType: 'spotify', spotifyFamilyName: null, renewalCycleMonths: 1, totalDurationMonths: 6,
+    });
+    expect(build('Spotify Premium 6 Tháng')).toMatchObject({ serviceType: 'spotify_family', spotifyFamilyName: 'Family A' });
+    expect(build('spo3m').serviceType).toBe('spotify_family');
+  });
+
   it('builds the Netflix renewal schedule from the delivered order', () => {
     const input = buildDeliverySubscriptionInput({
       order: netflixOrder,

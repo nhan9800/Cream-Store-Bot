@@ -1,3 +1,4 @@
+import { SPOTIFY_PRODUCTS, SPOTIFY_NOTE } from '../config/spotifyIndividual.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -50,10 +51,7 @@ function createPriceBoardEmojiResolver(guildId) {
   emoji.component = (slot) => normalizeButtonEmoji(emoji(slot), { guildId });
   return emoji;
 }
-const OFFICIAL_SPOTIFY_PRODUCT_KEYS = new Set([
-  'spotify-premium-6-months',
-  'spotify-premium-12-months',
-]);
+const OFFICIAL_SPOTIFY_PRODUCT_KEYS = new Set(SPOTIFY_PRODUCTS.map(p => p.product_key));
 
 export const PRICE_GROUPS = [
   {
@@ -112,8 +110,8 @@ export const PRICE_GROUPS = [
     match: (p) => Boolean(youtubeTier(p.product_key)),
   },
   {
-    key: 'spotify', titleSlot: 'brand_spotify', title: 'Spotify Premium', accent: 0x1DB954,
-    note: 'Nghe nhạc chất lượng cao, không quảng cáo và tải nhạc để nghe offline theo đúng thời hạn đã chọn.',
+    key: 'spotify', titleSlot: 'brand_spotify', title: 'Spotify Premium Individual', accent: 0x1DB954,
+    note: SPOTIFY_NOTE,
     match: (p) => String(p.product_key || '').startsWith('spotify-premium-') || p.service_type === 'spotify',
   },
   {

@@ -46,9 +46,9 @@ async function getReminderChannel(client, guildId) {
 
 // ═══════════════ Subscription Notification Embeds ═══════════════
 
-const SERVICE_LABEL = { nitro: 'Discord Nitro', spotify_family: 'Spotify Family', youtube: 'YouTube Premium', netflix: 'Netflix' };
-const SERVICE_COLOR = { nitro: 0x5865F2, spotify_family: 0x1DB954, youtube: 0xFF0000, netflix: 0xE50914 };
-const SERVICE_SLOT = { nitro: 'brand_nitro', spotify_family: 'brand_spotify', youtube: 'brand_youtube', netflix: 'brand_netflix' };
+const SERVICE_LABEL = { nitro: 'Discord Nitro', spotify: 'Spotify Individual', spotify_family: 'Spotify Family', youtube: 'YouTube Premium', netflix: 'Netflix' };
+const SERVICE_COLOR = { nitro: 0x5865F2, spotify: 0x1DB954, spotify_family: 0x1DB954, youtube: 0xFF0000, netflix: 0xE50914 };
+const SERVICE_SLOT = { nitro: 'brand_nitro', spotify: 'brand_spotify', spotify_family: 'brand_spotify', youtube: 'brand_youtube', netflix: 'brand_netflix' };
 
 function serviceEmoji(E, type) {
   return E(SERVICE_SLOT[type]) || E('order_product');
