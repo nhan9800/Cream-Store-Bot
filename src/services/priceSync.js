@@ -4,7 +4,7 @@ import { db } from '../database/db.js';
 import { config } from '../config.js';
 import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { buildPriceForumEntries } from './autoSetupPriceBoardService.js';
-import { listForumPosts } from './forumPublicationService.js';
+import { listForumPosts, resolveForumPost } from './forumPublicationService.js';
 import { getGuildConfig } from './guildConfigService.js';
 import { readWebCatalog } from './webCatalog.js';
 
@@ -95,23 +95,19 @@ export async function inspectPricePosts(posts, drafts, botId) {
   for (const { key, name, payloads } of drafts) {
     // Only report the configured board name. No Discord message text or IDs.
     const skip = reason => issues.push({ name, reason });
-    const named = [...posts.values()].filter(post => post.name === name);
-    const matches = named.filter(post => post.ownerId === botId);
-    if (!named.length) { skip('Không tìm thấy bài cùng tên'); continue; }
-    if (!matches.length) { skip('Bài đăng thuộc tài khoản khác'); continue; }
-    if (named.length !== 1) { skip('Có nhiều bài cùng tên'); continue; }
+    const { thread, reason } = resolveForumPost(posts, { key, name }, botId, priceForumId);
+    if (!thread) { skip(reason); continue; }
     if (payloads.length !== 1) { skip('Bảng giá cần chia thành nhiều trang'); continue; }
-    const thread = matches[0];
-    if (thread.locked) { skip('Chủ đề đang khóa'); continue; }
+    const threadName = thread.name;
     const message = await starter(thread).catch(() => null);
     if (!message) { skip('Không đọc được bài mở đầu'); continue; }
-    if (!owned(thread, message, botId, name)) { skip('Cần kiểm tra tác giả, bố cục hoặc menu chọn sản phẩm'); continue; }
+    if (!owned(thread, message, botId, threadName)) { skip('Cần kiểm tra tác giả, bố cục hoặc menu chọn sản phẩm'); continue; }
     const before = priceFingerprint(message.components);
     const after = priceFingerprint(payloads[0].components);
     if (before === after) continue;
     const kind = priceChangeKind(message.components, payloads[0].components);
     if (kind === 'presentation') { presentation++; continue; }
-    pending.push({ key, name, thread, before, after, kind, payload: payloads[0] });
+    pending.push({ key, name, threadName, thread, before, after, kind, payload: payloads[0] });
   }
   const rank = { prices: 0, products: 1, content: 2 };
   pending.sort((a, b) => rank[a.kind] - rank[b.kind]);
@@ -167,7 +163,8 @@ export async function applyApprovedPrice(change, botId, getEntries = entries) {
   const message = await starter(thread);
   const current = getEntries().find(entry => entry.key === change.key);
   if (current?.name !== change.name || current.payloads.length !== 1
-    || !owned(thread, message, botId, change.name)
+    || !resolveForumPost([thread], current, botId, priceForumId).thread
+    || !owned(thread, message, botId, change.threadName)
     || priceFingerprint(current.payloads[0].components) !== change.after
     || priceFingerprint(message.components) !== change.before) throw Error('Preview expired');
   const archived = thread.archived;

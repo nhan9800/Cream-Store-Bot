@@ -656,6 +656,44 @@ export async function publishPriceBoard(guild, { force = false, keepMessageIds =
   };
 }
 
+// Keep the approved migration notice for existing Family customers in forum
+// previews. Amounts and menu IDs are always read from the active catalog.
+function buildForumPages(guildId, group, items) {
+  if (guildId !== STORE_FORUMS.guildId || group.key !== 'spotify'
+    || items.length > 2 || !items.every(item => SPOTIFY_PRODUCTS.some(p =>
+      p.product_key === item.product_key && p.name === item.name
+      && p.duration_months === Number(item.duration_months) && p.activation_method === item.activation_method
+      && Number(item.price) > 0 && !(Number(item.original_price) > Number(item.price))))) {
+    return buildPriceGroupPages(guildId, group, items);
+  }
+  const E = createPriceBoardEmojiResolver(guildId);
+  const panel = new ContainerBuilder().setAccentColor(group.accent);
+  const text = content => panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
+  const separator = (divider, spacing) => new SeparatorBuilder().setDivider(divider).setSpacing(spacing);
+  text([
+    `## ${E(group.titleSlot)} ${group.title}`,
+    `> ${E('cenar_ui27_user')} Nâng cấp ngay trên **tài khoản chính chủ** của bạn.`,
+    `> ${E('cenar_ui27_playlist')} Giữ nguyên playlist, không cần sao lưu hay chuyển tài khoản.`,
+    `> ${E('cenar_ui27_music_refresh')} Shop gia hạn định kỳ. Gói cá nhân không phụ thuộc nhóm Family nên hạn chế gián đoạn khi nhóm thay đổi.`,
+  ].join('\n'));
+  const menu = new StringSelectMenuBuilder().setCustomId('product:select').setPlaceholder('Chọn thời hạn Spotify Individual');
+  for (const product of [...items].sort((a, b) => a.duration_months - b.duration_months)) {
+    const yearly = Number(product.duration_months) === 12;
+    const price = Number(product.price).toLocaleString('vi-VN') + 'đ';
+    const emoji = E.component(yearly ? 'cenar_ui27_sparkles' : 'cenar_ui27_play') || E.component(group.titleSlot);
+    panel.addSeparatorComponents(separator(true, SeparatorSpacingSize.Large));
+    text(`### ${E(yearly ? 'cenar_ui27_diamond' : 'cenar_ui27_clock')} ${product.duration_months} tháng  ·  **${price}**`);
+    menu.addOptions({ label: product.name, value: String(product.id), description: price + ' · Tài khoản chính chủ',
+      ...(emoji ? { emoji } : {}) });
+  }
+  panel.addSeparatorComponents(separator(true, SeparatorSpacingSize.Small));
+  text(`${E('cenar_ui27_ticket_open')} **Đã mua Family trước đây?** Shop vẫn duy trì nhóm đang hoạt động. Nếu nhóm ngừng, gửi mã đơn trong ticket để shop tính thời gian Individual có thể quy đổi và trao đổi với bạn trước khi chuyển.`);
+  return [{
+    flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] },
+    components: [panel, separator(false, SeparatorSpacingSize.Large), new ActionRowBuilder().addComponents(menu)],
+  }];
+}
+
 export function buildPriceForumEntries(guildId, guildConfig, products = getActiveProducts(guildId)) {
   const groups = groupPriceProducts(getPriceBoardProducts(products));
   return [
@@ -665,7 +703,7 @@ export function buildPriceForumEntries(guildId, guildConfig, products = getActiv
       tagName: /nitro|boost|decor/.test(group.key) ? 'Discord'
         : /chatgpt|gemini|claude|adobe|creative/.test(group.key) ? 'AI & công việc'
           : /youtube|spotify|netflix|streaming/.test(group.key) ? 'Giải trí' : 'Dịch vụ',
-      payloads: buildPriceGroupPages(guildId, group, items),
+      payloads: buildForumPages(guildId, group, items),
     })),
   ];
 }
