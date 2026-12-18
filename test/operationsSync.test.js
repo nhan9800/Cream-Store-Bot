@@ -101,6 +101,45 @@ it.each(['new price','message edited','different bot','moved'])('rejects stale a
   expect(message.edit).not.toHaveBeenCalled();
 });
 
+function spotifyBoard() {
+  const fixture = sample();
+  const { drafts, thread, message } = fixture;
+  Object.assign(drafts[0], { key: 'spotify', name: '12 · Spotify Premium Individual' });
+  thread.name = '12 · Spotify Premium';
+  thread.id = message.id = STORE_FORUMS.pricePosts.spotify;
+  return fixture;
+}
+it('reads the original Spotify post and rechecks its actual title on approval', async () => {
+  const { scan, drafts, message } = spotifyBoard();
+  const { pending, skipped } = await scan();
+  expect(skipped).toBe(0);
+  expect(pending[0]).toMatchObject({ kind: 'prices', name: drafts[0].name, threadName: '12 · Spotify Premium' });
+  expect(message.edit).not.toHaveBeenCalled();
+  await applyApprovedPrice(pending[0], 'bot', () => drafts);
+  expect((await scan())).toMatchObject({ pending: [], skipped: 0 });
+});
+it('rejects a title change even between the two valid titles during approval', async () => {
+  const { scan, drafts, thread, message } = spotifyBoard();
+  const { pending } = await scan();
+  thread.name = drafts[0].name;
+  await expect(applyApprovedPrice(pending[0], 'bot', () => drafts)).rejects.toThrow('Preview expired');
+  expect(message.edit).not.toHaveBeenCalled();
+});
+it.each(['id', 'parent', 'guild', 'name', 'duplicate', 'owner', 'author', 'locked'])('blocks an unsafe Spotify match by %s', async reason => {
+  const { thread, message, drafts } = spotifyBoard();
+  if (reason === 'id') thread.id = message.id = 'replacement';
+  if (reason === 'parent') thread.parentId = 'other';
+  if (reason === 'guild') thread.guildId = 'other';
+  if (reason === 'name') thread.name += ' Family';
+  if (reason === 'owner') thread.ownerId = 'other';
+  if (reason === 'author') message.author.id = 'other';
+  if (reason === 'locked') thread.locked = true;
+  const posts = [thread];
+  if (reason === 'duplicate') posts.push({ ...thread, id: 'copy', name: drafts[0].name });
+  expect(await inspectPricePosts(posts, drafts, 'bot')).toMatchObject({ pending: [], skipped: 1 });
+  expect(message.edit).not.toHaveBeenCalled();
+});
+
 it('distinguishes changes to IDs, money, terms and artwork using the Discord wire format', () => {
   const view = (description = '65.000 VND', text = '65.000đ', icon = '1234', id = '1') => [
     { type: 17, components: [{ type: 10, content: '<:fee:' + icon + '> **' + text + '**' }] },

@@ -1,8 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChannelType, Collection } from 'discord.js';
 import { listForumPosts, upsertForumPost } from '../src/services/forumPublicationService.js';
+import { STORE_FORUMS } from '../src/config/storeForums202611.js';
 
 describe('forum publication', () => {
+  it('does not create a duplicate of the pinned Spotify board during publication', async () => {
+    const forum = { id: STORE_FORUMS.priceForumId, client: { user: { id: 'bot' } }, threads: { create: vi.fn() } };
+    const entry = { key: 'spotify', name: '12 · Spotify Premium Individual', payloads: [{ components: [] }] };
+    const posts = new Map();
+    await expect(upsertForumPost(forum, posts, entry)).rejects.toThrow('Không tìm thấy');
+    const starter = { author: { id: 'bot' }, edit: vi.fn() };
+    const thread = { id: STORE_FORUMS.pricePosts.spotify, name: '12 · Spotify Premium', ownerId: 'bot',
+      parentId: forum.id, guildId: STORE_FORUMS.guildId,
+      messages: { fetch: async arg => typeof arg === 'string' ? starter : new Collection() } };
+    posts.set(thread.id, thread);
+    expect(await upsertForumPost(forum, posts, entry)).toBe(thread);
+    expect(starter.edit).toHaveBeenCalledOnce();
+    expect(forum.threads.create).not.toHaveBeenCalled();
+  });
   it('finds active and older archived posts before publishing', async () => {
     const archived = { id:'old', archiveTimestamp:123 };
     const forum = { type:ChannelType.GuildForum, threads:{

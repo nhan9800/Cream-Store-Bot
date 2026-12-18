@@ -1,4 +1,5 @@
 import { ChannelType } from 'discord.js';
+import { STORE_FORUMS } from '../config/storeForums202611.js';
 
 export async function listForumPosts(forum) {
   if (forum.type !== ChannelType.GuildForum) throw new Error('Expected a forum channel.');
@@ -15,8 +16,30 @@ export async function listForumPosts(forum) {
   return posts;
 }
 
-export async function upsertForumPost(forum, posts, { name, payloads, tagName }) {
-  let thread = [...posts.values()].find(post => post.name === name && post.ownerId === forum.client.user.id);
+// The Individual migration edited the starter and menu in place. The forum
+// retained its original title. Accept that exact alias only on the verified post.
+export function resolveForumPost(posts, { key, name }, botId, forumId) {
+  const pinned = forumId === STORE_FORUMS.priceForumId && key === 'spotify';
+  const id = STORE_FORUMS.pricePosts.spotify;
+  const titleMatches = title => title === name || (pinned && title === '12 · Spotify Premium');
+  const candidates = [...posts.values()].filter(post => titleMatches(post.name) || (pinned && post.id === id));
+  if (!candidates.length) return { reason: 'Không tìm thấy bài cùng tên', allowCreate: !pinned };
+  if (candidates.length !== 1) return { reason: 'Có nhiều bài cùng tên' };
+  const [thread] = candidates;
+  if (thread.ownerId !== botId) return { reason: 'Bài đăng thuộc tài khoản khác' };
+  if (pinned && (thread.id !== id || thread.guildId !== STORE_FORUMS.guildId
+    || thread.parentId !== forumId || !titleMatches(thread.name))) {
+    return { reason: 'Mã bài hoặc tiêu đề Spotify không khớp với bài đã xác minh' };
+  }
+  if (thread.locked) return { reason: 'Chủ đề đang khóa' };
+  return { thread };
+}
+
+export async function upsertForumPost(forum, posts, entry) {
+  const { name, payloads, tagName } = entry;
+  const resolved = resolveForumPost(posts, entry, forum.client.user.id, forum.id);
+  if (resolved.reason && !resolved.allowCreate) throw new Error(resolved.reason);
+  let { thread } = resolved;
   let startIndex = 0;
   if (!thread) {
     const tag = forum.availableTags.find(item => item.name === tagName);
@@ -27,9 +50,9 @@ export async function upsertForumPost(forum, posts, { name, payloads, tagName })
     posts.set(thread.id, thread);
     startIndex = 1;
   } else {
-    if (thread.archived) await thread.setArchived(false);
     const starter = await thread.messages.fetch(thread.id);
     if (starter.author.id !== forum.client.user.id) throw new Error('Forum starter is not owned by this bot.');
+    if (thread.archived) await thread.setArchived(false);
     await starter.edit(payloads[0]);
     startIndex = 1;
   }
