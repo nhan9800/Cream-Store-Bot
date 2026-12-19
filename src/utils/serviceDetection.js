@@ -85,6 +85,8 @@ export function isSpotifyProductName(value) {
 
 export function annualNitroPlan(name, months) {
   const s = normalizeServiceSearch(name).replace(/<a?:\w+:\d+>/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+  // Legacy shorthand does not prove the renewal mode or any delivery.
+  if (/^nichu(?:gh|bs)$/.test(s) && Number(months) === 12) return 'review';
   if (!/\b(?:nitro|nichu|nicho)(?:\b|\d)/.test(s) || /\b(?:server|trial|decor|nameplate|effect)\b/.test(s)) return null;
   if (!/(?:12\s*(?:m|t|months?|thang)|1\s*(?:y|nam|year))\b/.test(s) && Number(months) !== 12) return null;
   if (/\b(?:mua (?:1|mot) lan|cap (?:1|mot) lan|full paid|one time|full 12|1 lan)\b/.test(s)) return 'once';
