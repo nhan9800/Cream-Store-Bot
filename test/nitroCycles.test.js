@@ -13,7 +13,7 @@ import {db,initDatabase} from '../src/database/db.js';
 import {createTicket} from '../src/services/ticketService.js';
 import {annualNitroPlan,classifyProduct} from '../src/utils/serviceDetection.js';
 import {scanNitro,updateNitro,channelId,DAY} from '../src/services/nitroCycles.js';
-import {syncNitroBoard} from '../src/services/nitroBoard.js';
+import {handleNitroBoard,syncNitroBoard} from '../src/services/nitroBoard.js';
 import {memberNitro,setNitroInbox,upcomingNitro} from '../src/services/memberNitro.js';
 import {STORE_ONE_GUILD_ID as store} from '../src/utils/locale.js';
 import {storefrontComponentEmoji} from '../src/utils/storefrontEmoji.js';
@@ -35,6 +35,19 @@ it('separates annual purchases, aliases, and unrelated products',()=>{
   expect(annualNitroPlan('Nitro Boost 12 Tháng (Login · Chính Chủ)',12)).toBe('once');
   expect(annualNitroPlan('Nicho 12 tháng gia hạn tự động 2 tháng/lần',12)).toBe('cycle');
   expect(annualNitroPlan('Server Boost Nitro 12 tháng',12)).toBeNull();
+});
+it('routes exact legacy annual aliases to staff review without assuming a first delivery',()=>{
+  for(const name of ['nichugh','<:a:12345678912345678> NICHUBS']){
+    expect(annualNitroPlan(name,12)).toBe('review');
+    expect(annualNitroPlan(name,6)).toBeNull();
+    expect(annualNitroPlan(name+' decor',12)).toBeNull();
+  }
+  db.exec('SAVEPOINT legacy');
+  try {
+    db.prepare("UPDATE orders SET product_name='nichugh' WHERE order_code='CN_000001'").run();
+    const r = scanNitro().rows.find(x=>x.code==='CN_000001');
+    expect(r).toMatchObject({stage:'review',reason:'Xác minh loại gói',months:0,due:null});
+  } finally { db.exec('ROLLBACK TO legacy; RELEASE legacy'); }
 });
 it('requires reconciliation then advances only one verified cycle per click and stops at six',()=>{
   db.exec('SAVEPOINT n12');
@@ -140,4 +153,14 @@ it('writes a single silent staff board with verified emoji and no account data',
   expect(payload.allowedMentions.parse).toEqual([]);
   expect(JSON.stringify(payload)).not.toContain('customer');
   expect(payload.embeds[0].description).toContain('CN_000001');
+  const item=scanNitro().rows.find(r=>r.code==='CN_000001');
+  const i={guildId:store,channel:c,user:{id:'manager'},customId:'n12:item:'+item.id,reply:vi.fn(),
+    member:{permissions:new PermissionsBitField(P.ManageGuild)}};
+  await handleNitroBoard(i);
+  expect(i.reply).toHaveBeenCalledWith(expect.objectContaining({ephemeral:true,
+    content:expect.stringContaining('https://cenarstore.xyz/admin/live-chat?order=CN_000001')}));
+  expect(JSON.stringify(payload)).not.toContain('live-chat');
+  const reply=vi.fn();
+  await handleNitroBoard({...i,member:null,reply});
+  expect(JSON.stringify(reply.mock.calls)).not.toContain('live-chat');
 });

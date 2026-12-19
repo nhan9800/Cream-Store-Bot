@@ -104,10 +104,14 @@ export async function handleNitroBoard(i){
   if(!r) return reply('Hồ sơ đã thay đổi. Hãy mở lại bảng.');
   if(action==='item'){
     const mine=r.owner===i.user.id;
+    const transcript=/^(?:CN|CR)_\d{6}$/.test(r.code)
+      ? icon('folder')+' [Xem hội thoại đơn '+r.code+'](https://cenarstore.xyz/admin/live-chat?order='+r.code+')\n'
+      : '';
     const b=(a,key)=>button('n12:'+a+':'+r.id+':'+r.rev,actions[a],key);
     return i.reply({...silent,ephemeral:true,content:icon('receipt')+' '+summary(r)+'\n'+
       (r.start&&Number.isFinite(Date.parse(r.start))?'Mốc bắt đầu '+stamp(Date.parse(r.start))+'\n':'')+
-      (r.blocked?'Cần kiểm tra đơn và hồ sơ trên trang quản trị.':r.reason?'Kiểm tra loại gói, mốc bắt đầu và số tháng thực tế trước khi đối soát.':'Cấp đúng 2 tháng trên nguồn trước khi xác nhận.'),
+      transcript+
+      (r.blocked?'Cần kiểm tra đơn và hồ sơ trên trang quản trị.':r.reason?'Đối chiếu loại gói, ngày bắt đầu và số tháng đã cấp với biên nhận của nhà cung cấp.':'Kiểm tra biên nhận kỳ này trước khi cấp thêm. Chỉ xác nhận khi đã cấp đủ 2 tháng cho kỳ này.'),
       components:r.owner&&!mine?[]:[row(!mine&&b('claim','staff'),mine&&b('release','history'),
         mine&&!r.blocked&&(r.reason?b('verify','scan'):r.stage!=='active'&&b('done','shield')),
         mine&&b('issue','support'),mine&&(!r.due||r.due>Date.now())&&b('later','clock'))]});
