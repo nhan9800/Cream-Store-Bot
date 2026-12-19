@@ -49,5 +49,10 @@ describe('explicit reminder DM permission', () => {
     expect(hasReminderDmConsent('g', 'invoker')).toBe(true);
     expect(hasReminderDmConsent('g', 'another')).toBe(false);
     expect(interaction.reply.mock.calls[0][0]).toMatchObject({ flags: 64, allowedMentions: { parse: [] } });
+    for (const [choice, expected] of [[null, true], [false, false], [null, false]]) {
+      await execute({ ...interaction, options: { getBoolean: () => choice } });
+      expect(hasReminderDmConsent('g', 'invoker')).toBe(expected);
+      expect(interaction.reply.mock.calls.at(-1)[0].content).toContain(expected ? 'bat:false' : 'bat:true');
+    }
   });
 });
