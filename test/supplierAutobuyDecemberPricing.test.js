@@ -4,7 +4,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/database/db.js', () => ({ db: {} }));
 vi.mock('../src/config.js', () => ({ config: {} }));
-import { createSupplierAutobuyCatalog, priceSupplierProduct, watchSupplierPricing } from '../src/services/supplierAutobuyCatalogService.js';
+import { createSupplierAutobuyCatalog, priceSupplierProduct, watchSupplierPricing, watchSupplierStock } from '../src/services/supplierAutobuyCatalogService.js';
+
+it('checks idle stock without a second flight, exposure of errors, or traffic on disabled sources', async () => {
+  vi.useFakeTimers();
+  const snapshot = {enabled:true,status:'READY',checkedAt:new Date().toISOString()};
+  const refresh = vi.fn().mockRejectedValueOnce(Error('private')).mockResolvedValue({});
+  const warn = vi.fn();
+  const stop = watchSupplierStock('dopermind',{read:()=>snapshot,refresh,warn});
+  try {
+    await vi.advanceTimersByTimeAsync(15*60000);
+    snapshot.checkedAt = new Date().toISOString();
+    await vi.advanceTimersByTimeAsync(15*60000);
+    expect(refresh).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60*60000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledWith({provider:'dopermind'});
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('private');
+    snapshot.enabled = false;
+    await vi.advanceTimersByTimeAsync(30*60000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {stop();vi.useRealTimers();}
+});
 
 const load = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const day = 86_400_000;

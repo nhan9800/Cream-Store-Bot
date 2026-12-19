@@ -85,6 +85,17 @@ export function hasScheduleGap(last, now = Date.now()) {
   return !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 30 * 60_000;
 }
 
+// Independent coverage can explain a scheduler gap, never override a failed probe.
+export function coveredScheduleGap(last, sample, now = Date.now()) {
+  const from = Date.parse(last);
+  return hasScheduleGap(last, now) && Number.isFinite(from) && from < now
+    && sample?.stale === false && Number.isSafeInteger(sample.coverageStart)
+    && sample.coverageStart > 0 && sample.coverageStart <= from
+    && Number.isSafeInteger(sample.sampledAt) && sample.sampledAt > from
+    && sample.sampledAt <= now && now - sample.sampledAt < 30 * 60_000
+    && Object.keys(endpoints).every(key => sample.results?.[key] === 'ok');
+}
+
 export async function monitorSample(request = fetch) {
   try {
     const response = await request(endpoints.store1 + '/monitor', {

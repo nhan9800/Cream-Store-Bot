@@ -47,9 +47,13 @@ jobs:
           last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/production-health.yml/runs?branch=main&event=schedule&status=completed&per_page=20" \
             --jq '[.workflow_runs[] | select(.conclusion=="success" or .conclusion=="failure") | .run_started_at] | max // ""')
           LAST_SAMPLE="$last" node --input-type=module <<'NODE'
-          import { hasScheduleGap } from './scripts/check-production-health.mjs';
+          import { hasScheduleGap, coveredScheduleGap, monitorSample } from './scripts/check-production-health.mjs';
           if (hasScheduleGap(process.env.LAST_SAMPLE)) {
-            console.error('::error::SCHEDULE GAP: no previous GitHub sample in 30 min. Check /api/health/monitor for independent coverage.');
-            process.exitCode = 1;
+            if (coveredScheduleGap(process.env.LAST_SAMPLE, await monitorSample())) {
+              console.warn('::warning::GitHub schedule delayed. Independent monitor covered the interval and latest probes passed.');
+            } else {
+              console.error('::error::SCHEDULE GAP: no previous GitHub sample in 30 min and no verified continuous coverage.');
+              process.exitCode = 1;
+            }
           }
           NODE

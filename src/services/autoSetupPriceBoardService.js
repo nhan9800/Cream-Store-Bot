@@ -40,7 +40,7 @@ const PRICE_BOARD_EMOJI = {
   icon_cart: 'cenar_board26_cart',
   brand_nitro: 'cenar_board26_nitro',
   brand_chatgpt: 'cenar_board26_gpt',
-  brand_gemini: 'cenar_board26_gemini',
+  brand_gemini: 'cenar_gemini',
   brand_claude: 'cenar_board26_claude',
   brand_netflix: 'cenar_board26_netflix',
 };
@@ -395,6 +395,16 @@ function buildYouTubePanel(E, group, products, international) {
     flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 
+function boardTerms(group, product, international) {
+  if (international) return translateProductDescription(product.description);
+  const shared = 'Đăng ký trực tiếp trên tài khoản Google chính chủ của bạn. Không cần tham gia nhóm Google Family.';
+  if (group.key === 'gemini' && GEMINI_PRO_ANTIGRAVITY_KEYS.includes(product.product_key)
+    && group.note?.toLowerCase().includes(shared.toLowerCase()) && product.description?.startsWith(shared + ' ')) {
+    return product.description.slice(shared.length + 1);
+  }
+  return product.description;
+}
+
 export function buildPriceGroupPayload(guildId, group, products) {
   const E = createPriceBoardEmojiResolver(guildId);
   const international = isInternationalGuild(guildId);
@@ -451,7 +461,7 @@ export function buildPriceGroupPayload(guildId, group, products) {
         ] : []),
         ...([...GEMINI_PRO_ANTIGRAVITY_KEYS, 'claude-pro-1-month',
           'discord-nitro-boost-12-months-auto-renew-2-months'].includes(product.product_key) ? [
-          `> ${E('status_info')} **${international ? 'Terms' : 'Điều kiện'}:** ${international ? translateProductDescription(product.description) : product.description}`,
+          `> ${E('status_info')} **${international ? 'Terms' : 'Điều kiện'}:** ${boardTerms(group, product, international)}`,
         ] : []),
       ].join('\n'))
     );

@@ -35,7 +35,12 @@ export function startPublicMonitor({
   function status() {
     const age = now() - (samples.at(-1) ?? started);
     const history = samples.filter(t => t > now() - day);
+    let coveredSince = null;
+    for (const t of history) {
+      if (coveredSince === null || t - coveredSince >= 2 * period) coveredSince = t;
+    }
     return {
+      coverageStart: coveredSince,
       sampledAt: latest?.sampledAt ?? null,
       results: latest?.results ?? null,
       stale: age >= 2 * period,
