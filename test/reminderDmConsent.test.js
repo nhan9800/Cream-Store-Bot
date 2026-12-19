@@ -56,3 +56,34 @@ describe('explicit reminder DM permission', () => {
     }
   });
 });
+import { installDiscordSafetyBoundary, refreshDiscordSafetyState } from '../src/services/discordSafetyService.js';
+
+it('Store 1 admits only the opted-in recipient once and keeps platform restrictions', async () => {
+  const guildId = '1282637033340403754';
+  const id = '1382729296724099132';
+  const write = vi.fn(async () => ({ id: '456' }));
+  const client = { user: { id }, rest: { request: write, get: async () => ({ id }) },
+    channels: { cache: new Map([['456', { id:'456', recipientId:'123', isDMBased:()=>true }]]) } };
+  installDiscordSafetyBoundary(client);
+  await refreshDiscordSafetyState(client);
+  const send = () => client.rest.request({ method:'POST', fullRoute:'/channels/456/messages', body:{ content:'fixture' } });
+  const user = { id:'123', client, send };
+  const remind = () => sendConsentedReminder({guildId, user, payload:'fixture'});
+  expect(await remind()).toBe(false);
+  setReminderDmConsent({guildId, customerId:user.id, enabled:true});
+  await expect(send()).rejects.toMatchObject({code:20026});
+  expect(await remind()).toBe(true);
+  expect(await remind()).toBe(false);
+  vi.advanceTimersByTime(86400000);
+  user.send = async () => {
+    setReminderDmConsent({ guildId, customerId:user.id, enabled:false });
+    return send();
+  };
+  expect(await remind()).toBe(false);
+  user.send = send;
+  setReminderDmConsent({guildId, customerId:user.id, enabled:true});
+  client.rest.get = async () => ({id, bot_quarantined:true});
+  await refreshDiscordSafetyState(client);
+  expect(await remind()).toBe(false);
+  expect(write).toHaveBeenCalledTimes(1);
+});

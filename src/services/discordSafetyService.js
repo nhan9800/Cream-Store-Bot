@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { ChannelType, OverwriteType, PermissionFlagsBits, RESTEvents } from 'discord.js';
 import { consumeAnnouncementRoles } from '../utils/manualAnnouncementWrite.js';
 
@@ -31,6 +32,32 @@ function codeOf(error) { return Number(error?.code ?? error?.rawError?.code); }
 
 function complianceHold(client, applicationId = states.get(client)?.applicationId) {
   return [applicationId, client?.application?.id, client?.user?.id].includes(RESTRICTED_APPLICATION_ID);
+}
+
+// Store 1 keeps its general hold. Only the consent service may scope a
+// single reminder to a matching recipient after its persistent 24h claim.
+const reminderScope = new AsyncLocalStorage();
+
+export function reminderDmPaused(client) {
+  const state = states.get(client);
+  if (!complianceHold(client)) return isDiscordDirectMessagePaused(client);
+  // UNKNOWN means a successful identity check without the optional flag.
+  return !state || !['CHECKED', 'UNKNOWN'].includes(state.checkStatus)
+    || state.authInvalid || state.quarantined === true || state.dmBlockedUntil > Date.now();
+}
+
+export function deliverClaimedReminder(user, payload, stillConsented) {
+  return reminderScope.run({ user, stillConsented, used: false }, () => user.send(payload));
+}
+
+function allowReminder(client, route, recipientId, channel, method) {
+  const scope = reminderScope.getStore();
+  if (!scope || scope.used || scope.user.client !== client || method !== 'POST'
+    || reminderDmPaused(client) || !scope.stillConsented()) return false;
+  if (recipientId) return recipientId === scope.user.id;
+  if (route !== '/channels/' + channel?.id + '/messages' || channel?.recipientId !== scope.user.id) return false;
+  scope.used = true;
+  return true;
 }
 
 export function isDiscordDirectMessagePaused(client) {
@@ -106,7 +133,9 @@ export function installDiscordSafetyBoundary(client, { applicationId, findTicket
       throw blocked(code, reason);
     };
     if (state.authInvalid) deny(401, 'Discord authentication failed; stop requests until credentials are corrected.');
-    if (dm && write && isDiscordDirectMessagePaused(client)) {
+    const reminderWrite = reminderScope.getStore()?.user.client === client && method === 'POST' && channelId;
+    if ((dm || reminderWrite) && write && isDiscordDirectMessagePaused(client)
+      && !allowReminder(client, route, recipientId, channel, method)) {
       deny(20026, 'Discord has restricted this application. Direct messages are paused.', 'dmBlocks');
     }
     if (method === 'PUT' && /^\/guilds\/\d+\/members\/\d+$/.test(route) && isDiscordMemberRecoveryPaused(client)) {
@@ -224,7 +253,7 @@ export function getDiscordSafetyHealth(client = latestClient) {
   const pauseReason = hold ? 'COMPLIANCE_HOLD' : state.quarantined === true ? 'APPLICATION_QUARANTINED'
     : state.dmBlockedUntil > Date.now() ? 'DISCORD_20026_COOLDOWN' : null;
   return { status: state.checkStatus, applicationQuarantined: state.quarantined, checkedAt: state.checkedAt,
-    complianceHold: hold, pauseReason, directMessagesPaused: isDiscordDirectMessagePaused(client),
+    complianceHold: hold, pauseReason, reminderDmPaused: reminderDmPaused(client), directMessagesPaused: isDiscordDirectMessagePaused(client),
     memberRecoveryPaused: isDiscordMemberRecoveryPaused(client),
     invalidAuthentication: state.authInvalid, blockedRequests: state.blockedRequests, dmBlocks: state.dmBlocks,
     uploadBlocks: state.uploadBlocks, permissionBlocks: state.permissionBlocks, recoveryBlocks: state.recoveryBlocks,
