@@ -283,6 +283,8 @@ export async function buildClient({ serveStartupReads = false, connect = false, 
         if (getCoreEmojiPackStatus(readyClient).status!=='ready') return;
         const { startPriceMonitor } = await import('./services/priceSync.js');
         startPriceMonitor(readyClient);
+        const { startRetailWorker } = await import('./services/retailSync.js');
+        startRetailWorker(readyClient);
         return autoSetupPriceBoard(readyClient,{targetGuildId:config.guildId});
       })
       .catch((error) => {
