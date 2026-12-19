@@ -79,6 +79,7 @@ export function buildTermsBoardPayload() {
     `## ${E('brand_youtube', 'cenar_youtube')} 03 · YOUTUBE & SPOTIFY FAMILY`,
     `${E('icon_group')} **Không tự rời nhóm**; mất Premium thì báo shop ngay.`,
     `> Tự rời nhóm: hết bảo hành miễn phí, phí thêm lại **${money(policy.familyRejoinFee)}**, gồm 1 lần kiểm tra giới hạn Family; không cam kết mọi Gmail.`,
+    '• **Riêng YouTube** · Khi shop hướng dẫn đổi nhóm, chỉ dùng **PC hoặc Android** để rời nhóm cũ và tham gia nhóm mới. **Tuyệt đối không dùng iOS (iPhone)** ở cả hai bước.',
     '• Báo lỗi YouTube: gửi Gmail, Gmail chủ Family, mã đơn.',
   ]);
 

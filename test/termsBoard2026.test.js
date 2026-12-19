@@ -48,9 +48,17 @@ describe('Cenar terms board V2 (owner-approved 2026-11-28)', () => {
     expect(payload.flags & MessageFlags.IsComponentsV2).toBeTruthy();
     expect(payload.components).toHaveLength(9);
     expect(payload.allowedMentions.parse).toEqual([]);
-    expect(copy.length).toBeLessThanOrEqual(3_800);
+    // Keep the previous sections within their original budget and use the
+    // reserved space only for the YouTube device rule.
+    const deviceRule = copy.split('\n').filter(line => line.startsWith('• **Riêng YouTube**'));
+    expect(deviceRule).toHaveLength(1);
+    expect(copy.replace(deviceRule[0] + '\n', '').length).toBeLessThanOrEqual(3_800);
+    expect(copy.length).toBeLessThanOrEqual(4_000);
     for (const text of [
       'CENAR-TERMS-BOARD-V2',
+      '**Riêng YouTube**',
+      'chỉ dùng **PC hoặc Android** để rời nhóm cũ và tham gia nhóm mới',
+      '**Tuyệt đối không dùng iOS (iPhone)** ở cả hai bước.',
       'Hiệu lực từ **28/11/2026**',
       'Giá sale đăng trên Discord áp dụng khi đặt qua ticket',
       'Quá **24 giờ** sau thanh toán',
