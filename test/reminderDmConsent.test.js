@@ -1,10 +1,12 @@
 import fs from 'node:fs';
+import { Client, ChannelType, User } from 'discord.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.hoisted(() => Object.assign(process.env, { ENV_FILE: '.env.consent-test-not-present',
   DATABASE_PATH: `./data/test-reminder-consent-${process.pid}.sqlite`, ENCRYPTION_KEY: 'consent-test-only' }));
 import { db, initDatabase } from '../src/database/db.js';
 import { hasReminderDmConsent, setReminderDmConsent, sendConsentedReminder } from '../src/services/reminderDmConsentService.js';
 import { execute } from '../src/commands/nhac-han.js';
+import { getDiscordSafetyHealth, installDiscordSafetyBoundary, refreshDiscordSafetyState } from '../src/services/discordSafetyService.js';
 
 beforeAll(() => initDatabase());
 beforeEach(() => { db.exec('DELETE FROM reminder_dm_consents'); vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-28T16:00:00Z')); });
@@ -56,7 +58,6 @@ describe('explicit reminder DM permission', () => {
     }
   });
 });
-import { installDiscordSafetyBoundary, refreshDiscordSafetyState } from '../src/services/discordSafetyService.js';
 
 it('Store 1 admits only the opted-in recipient once and keeps platform restrictions', async () => {
   const guildId = '1282637033340403754';
@@ -86,4 +87,85 @@ it('Store 1 admits only the opted-in recipient once and keeps platform restricti
   await refreshDiscordSafetyState(client);
   expect(await remind()).toBe(false);
   expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('shares the 24h window between web and Discord, from actual delivery even after re-enabling', async () => {
+  const guildId = '1282637033340403754';
+  const user = { id: 'customer', send: vi.fn(async () => vi.advanceTimersByTime(10_000)) };
+  const preference = enabled => setReminderDmConsent({ guildId, customerId: user.id, enabled });
+  const send = guildId => sendConsentedReminder({ guildId, user, payload: 'fixture' });
+  preference(true);
+  expect(await send('WEB')).toBe(true);
+  preference(false);
+  preference(true);
+  vi.advanceTimersByTime(86_399_999);
+  expect(await send(guildId)).toBe(false);
+  vi.advanceTimersByTime(1);
+  expect(await send(guildId)).toBe(true);
+  expect(user.send).toHaveBeenCalledTimes(2);
+});
+
+it('rejects a different recipient, failed identity reads and active Discord cooldowns', async () => {
+  const id = '1382729296724099132', guildId = '1282637033340403754';
+  const channel = { id: '456', recipientId: '999', isDMBased: () => true };
+  const request = vi.fn().mockRejectedValueOnce(Object.assign(new Error('restricted'), { code: 20026 }));
+  const client = { user: { id }, channels: { cache: new Map([['456', channel]]) },
+    rest: { request, get: vi.fn().mockResolvedValueOnce({ id: 'wrong' }).mockResolvedValue({ id }) } };
+  installDiscordSafetyBoundary(client);
+  const user = { id: '123', client, send: () => client.rest.request({ method: 'POST', fullRoute: '/channels/456/messages' }) };
+  const send = () => sendConsentedReminder({ guildId, user, payload: 'fixture' });
+  setReminderDmConsent({ guildId, customerId: user.id, enabled: true });
+  expect(await refreshDiscordSafetyState(client)).toMatchObject({ status: 'CHECK_FAILED', reminderDmPaused: true });
+  expect(await send()).toBe(false);
+  await refreshDiscordSafetyState(client);
+  expect(await send()).toBe(false);
+  expect(request).not.toHaveBeenCalled();
+  channel.recipientId = user.id;
+  expect(await send()).toBe(false);
+  expect(await refreshDiscordSafetyState(client)).toMatchObject({ reminderDmPaused: true });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('checks the real discord.js createDM and send routes without any network calls', async () => {
+  const client = new Client({ intents: [] });
+  const guildId = '1282637033340403754';
+  const bot = { id: '1382729296724099132', username: 'fixture', bot: true };
+  const recipient = { id: '111111111111111111', username: 'test' };
+  const channelId = '222222222222222222';
+  const preference = enabled => setReminderDmConsent({ guildId, customerId: recipient.id, enabled });
+  const sent = [];
+  let revokeOnOpen = true;
+  client.user = new User(client, bot);
+  client.rest.request = vi.fn(async ({ fullRoute, body }) => {
+    if (fullRoute === '/applications/@me') return bot;
+    if (fullRoute === '/users/@me/channels' && body.recipient_id === recipient.id) {
+      if (revokeOnOpen) preference(false);
+      return { id: channelId, type: ChannelType.DM, recipients: [recipient] };
+    }
+    if (fullRoute !== `/channels/${channelId}/messages`) throw new Error('Unexpected mock route');
+    sent.push(body);
+    return { content: body.content, id: '333333333333333333', channel_id: channelId, author: bot, type: 0 };
+  });
+  try {
+    installDiscordSafetyBoundary(client);
+    const user = new User(client, recipient);
+    const send = () => sendConsentedReminder({ guildId, user, payload: 'fixture' });
+    preference(true);
+    expect(await send()).toBe(false);
+    await refreshDiscordSafetyState(client);
+    expect(getDiscordSafetyHealth(client)).toMatchObject({ directMessagesPaused: true, reminderDmPaused: false });
+    expect(await send()).toBe(false);
+    expect(hasReminderDmConsent(guildId, recipient.id)).toBe(false);
+    expect(sent).toHaveLength(0);
+    revokeOnOpen = false;
+    preference(true);
+    client.channels.cache.clear();
+    expect(await send()).toBe(true);
+    await expect(user.send('unrelated')).rejects.toMatchObject({ code: 20026 });
+    expect(await send()).toBe(false);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ content: 'fixture', enforce_nonce: true, nonce: expect.any(String) });
+  } finally {
+    await client.destroy();
+  }
 });

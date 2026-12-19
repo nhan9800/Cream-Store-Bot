@@ -16,7 +16,7 @@ export async function execute(interaction) {
   return interaction.reply({ flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] }, content: [
     enabled ? '**Đã đăng ký nhắc hạn qua DM**' : '**Nhắc hạn qua DM đang tắt**',
     paused ? 'Shop đang tạm dừng gửi DM. Tùy chọn của bạn đã được lưu.' : '',
-    'Chỉ nhắc hạn dịch vụ tại máy chủ này, tối đa một tin mỗi ngày. Không gửi quảng cáo.',
+    'Chỉ nhắc hạn dịch vụ tại máy chủ này, tối đa một tin trong 24 giờ. Không gửi quảng cáo.',
     enabled ? 'Hủy bất kỳ lúc nào bằng `/nhac-han bat:false`.' : 'Đăng ký bằng `/nhac-han bat:true`.',
   ].filter(Boolean).join('\n') });
 }

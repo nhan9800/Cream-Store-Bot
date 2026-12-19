@@ -1,11 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 import { ChannelType, OverwriteType, PermissionFlagsBits, RESTEvents } from 'discord.js';
 import { consumeAnnouncementRoles } from '../utils/manualAnnouncementWrite.js';
 
 const states = new WeakMap();
 let latestClient = null;
-// Discord denied restoration of this existing application on 2026-12-02.
-// Keep the hold even during startup, failed reads, or missing application flags.
+// Local safeguard retained after the 2026-12-05 support update.
+// General DMs and member recovery stay paused independently of reminders.
 const RESTRICTED_APPLICATION_ID = '1382729296724099132';
 const MAX_CACHE = 1000;
 const PERMISSION_COOLDOWN = 5 * 60_000;
@@ -47,7 +48,11 @@ export function reminderDmPaused(client) {
 }
 
 export function deliverClaimedReminder(user, payload, stillConsented) {
-  return reminderScope.run({ user, stillConsented, used: false }, () => user.send(payload));
+  // Preserve one nonce through any internal REST retries of this send.
+  const message = typeof payload === 'string' ? { content: payload } : payload;
+  return reminderScope.run({ user, stillConsented, used: false }, () => user.send({
+    ...message, nonce: randomUUID().replaceAll('-', '').slice(0, 24), enforceNonce: true,
+  }));
 }
 
 function allowReminder(client, route, recipientId, channel, method) {
@@ -55,7 +60,8 @@ function allowReminder(client, route, recipientId, channel, method) {
   if (!scope || scope.used || scope.user.client !== client || method !== 'POST'
     || reminderDmPaused(client) || !scope.stillConsented()) return false;
   if (recipientId) return recipientId === scope.user.id;
-  if (route !== '/channels/' + channel?.id + '/messages' || channel?.recipientId !== scope.user.id) return false;
+  if (!channel?.isDMBased?.() || route !== `/channels/${channel.id}/messages`
+    || channel.recipientId !== scope.user.id) return false;
   scope.used = true;
   return true;
 }
