@@ -1581,6 +1581,24 @@ export function initDatabase() {
     );
     CREATE INDEX IF NOT EXISTS idx_referral_events ON referral_events (referrer_id);
 
+    CREATE TABLE IF NOT EXISTS member_birth_months (
+      guild_id TEXT NOT NULL, customer_id TEXT NOT NULL,
+      month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+      PRIMARY KEY (guild_id, customer_id)
+    );
+    CREATE TABLE IF NOT EXISTS member_birthday_gifts (
+      guild_id TEXT NOT NULL, customer_id TEXT NOT NULL, year INTEGER NOT NULL,
+      code TEXT UNIQUE NOT NULL, order_code TEXT UNIQUE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (guild_id, customer_id, year)
+    );
+    CREATE TABLE IF NOT EXISTS loyalty_redemptions (
+      guild_id TEXT NOT NULL, customer_id TEXT NOT NULL, request_id TEXT NOT NULL,
+      points INTEGER NOT NULL CHECK(points > 0), credit INTEGER NOT NULL CHECK(credit > 0),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (guild_id, customer_id, request_id)
+    );
+
     CREATE TABLE IF NOT EXISTS loyalty_points (
       guild_id TEXT NOT NULL,
       customer_id TEXT NOT NULL,

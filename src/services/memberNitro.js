@@ -41,7 +41,8 @@ export function memberNitro(guildId, id, now = Date.now()) {
     const expiresAt = Date.parse(addSubscriptionMonths(r.start,12));
     const state = r.stage === 'complete' ? (expiresAt<=now?'expired':'complete')
       : r.stage === 'issue' ? 'issue' : r.due<=now ? 'late' : r.due-now<=7*DAY ? 'soon' : 'active';
-    return {code, months:r.months, nextAt:r.due??null, expiresAt, state, history:history(r)};
+    const reminder = enabled && state==='soon' ? (r.due-now<=DAY?'24h':r.due-now<=3*DAY?'3d':'7d') : null;
+    return {code, months:r.months, nextAt:r.due??null, expiresAt, state, reminder, history:history(r)};
   });
   const priority = ['late','issue','soon','review','active','complete','expired'];
   plans.sort((a,b)=>priority.indexOf(a.state)-priority.indexOf(b.state) || (a.nextAt??0)-(b.nextAt??0));
