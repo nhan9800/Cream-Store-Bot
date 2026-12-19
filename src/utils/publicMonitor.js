@@ -35,9 +35,13 @@ export function startPublicMonitor({
   function status() {
     const age = now() - (samples.at(-1) ?? started);
     const history = samples.filter(t => t > now() - day);
-    let coveredSince = null;
-    for (const t of history) {
-      if (coveredSince === null || t - coveredSince >= 2 * period) coveredSince = t;
+    let coveredSince = history[0] ?? null;
+    let gaps24h = 0;
+    for (let i = 1; i < history.length; i++) {
+      if (history[i] - history[i - 1] >= 2 * period) {
+        coveredSince = history[i];
+        gaps24h++;
+      }
     }
     return {
       coverageStart: coveredSince,
@@ -45,7 +49,7 @@ export function startPublicMonitor({
       results: latest?.results ?? null,
       stale: age >= 2 * period,
       samples24h: history.length,
-      gaps24h: history.slice(1).filter((t, i) => t - history[i] >= 2 * period).length,
+      gaps24h,
     };
   }
   function schedule(ms) {

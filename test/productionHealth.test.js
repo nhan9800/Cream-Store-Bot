@@ -225,6 +225,31 @@ describe('independent public observations', () => {
       expect(JSON.stringify(log.mock.calls)).not.toContain('private');
     } finally { monitor.stop(); vi.useRealTimers(); }
   });
+  it('covers delayed GitHub runs across consecutive probes and resets only on a real gap', async () => {
+    vi.useFakeTimers();
+    const start = Date.parse('2026-12-19T00:00:00Z');
+    vi.setSystemTime(start);
+    const period = 15 * 60_000;
+    let skip = false;
+    const monitor = startPublicMonitor({ file: null, log: vi.fn(), run: async ({ onResult }) => {
+      if (!skip) for (const key of Object.keys(endpoints)) onResult(key, 'ok');
+    } });
+    try {
+      await vi.advanceTimersByTimeAsync(75_000 + 24 * period);
+      const last = new Date(start + period).toISOString();
+      expect(monitor.status()).toMatchObject({ coverageStart: start + 75_000, samples24h: 25, gaps24h: 0 });
+      expect(coveredScheduleGap(last, monitor.status())).toBe(true);
+      skip = true;
+      await vi.advanceTimersByTimeAsync(period);
+      skip = false;
+      await vi.advanceTimersByTimeAsync(period);
+      const resumed = Date.now();
+      await vi.advanceTimersByTimeAsync(2 * period);
+      expect(monitor.status()).toMatchObject({ coverageStart: resumed, gaps24h: 1 });
+      expect(coveredScheduleGap(last, monitor.status())).toBe(false);
+      expect(coveredScheduleGap(new Date(resumed).toISOString(), monitor.status())).toBe(true);
+    } finally { monitor.stop(); vi.useRealTimers(); }
+  });
   it('alerts once if two samples are missed, never overlaps, and stops on drain', async () => {
     vi.useFakeTimers();
     const log = vi.fn();
