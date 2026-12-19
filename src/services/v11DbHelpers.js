@@ -1,4 +1,5 @@
 import { db, nowIso } from '../database/db.js';
+import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { syncCustomerStats } from './customerService.js';
 import { addOrderDuration, normalizeQueueGroup } from '../utils/formatters.js';
 import { detectServiceType } from './orderService.js';
@@ -176,9 +177,11 @@ export function getOrdersExpiringInWindowRaw(minHours, maxHours) {
     SELECT *
     FROM orders
     WHERE expiry_at IS NOT NULL
+      AND (guild_id NOT IN (?, 'WEB') OR (status = 'COMPLETED' AND payment_status = 'PAID'))
       AND datetime(expiry_at) <= datetime('now', ?)
       AND datetime(expiry_at) > datetime('now', ?)
-  `).all(`+${maxHours} hours`, `+${minHours} hours`);
+    ORDER BY datetime(expiry_at), id
+  `).all(STORE_ONE_GUILD_ID, `+${maxHours} hours`, `+${minHours} hours`);
 }
 
 export function getExpiredSubscriptionOrdersRaw() {

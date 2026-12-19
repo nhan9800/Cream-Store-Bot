@@ -126,6 +126,36 @@ it('rejects a different recipient, failed identity reads and active Discord cool
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+it('runs order and subscription scans together without reviving stale or refunded reminders', async () => {
+  vi.useRealTimers();
+  const { runDeepNotifications, runSubscriptionNotifications } = await import('../src/services/deepNotificationService.js');
+  const guildId = '1282637033340403754';
+  const expiry = new Date(Date.now() + 3600_000).toISOString();
+  const expired = new Date(Date.now() - 3600_000).toISOString();
+  const staff = { cache: new Map(), fetch: async () => null };
+  const delivered = [];
+  const client = { guilds: staff, users: { fetch: vi.fn(async id => ({ id, client, send: async () => delivered.push(id) })) } };
+  const ticket = db.prepare("INSERT INTO tickets(guild_id,channel_id,customer_id,opened_by_id) VALUES (?,'ch','a','a')").run(guildId);
+  const order = db.prepare(`INSERT INTO orders (order_code,guild_id,ticket_id,ticket_channel_id,customer_id,product_name,
+    status,payment_status,expiry_at,order_log_channel_id,created_by_id)
+    VALUES (?, ?, ?, 'ch', ?, 'fixture', ?, 'PAID', ?, 'logs', 'staff')`);
+  const sub = db.prepare(`INSERT INTO subscription_accounts
+    (guild_id, renewal_mode, gmail_email, gmail_password, customer_id, related_order_code, purchase_date, expiry_at)
+    VALUES ('WEB','one_time','fixture@example.test','fixture',?,?,?,?)`);
+  for (const customerId of ['a', 'b', 'c', 'd']) setReminderDmConsent({ guildId, customerId, enabled: true });
+  order.run('valid', guildId, ticket.lastInsertRowid, 'a', 'COMPLETED', expiry);
+  order.run('void', 'WEB', ticket.lastInsertRowid, 'b', 'REFUNDED', expiry);
+  for (let i = 0; i < 51; i++) sub.run('unregistered', null, expired, expiry);
+  sub.run('a', 'valid', expired, expiry);
+  sub.run('b', 'void', expired, expiry);
+  sub.run('c', null, expired, expired);
+  sub.run('d', null, expired, expiry);
+  await Promise.all([runDeepNotifications(client), runSubscriptionNotifications(client)]);
+  await runDeepNotifications(client);
+  expect(delivered.sort()).toEqual(['a', 'd']);
+  expect(client.users.fetch.mock.calls.flat()).not.toContain('unregistered');
+});
+
 it('checks the real discord.js createDM and send routes without any network calls', async () => {
   const client = new Client({ intents: [] });
   const guildId = '1282637033340403754';

@@ -1,4 +1,5 @@
 import { db, nowIso } from '../database/db.js';
+import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { encrypt } from '../utils/crypto.js';
 
 export class SubscriptionRenewalConflictError extends Error {
@@ -115,12 +116,21 @@ function getAllDueGlobalStmt() {
 }
 
 function getAllExpiringGlobalStmt() {
+  // Exclude stale and non-subscribed Store 1 customer rows before LIMIT.
+  // Staff-only rows still use the existing owner reminder route.
   return db.prepare(`
     SELECT * FROM subscription_accounts
     WHERE status = 'ACTIVE'
       AND COALESCE(progress_status, 'VERIFIED') = 'VERIFIED'
       AND renewal_mode IN ('one_time', 'full_paid')
       AND datetime(expiry_at) <= datetime('now', ?)
+      AND (guild_id NOT IN (?, 'WEB') OR NULLIF(customer_id, '') IS NULL OR (
+        datetime(expiry_at) > datetime('now')
+        AND EXISTS (
+          SELECT 1 FROM reminder_dm_consents AS c
+          WHERE c.guild_id = ? AND c.customer_id = subscription_accounts.customer_id AND c.enabled = 1
+        )
+      ))
       AND renewal_remind_sent_at IS NULL
     ORDER BY expiry_at ASC
     LIMIT ?
@@ -550,7 +560,7 @@ export function getAllDueForRenewalGlobal(withinHours = 72, limit = 50) {
  * Lấy tất cả (global) gói lẻ sắp hết hạn — cho scheduler
  */
 export function getAllExpiringOneTimeGlobal(withinHours = 72, limit = 50) {
-  return getAllExpiringGlobalStmt().all(`+${withinHours} hours`, limit);
+  return getAllExpiringGlobalStmt().all(`+${withinHours} hours`, STORE_ONE_GUILD_ID, STORE_ONE_GUILD_ID, limit);
 }
 
 /**
