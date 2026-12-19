@@ -294,6 +294,16 @@ export async function runDeepNotifications(client) {
 
 // ═══════════════ Subscription Notifications ═══════════════
 
+function canRemindSubscriber(sub, dueAt) {
+  if (!sub.customer_id || !hasReminderDmConsent(sub.guild_id, sub.customer_id)) return false;
+  if (sub.guild_id !== STORE_ONE_GUILD_ID && sub.guild_id !== 'WEB') return true;
+  if (!(Date.parse(dueAt) > Date.now())) return false;
+  if (!sub.related_order_code) return true;
+  const order = db.prepare('SELECT customer_id, status, payment_status FROM orders WHERE order_code=?')
+    .get(sub.related_order_code);
+  return !order || (order.customer_id === sub.customer_id && order.status === 'COMPLETED' && order.payment_status === 'PAID');
+}
+
 export async function runSubscriptionNotifications(client) {
   let sentOwner = 0, sentCustomer = 0;
   const adminResult = await runStoreOneAdminRenewalReminders(client).catch((error) => {
@@ -306,7 +316,7 @@ export async function runSubscriptionNotifications(client) {
   for (const sub of dueSubs) {
     try {
       if (sub.guild_id === STORE_ONE_GUILD_ID || sub.guild_id === 'WEB') {
-        if (sub.service_type === 'youtube' && sub.customer_id && hasReminderDmConsent(sub.guild_id, sub.customer_id)) {
+        if (sub.service_type === 'youtube' && canRemindSubscriber(sub, sub.next_renewal_at)) {
           const user = await client.users.fetch(sub.customer_id).catch(() => null);
           if (user && await safeSendEmbed(user, buildCustomerYoutubeNoticeV2({ ...sub, guild_id: STORE_ONE_GUILD_ID }), sub.guild_id)) {
             sentCustomer++;
@@ -353,7 +363,7 @@ export async function runSubscriptionNotifications(client) {
         continue;
       }
 
-      if (!hasReminderDmConsent(sub.guild_id, sub.customer_id)) continue;
+      if (!canRemindSubscriber(sub, sub.expiry_at)) continue;
       const user = await client.users.fetch(sub.customer_id).catch(() => null);
       if (!user) continue;
 

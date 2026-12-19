@@ -1,10 +1,12 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 import { ChannelType, OverwriteType, PermissionFlagsBits, RESTEvents } from 'discord.js';
 import { consumeAnnouncementRoles } from '../utils/manualAnnouncementWrite.js';
 
 const states = new WeakMap();
 let latestClient = null;
-// Discord denied restoration of this existing application on 2026-12-02.
-// Keep the hold even during startup, failed reads, or missing application flags.
+// Local safeguard retained after the 2026-12-05 support update.
+// General DMs and member recovery stay paused independently of reminders.
 const RESTRICTED_APPLICATION_ID = '1382729296724099132';
 const MAX_CACHE = 1000;
 const PERMISSION_COOLDOWN = 5 * 60_000;
@@ -31,6 +33,37 @@ function codeOf(error) { return Number(error?.code ?? error?.rawError?.code); }
 
 function complianceHold(client, applicationId = states.get(client)?.applicationId) {
   return [applicationId, client?.application?.id, client?.user?.id].includes(RESTRICTED_APPLICATION_ID);
+}
+
+// Store 1 keeps its general hold. Only the consent service may scope a
+// single reminder to a matching recipient after its persistent 24h claim.
+const reminderScope = new AsyncLocalStorage();
+
+export function reminderDmPaused(client) {
+  const state = states.get(client);
+  if (!complianceHold(client)) return isDiscordDirectMessagePaused(client);
+  // UNKNOWN means a successful identity check without the optional flag.
+  return !state || !['CHECKED', 'UNKNOWN'].includes(state.checkStatus)
+    || state.authInvalid || state.quarantined === true || state.dmBlockedUntil > Date.now();
+}
+
+export function deliverClaimedReminder(user, payload, stillConsented) {
+  // Preserve one nonce through any internal REST retries of this send.
+  const message = typeof payload === 'string' ? { content: payload } : payload;
+  return reminderScope.run({ user, stillConsented, used: false }, () => user.send({
+    ...message, nonce: randomUUID().replaceAll('-', '').slice(0, 24), enforceNonce: true,
+  }));
+}
+
+function allowReminder(client, route, recipientId, channel, method) {
+  const scope = reminderScope.getStore();
+  if (!scope || scope.used || scope.user.client !== client || method !== 'POST'
+    || reminderDmPaused(client) || !scope.stillConsented()) return false;
+  if (recipientId) return recipientId === scope.user.id;
+  if (!channel?.isDMBased?.() || route !== `/channels/${channel.id}/messages`
+    || channel.recipientId !== scope.user.id) return false;
+  scope.used = true;
+  return true;
 }
 
 export function isDiscordDirectMessagePaused(client) {
@@ -106,7 +139,9 @@ export function installDiscordSafetyBoundary(client, { applicationId, findTicket
       throw blocked(code, reason);
     };
     if (state.authInvalid) deny(401, 'Discord authentication failed; stop requests until credentials are corrected.');
-    if (dm && write && isDiscordDirectMessagePaused(client)) {
+    const reminderWrite = reminderScope.getStore()?.user.client === client && method === 'POST' && channelId;
+    if ((dm || reminderWrite) && write && isDiscordDirectMessagePaused(client)
+      && !allowReminder(client, route, recipientId, channel, method)) {
       deny(20026, 'Discord has restricted this application. Direct messages are paused.', 'dmBlocks');
     }
     if (method === 'PUT' && /^\/guilds\/\d+\/members\/\d+$/.test(route) && isDiscordMemberRecoveryPaused(client)) {
@@ -224,7 +259,7 @@ export function getDiscordSafetyHealth(client = latestClient) {
   const pauseReason = hold ? 'COMPLIANCE_HOLD' : state.quarantined === true ? 'APPLICATION_QUARANTINED'
     : state.dmBlockedUntil > Date.now() ? 'DISCORD_20026_COOLDOWN' : null;
   return { status: state.checkStatus, applicationQuarantined: state.quarantined, checkedAt: state.checkedAt,
-    complianceHold: hold, pauseReason, directMessagesPaused: isDiscordDirectMessagePaused(client),
+    complianceHold: hold, pauseReason, reminderDmPaused: reminderDmPaused(client), directMessagesPaused: isDiscordDirectMessagePaused(client),
     memberRecoveryPaused: isDiscordMemberRecoveryPaused(client),
     invalidAuthentication: state.authInvalid, blockedRequests: state.blockedRequests, dmBlocks: state.dmBlocks,
     uploadBlocks: state.uploadBlocks, permissionBlocks: state.permissionBlocks, recoveryBlocks: state.recoveryBlocks,
