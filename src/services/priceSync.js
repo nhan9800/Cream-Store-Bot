@@ -13,6 +13,15 @@ const quiet = { parse: [], repliedUser: false };
 let status = { status: 'waiting' };
 // Keep per-board diagnostics off public health, even when the scan fails.
 let issues = [];
+let pendingBoards = [];
+let lastManualScan = 0;
+export const getPendingBoards = checkedAt => status.status === 'checked' && status.checkedAt === checkedAt
+  ? pendingBoards.map(row => ({...row})) : [];
+export async function withPriceLock(operation) {
+  if (running) throw Object.assign(Error('Đang đối chiếu giá. Thử lại sau ít phút.'), {priceStatus:409});
+  running = true;
+  try { return await operation(); } finally { running = false; }
+}
 let running = false;
 let timer;
 export const getPriceSyncStatus = () => ({ ...status });
@@ -71,15 +80,14 @@ export function priceChangeKind(before, after) {
   return 'presentation';
 }
 
-function entries() {
+export function entries(products = readWebCatalog(db)) {
   // No fallback to old guild-only products if the public catalog is empty.
-  const products = readWebCatalog(db);
   if (!products.length) throw Error('Empty web catalog');
   return buildPriceForumEntries(guildId, getGuildConfig(guildId), products)
     .filter(entry => entry.key !== 'portal');
 }
 
-function owned(thread, message, botId, name) {
+export function owned(thread, message, botId, name) {
   return thread.guildId === guildId && thread.parentId === priceForumId && thread.name === name
     && thread.ownerId === botId && !thread.locked && message?.id === thread.id
     && message.author?.id === botId && !message.content && !message.attachments?.size
@@ -120,6 +128,9 @@ async function scan(guild, drafts) {
   if (forum?.type !== ChannelType.GuildForum || forum.id !== priceForumId) throw Error('Expected price forum');
   const result = await inspectPricePosts(await listForumPosts(forum), drafts, guild.client.user.id);
   issues = result.issues;
+  pendingBoards = result.pending.map(({key,name,kind,payload})=>({
+    key,name,kind,productId:Number(commercialView(payload.components).menu[0]?.id) || null,
+  }));
   status = {
     status: 'checked', checkedAt: Date.now(), pending: result.pending.length, skipped: result.skipped,
     prices: result.pending.filter(row => row.kind === 'prices').length,
@@ -130,6 +141,16 @@ async function scan(guild, drafts) {
   return result;
 }
 
+export async function rescanPrices(guild) {
+  if (running || Date.now()-lastManualScan<60000) return false;
+  lastManualScan = Date.now();
+  // Full forum enumeration can take longer than the admin proxy timeout.
+  void withPriceLock(async () => {
+    try { await scan(guild,entries()); } catch { status={status:'unavailable'}; }
+  });
+  return true;
+}
+export function invalidatePriceScan() { status = {status:'waiting'}; }
 // Read-only. Check prices locally every 5 minutes and query Discord only after changes or every 6h.
 export function startPriceMonitor(client) {
   if (timer || config.guildId !== guildId) return;
@@ -208,6 +229,7 @@ export async function previewPriceSync(interaction) {
       await interaction.webhook.deleteMessage(preview.id).catch(() => null);
       if (!click || !canApprovePrice(click) || click.customId !== prefix + ':yes') break;
       await applyApprovedPrice(change, interaction.client.user.id);
+      pendingBoards = pendingBoards.filter(row=>row.key!==change.key);
       done++;
       status.pending = pending.length - done;
       status[change.kind]--;

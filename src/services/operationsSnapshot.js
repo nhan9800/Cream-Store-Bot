@@ -31,11 +31,19 @@ export async function readStoreHealth(request = fetch, env = process.env) {
       const safety = data.discordSafety;
       return {
         store, ready: response.status === 200 && data.discordReady,
+        uptime: count(Math.floor(data.uptime ?? NaN)),
+        revision: /^[a-f0-9]{40}$/.test(data.commitSha || '') ? data.commitSha.slice(0,8) : null,
+        rateLimits: count(data.discordRateLimits?.eventCount),
+        blocked: count(safety?.blockedRequests),
+        booking: store === 2 && typeof data.bookingStore?.status === 'string' ? data.bookingStore.status === 'ready' : null,
+        overdue: store === 1 ? count(data.supplierAutobuyOrders?.monitor?.overdue) : null,
         paused: flag(safety?.directMessagesPaused), quarantine: flag(safety?.applicationQuarantined),
         permissionBlocks: count(safety?.permissionBlocks), missing: count(data.permissionChecks?.missing),
         forumMissing: count(data.permissionChecks?.forumMissing),
         prices: store === 1 && data.priceSync?.status === 'checked' ? {
           pending: count(data.priceSync.pending), skipped: count(data.priceSync.skipped),
+          prices: count(data.priceSync.prices), products: count(data.priceSync.products),
+          content: count(data.priceSync.content), presentation: count(data.priceSync.presentation),
           checkedAt: Number.isFinite(data.priceSync.checkedAt) ? data.priceSync.checkedAt : null,
         } : null,
         suppliers: ['cdkvietnam', 'dopermind'].flatMap(name => {
@@ -43,6 +51,8 @@ export async function readStoreHealth(request = fetch, env = process.env) {
           if (!source?.enabled) return [];
           if (source.status !== 'READY') return [{ name, ready: false }];
           return [{ name, ready: true, stockouts: count(source.outOfStockCount),
+            available: count(source.availableCount),
+            checkedAt: Number.isFinite(Date.parse(source.checkedAt)) ? Date.parse(source.checkedAt) : null,
             costChanges: count(source.changedCostCount),
             blocked: count(source.blockedReasons?.NO_PROFITABLE_PRICE ?? 0) }];
         }),

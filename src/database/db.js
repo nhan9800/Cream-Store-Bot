@@ -896,6 +896,17 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_web_account_tokens_user ON web_account_tokens(user_id, kind);
     CREATE INDEX IF NOT EXISTS idx_web_account_tokens_expiry ON web_account_tokens(expires_at);
 
+    CREATE TABLE IF NOT EXISTS retail_price_jobs (
+      token TEXT PRIMARY KEY, board TEXT NOT NULL, title TEXT NOT NULL,
+      thread TEXT NOT NULL, thread_title TEXT NOT NULL,
+      product_id INTEGER NOT NULL, sku TEXT NOT NULL, product_name TEXT NOT NULL,
+      old_price INTEGER NOT NULL, price INTEGER NOT NULL, actor TEXT NOT NULL,
+      before_hash TEXT NOT NULL, after_hash TEXT NOT NULL, archived INTEGER NOT NULL,
+      state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+      created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL, next_ms INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_retail_pending ON retail_price_jobs(board) WHERE state='queued';
+    CREATE INDEX IF NOT EXISTS idx_retail_history ON retail_price_jobs(product_id, created_ms DESC);
     CREATE TABLE IF NOT EXISTS system_settings (
       key TEXT PRIMARY KEY,
       value TEXT,
@@ -2169,7 +2180,11 @@ export function seedProductCatalog(dbInstance) {
     WHERE id = ?
   `);
 
-  const findByKeyStmt = dbInstance.prepare(`SELECT id FROM product_catalog WHERE guild_id = 'WEB' AND product_key = ? ORDER BY id LIMIT 1`);
+  const findByKeyStmt = dbInstance.prepare(`SELECT id, price FROM product_catalog WHERE guild_id = 'WEB' AND product_key = ? ORDER BY id LIMIT 1`);
+  // Preserve an explicitly committed retail edit across reseeds, never replay it
+  // onto another SKU or over a subsequent manual edit. Older fixture DBs have no jobs.
+  const retail = dbInstance.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retail_price_jobs'").get()
+    ? dbInstance.prepare('SELECT price FROM retail_price_jobs WHERE product_id=? AND sku=? AND product_name=? AND old_price!=price ORDER BY created_ms DESC, rowid DESC LIMIT 1') : null;
   const findByNameStmt = dbInstance.prepare(`SELECT id FROM product_catalog WHERE guild_id = 'WEB' AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND duration_months = ? ORDER BY id LIMIT 1`);
   const deactivateDuplicatesStmt = dbInstance.prepare(`UPDATE product_catalog SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE guild_id = 'WEB' AND id != ? AND (product_key = ? OR (LOWER(TRIM(name)) IN (SELECT LOWER(TRIM(value)) FROM json_each(?)) AND duration_months = ?))`);
   const retireReplacedAiCatalogStmt = dbInstance.prepare(`
@@ -2315,8 +2330,11 @@ export function seedProductCatalog(dbInstance) {
       const existing = findByKeyStmt.get(key)
         || names.map((name) => findByNameStmt.get(name, p.duration_months)).find(Boolean);
       if (existing) {
+        const saved = retail?.get(existing.id, key, p.name);
+        const retailPrice = saved && existing.price === saved.price && override == null && capcutOverride == null
+          ? saved.price : price;
         updateStmt.run(
-          p.name, p.description, price, p.ctv_price ?? null, p.duration_months, p.service_type, p.emoji, p.original_price, p.warranty_policy || null,
+          p.name, p.description, retailPrice, p.ctv_price ?? null, p.duration_months, p.service_type, p.emoji, p.original_price, p.warranty_policy || null,
           p.base_price || null, p.base_duration_days || null, p.additional_day_price || null, p.minimum_days || null, p.maximum_days || null, p.quota_value || null, p.quota_unit || null, p.activation_method || null, p.username_required || 0, p.login_required || 0,
           p.is_featured ? 1 : 0, Math.max(0, Number(p.virtual_purchase_count || 0)), key, existing.id
         );

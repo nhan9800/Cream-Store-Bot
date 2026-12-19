@@ -104,6 +104,23 @@ describe.each([
     }
   });
 
+  it('shows admins product names with stock, margin and cost alerts, without raw costs or client calls', async () => {
+    let time = nowMs;
+    const database=new Database(':memory:');
+    const getStock=vi.fn(async()=>approved.map(row=>({...source(row,time===nowMs?1000:1200),stock:0})));
+    const catalog=createSupplierAutobuyCatalog({database,enabled:()=>true,policy,now:()=>time,clientFactory:()=>({getStock})});
+    try {
+      await catalog.getOffers();
+      time+=60000;
+      await catalog.getOffers();
+      const alerts=catalog.alerts();
+      expect(alerts.some(a=>a.changed&&a.stockout)).toBe(true);
+      expect(Object.keys(alerts[0]).sort()).toEqual(['blocked','changed','name','stockout']);
+      expect(getStock).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(catalog.getHealth())).not.toContain(alerts[0].name);
+    } finally {database.close();}
+  });
+
   it('warns once per transition and expires cached offers without any supplier or database read', async () => {
     vi.useFakeTimers();
     let time = nowMs;

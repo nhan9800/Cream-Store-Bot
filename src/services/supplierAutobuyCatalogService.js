@@ -315,10 +315,25 @@ export function createSupplierAutobuyCatalog({
     if (!rule || rule.expectedName !== quote.productName || !quote.pricingVersion?.startsWith(policy.version + ':')) return null;
     return rule.deliveryMode;
   }
-  return Object.freeze({ getOffers, getQuote, setPriceOverride, getHealth, getReviewSnapshot, legacyDeliveryMode });
+  function alerts() {
+    if (status !== 'READY') return [];
+    const cutoff = now() - 3600000;
+    return reviewedRows.flatMap(({product, price}) => {
+      const stockout = price.ok && !product.unlimited && !(product.stock > 0);
+      const blocked = !price.ok && price.reason === 'NO_PROFITABLE_PRICE';
+      const changed = costChanges.get(product.productKey) > cutoff;
+      if (!stockout && !changed && !blocked) return [];
+      return [{ name: String(product.name).slice(0,140), stockout, blocked, changed }];
+    });
+  }
+  return Object.freeze({ getOffers, getQuote, setPriceOverride, getHealth, getReviewSnapshot, legacyDeliveryMode, alerts });
 }
 
 const catalogs = new Map();
+// Private admin display only, never include product names in the public health endpoint.
+export function supplierAlerts(provider) {
+  return catalogs.get(provider)?.alerts() ?? [];
+}
 function catalog(provider = activeProvider()) {
   if (!isSupplierProvider(provider)) fail('INVALID_PROVIDER');
   if (!catalogs.has(provider)) {

@@ -1,5 +1,7 @@
 import { readStoreHealth } from './operationsSnapshot.js';
-import { getAdminPriceIssues } from './priceSync.js';
+import { getAdminPriceIssues, getPendingBoards, rescanPrices, withPriceLock } from './priceSync.js';
+import { confirmRetail, previewRetail, retailHistory, retailOwner } from './retailSync.js';
+import { supplierAlerts } from './supplierAutobuyCatalogService.js';
 import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { db } from '../database/db.js';
 import crypto from 'node:crypto';
@@ -551,6 +553,23 @@ export function registerAdminRoutes(app) {
     }
   });
 
+  app.post('/api/bot/admin/retail-sync', requireAdminRole, async (req, res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      const {action, token} = req.body || {};
+      if (!['preview','approve','scan'].includes(action)) return errorResponse(res,400,'Thao tác không hợp lệ.');
+      const owner = await retailOwner(req.app.locals.discordClient,req.user);
+      if (action==='scan') {
+        if (!await rescanPrices(owner.guild)) return errorResponse(res,409,'Đang quét hoặc vừa quét xong. Chờ một phút rồi thử lại.');
+        return successResponse(res,{state:'scanning'});
+      }
+      const result = await withPriceLock(()=>action==='preview' ? previewRetail(owner,req.body) : confirmRetail(owner,token));
+      return successResponse(res,result);
+    } catch(e) {
+      return errorResponse(res,e.priceStatus || 503,e.priceStatus ? e.message : 'Chưa xác nhận được kết quả. Kiểm tra lịch sử đồng bộ trước khi thử lại.');
+    }
+  });
+
   app.put('/api/bot/admin/products/:id', requireAdminRole, (req, res) => {
     try {
       const { name, description, price, duration_months, service_type, emoji, is_active, is_featured, sort_order, require_email, require_phone, original_price, image_url } = req.body;
@@ -1097,9 +1116,15 @@ export function registerAdminRoutes(app) {
       const stores = await readStoreHealth();
       const prices = stores.find(entry => entry.store === 1)?.prices;
       if (prices?.skipped) prices.issues = getAdminPriceIssues(prices.checkedAt);
+      if (prices) prices.boards = getPendingBoards(prices.checkedAt);
+      for (const source of stores.find(s=>s.store===1)?.suppliers || []) {
+        if (source.ready) source.alerts = supplierAlerts(source.name);
+      }
+      res.set('Cache-Control','private, no-store');
       
       return successResponse(res, {
         stores,
+        retail: retailHistory(),
         uptime: process.uptime(),
         memory: {
           rss: Math.round(memUsage.rss / 1024 / 1024),
