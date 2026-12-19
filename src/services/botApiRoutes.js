@@ -43,6 +43,8 @@ import { getDiscordNitroEligibility } from '../utils/discordNitro.js';
 import { isInternationalGuild, STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { nitroBoardHealth } from './nitroBoard.js';
 import { memberNitro, setNitroInbox } from './memberNitro.js';
+import { applyBirthday, memberRewards, updateRewards } from './memberRewards.js';
+import { attachMemberCare } from './memberOrderCare.js';
 import { internationalizeProduct } from '../utils/internationalCatalog.js';
 import { recordStaffLog } from './staffLogService.js';
 import { getLeaderboardRows } from './leaderboardService.js';
@@ -905,17 +907,36 @@ export function registerBotApiRoutes(app) {
             const params = {};
             if (customer_id) { sql += ` AND customer_id = @customer_id`; params.customer_id = String(customer_id); }
             if (status) { sql += ` AND status = @status`; params.status = String(status).toUpperCase(); }
-            sql += ` ORDER BY created_at DESC LIMIT @lim OFFSET @off`;
+            const self = customer_id && ownsInbox(req,String(customer_id));
+            let extra = self ? " AND guild_id IN (@store,'WEB')" : '';
+            if (self) params.store = config.guildId;
+            if (req.query.code || req.query.view === 'warranty') {
+                if (!self) return {rows:[],total:0,limit:lim,offset:off};
+                if (req.query.code) {
+                    extra += ' AND order_code=@code';
+                    params.code = String(req.query.code).toUpperCase();
+                }
+                if (req.query.view === 'warranty') {
+                    extra += " AND (status IN ('WARRANTY','WARRANTY_OPEN') OR warranty_completed_at IS NOT NULL OR (status='COMPLETED' AND datetime(expiry_at)>=datetime('now')))";
+                }
+            }
+            sql += extra;
+            if (req.query.view === 'warranty') sql += " ORDER BY (status IN ('WARRANTY','WARRANTY_OPEN')) DESC, status_changed_at DESC";
+            else sql += ' ORDER BY created_at DESC, id DESC';
+            sql += ' LIMIT @lim OFFSET @off';
             params.lim = lim;
             params.off = off;
             const rows = db.prepare(sql).all(params);
 
             // Total count cho pagination
+            if (self) attachMemberCare(rows, req.app.locals.discordClient);
             let countSql = `SELECT COUNT(*) as c FROM orders WHERE 1=1`;
             const countParams = {};
             if (customer_id) { countSql += ` AND customer_id = @customer_id`; countParams.customer_id = String(customer_id); }
             if (status) { countSql += ` AND status = @status`; countParams.status = String(status).toUpperCase(); }
-            const total = db.prepare(countSql).get(countParams)?.c ?? 0;
+            if (params.code !== undefined) countParams.code = params.code;
+            if (self) countParams.store = params.store;
+            const total = db.prepare(countSql + extra).get(countParams)?.c ?? 0;
 
             return { rows, total, limit: lim, offset: off };
         });
@@ -1001,6 +1022,17 @@ export function registerBotApiRoutes(app) {
     // ── CUSTOMER PROFILE — info + spending stats ──────────────
     const ownsInbox = (req, id) => config.guildId === STORE_ONE_GUILD_ID && /^\d{17,20}$/.test(id)
         && canAccessCustomerResource(req, id, true);
+    app.post('/api/bot/customer/:discord_id/rewards', (req, res) => {
+        const id = req.params.discord_id;
+        res.set('Cache-Control','private, no-store');
+        if (!ownsInbox(req,id)) return res.status(403).json({ok:false});
+        try {
+            return res.json({ok:true, ...updateRewards(config.guildId,id,req.body || {})});
+        } catch (error) {
+            if (error.code === 'MEMBER_REWARD_INVALID') return res.status(409).json({ok:false,error:error.message});
+            return res.status(503).json({ok:false,error:'Không thể cập nhật quyền lợi. Hãy tải lại để kiểm tra.'});
+        }
+    });
     app.post('/api/bot/customer/:discord_id/nitro', (req, res) => {
         const id = req.params.discord_id;
         res.set('Cache-Control','private, no-store');
@@ -1057,6 +1089,7 @@ export function registerBotApiRoutes(app) {
                 discord_id: discordId,
                 profiles,
                 nitro: ownsInbox(req,discordId) ? memberNitro(config.guildId,discordId) : undefined,
+                rewards: ownsInbox(req,discordId) ? memberRewards(config.guildId,discordId) : undefined,
                 flags,
                 recentOrders,
                 activities,
@@ -1677,6 +1710,10 @@ export function registerBotApiRoutes(app) {
                 return res.status(400).json({ ok: false, error: 'Phương thức thanh toán chưa được hỗ trợ.' });
             }
             const paymentProvider = requestedProvider;
+            const birthday = req.body.birthdayCode;
+            if (birthday !== undefined && (!ownsInbox(req,customerId) || typeof birthday !== 'string' || !/^BD-[A-F0-9]{16}$/.test(birthday))) {
+                return res.status(409).json({ok:false,code:'MEMBER_REWARD_INVALID',error:'Mã sinh nhật không hợp lệ.'});
+            }
             const contact = typeof req.body.contact === 'string' ? req.body.contact.trim().slice(0, 100) : '';
             const customerNote = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 1_000) : '';
             const collectibleQuotePrice = Number.isSafeInteger(requestedItem.expected_price) ? requestedItem.expected_price : unitPrice;
@@ -1702,6 +1739,7 @@ export function registerBotApiRoutes(app) {
                 deliveryEmail: String(req.body.deliveryEmail || '').trim().slice(0, 200),
                 deliveryPhone: String(req.body.deliveryPhone || '').trim().slice(0, 30),
                 collectibleMetadata,
+                ...(birthday ? {birthday} : {}),
             })).digest('hex');
             
             // Lấy db helpers và orderService
@@ -1766,6 +1804,13 @@ export function registerBotApiRoutes(app) {
                     totalAmount = unitPrice * quantity;
                 }
 
+                const newOrderCode = generateUniqueOrderCode();
+                if (birthday) {
+                    if (requestedItem.expected_price !== unitPrice) {
+                        throw Object.assign(new Error('Giá đã thay đổi. Hãy kiểm tra giỏ hàng.'),{code:'MEMBER_REWARD_INVALID'});
+                    }
+                    totalAmount = applyBirthday(guildId,customerId,birthday,totalAmount,newOrderCode);
+                }
                 if (paymentProvider === 'WALLET') {
                     const balance = Number(db.prepare(`SELECT wallet_balance FROM customer_profiles
                         WHERE guild_id = ? AND customer_id = ?`).get(guildId, customerId)?.wallet_balance || 0);
@@ -1777,7 +1822,6 @@ export function registerBotApiRoutes(app) {
                     }
                 }
 
-                const newOrderCode = generateUniqueOrderCode();
                 const placeholderChannelId = `web-${newOrderCode.toLowerCase().replace('_', '-')}`;
                 const { createTicket } = requireTicketService;
                 const ticket = createTicket({
@@ -2063,7 +2107,7 @@ export function registerBotApiRoutes(app) {
                 const status = e.code === 'INSUFFICIENT_BALANCE' ? 400 : 409;
                 return res.status(status).json({ ok: false, code: e.code, error: e.message });
             }
-            if (e?.code === 'IDEMPOTENCY_CONFLICT') {
+            if (e?.code === 'IDEMPOTENCY_CONFLICT' || e?.code === 'MEMBER_REWARD_INVALID') {
                 return res.status(409).json({ ok: false, code: e.code, error: e.message });
             }
             res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });

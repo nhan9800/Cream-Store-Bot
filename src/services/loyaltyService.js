@@ -1,4 +1,5 @@
 import { db } from '../database/db.js';
+import { addWalletBalance } from './walletService.js';
 
 // ═══════════════════════════════════════════════
 // Loyalty Points Service — Earn, Redeem, History
@@ -158,20 +159,23 @@ export function getLoyaltyLeaderboard(guildId, limit = 10) {
 /**
  * Redeem points for wallet credit
  */
-export function redeemForCredit(guildId, customerId, points) {
+export function redeemForCredit(guildId, customerId, points, requestId) {
   const creditAmount = creditForPoints(points);
-  const result = deductPoints(guildId, customerId, points, `Đổi ${points} điểm → ${creditAmount.toLocaleString('vi-VN')}đ vào ví`);
-  
-  if (!result.success) return result;
-
-  // Credit wallet
-  db.prepare(
-    'UPDATE customer_profiles SET wallet_balance = wallet_balance + ? WHERE guild_id = ? AND customer_id = ?'
-  ).run(creditAmount, guildId, customerId);
-
-  db.prepare(
-    "INSERT INTO wallet_transactions (guild_id, customer_id, amount, type, description) VALUES (?, ?, ?, 'LOYALTY_REDEEM', ?)"
-  ).run(guildId, customerId, creditAmount, `Đổi ${points} điểm loyalty`);
-
-  return { success: true, creditAmount, remaining: result.remaining };
+  if (!Number.isSafeInteger(points) || points < 1 || !Number.isSafeInteger(creditAmount) ||
+      typeof requestId !== 'string' || !/^[a-zA-Z0-9_-]{16,100}$/.test(requestId)) {
+    return {success:false, error:'Yêu cầu đổi điểm không hợp lệ.'};
+  }
+  return db.transaction(() => {
+    const args = [guildId, customerId, requestId];
+    const prior = db.prepare('SELECT points, credit FROM loyalty_redemptions WHERE guild_id=? AND customer_id=? AND request_id=?').get(...args);
+    if (prior) return prior.points === points
+      ? {success:true, creditAmount:prior.credit, remaining:getPoints(guildId,customerId).points, reused:true}
+      : {success:false, error:'Mã yêu cầu đã được sử dụng.'};
+    const result = deductPoints(guildId, customerId, points, `Đổi ${points} điểm → ${creditAmount.toLocaleString('vi-VN')}đ vào ví`,requestId);
+    if (!result.success) return result;
+    addWalletBalance(guildId, customerId, creditAmount, 'LOYALTY_REDEEM', `Đổi ${points} điểm loyalty`,requestId);
+    db.prepare('INSERT INTO loyalty_redemptions (guild_id,customer_id,request_id,points,credit) VALUES (?,?,?,?,?)')
+      .run(...args,points,creditAmount);
+    return {success:true, creditAmount, remaining:result.remaining};
+  }).immediate();
 }

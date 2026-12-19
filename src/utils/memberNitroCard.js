@@ -33,7 +33,8 @@ export function nitroCard(i, {icon,button,row}, prefix, page, showHistory, repor
     content:history.map(e=>day(e.at)+'  ·  '+eventLabel[e.kind]+'  ·  **'+e.months+'/12 tháng**').join('\n') ||
       'Chưa có lần gia hạn nào được ghi nhận riêng.'});
   sections.push({content:[!['expired','complete'].includes(state) && icon('shield')+' Shop chủ động gia hạn. Bạn không cần mở ticket để nhắc lịch.',
-    '-# '+icon('info')+' Nhắc trước 7 ngày khi mở /cenar hoặc trang tài khoản · '+(enabled?'Đang bật':'Đang tắt')+' · Không gửi DM.'].filter(Boolean).join('\n')});
+    plan.reminder && icon('reminder')+' Đến kỳ trong vòng **'+({'24h':'24 giờ','3d':'3 ngày','7d':'7 ngày'})[plan.reminder]+'**.',
+    '-# '+icon('info')+' Nhắc trước 7 ngày, 3 ngày và 24 giờ khi mở /cenar hoặc trang tài khoản · '+(enabled?'Đang bật':'Đang tắt')+' · Không gửi DM.'].filter(Boolean).join('\n')});
   const actions = [row(button(prefix+(showHistory?'plans':'cycles')+':'+index,
     showHistory?'Ẩn lịch sử':'Lịch sử gia hạn','history'),
     button(reportTarget(code),'Báo sự cố','ticket_open'),alerts)];

@@ -154,6 +154,23 @@ it('uses existing tiers and points with no mutation, ignoring foreign, refunded,
   } finally { db.pragma('query_only=OFF'); }
 });
 
+it('redeems into a previously empty wallet exactly once and rolls back if the ledger is unavailable',async()=>{
+  const {redeemForCredit} = await import('../src/services/loyaltyService.js');
+  db.exec('SAVEPOINT rewards');
+  try {
+    db.prepare('INSERT OR REPLACE INTO loyalty_points(guild_id,customer_id,points) VALUES (?,?,10)').run(guildId,user.id);
+    const redeem = (n,key='test_request_11111') => redeemForCredit(guildId,user.id,n,key);
+    expect(redeem(-1).success).toBe(false);
+    expect(redeem(2)).toMatchObject({remaining:8,creditAmount:200});
+    expect(redeem(2).reused).toBe(true);
+    expect(redeem(3).success).toBe(false);
+    db.exec("CREATE TEMP TRIGGER fail_ledger BEFORE INSERT ON wallet_transactions BEGIN SELECT RAISE(ABORT,'ledger'); END;");
+    expect(()=>redeem(2,'test_request_22222')).toThrow('ledger');
+    expect(memberProgress(guildId,user.id).points).toBe(8);
+    expect(db.prepare("SELECT sum(amount) n FROM wallet_transactions WHERE customer_id=? AND type='LOYALTY_REDEEM'").get(user.id).n).toBe(200);
+  } finally { db.exec('ROLLBACK TO rewards; RELEASE rewards'); }
+});
+
 it('paginates, normalizes exact codes and never reveals another account or store', () => {
   const read = code => memberOrders(guildId,user.id,{code}).rows;
   expect(memberOrders(guildId,user.id)).toMatchObject({count:5,pages:2});

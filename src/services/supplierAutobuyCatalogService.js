@@ -346,6 +346,31 @@ export function getSupplierCatalogHealth(provider = activeProvider()) {
   if (!catalogs.has(provider)) return { provider, enabled: supplierSalesConfigured(process.env, config.guildId, provider), status: 'NOT_STARTED', reviewedCount: 0, availableCount: 0, checkedAt: null };
   return { ...catalogs.get(provider).getHealth(), provider };
 }
+// Background stock reads only. Never place an order, change overrides, or
+// clear the existing profitability/reference checks to recover an offer.
+export function watchSupplierStock(provider, {
+  read = getSupplierCatalogHealth, refresh = getSupplierOffers, now = Date.now, warn = console.warn,
+} = {}) {
+  const interval = 30 * 60_000;
+  let busy = false;
+  const timer = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const snapshot = read(provider);
+      const age = now() - Date.parse(snapshot.checkedAt);
+      if (!snapshot.enabled || (snapshot.status === 'READY' && age >= 0 && age < interval)) return;
+      await refresh({provider});
+    } catch {
+      warn('[SUPPLIER-STOCK] refresh unavailable', {provider});
+    } finally {
+      busy = false;
+    }
+  }, interval);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 // Once per state change in the hosting console, never a Discord message.
 export function watchSupplierPricing(provider, read = getSupplierCatalogHealth, warn = console.warn) {
   let previous = '';

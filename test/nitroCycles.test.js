@@ -58,6 +58,9 @@ it('requires reconciliation then advances only one verified cycle per click and 
     expect(upcomingNitro(store,user)).toHaveLength(0);
     setNitroInbox(store,user,true);
     expect(memberNitro(store,user,now-7*DAY).plans[0].state).toBe('soon');
+    for (const [days,reminder] of [[8,null],[7,'7d'],[3,'3d'],[1,'24h'],[0,null]]) {
+      expect(memberNitro(store,user,now-days*DAY).plans[0].reminder).toBe(reminder);
+    }
     expect(memberNitro(store,user,now-8*DAY).plans[0].state).toBe('active');
     expect(scanNitro(now-7*DAY).rows[0].stage).toBe('week');
     expect(scanNitro(now-DAY).rows[0].stage).toBe('urgent');
@@ -95,6 +98,20 @@ it('authorizes web preferences only for the linked owner and the current session
     const response=await (await request(user,null)).json();
     expect(response.data.nitro).toEqual(memberNitro(store,user));
     expect(response.data.nitro.enabled).toBe(true);
+    const headers = {'content-type':'application/json','x-bot-api-key':'test-key','x-user-id':'web1',
+      'x-session-version':'0','x-discord-id':user};
+    const base='http://127.0.0.1:'+server.address().port+'/api/bot';
+    const save=key=>fetch(base+'/customer/'+key+'/rewards',{method:'POST',headers,body:'{"action":"birthMonth","month":3}'});
+    expect((await save(user+'0')).status).toBe(403);
+    expect((await save(user)).status).toBe(200);
+    const rows = async path => (await (await fetch(base+'/orders?customer_id='+user+path,{headers})).json()).data.rows;
+    expect((await rows('&code=CN_000001'))[0]?.care?.warranty).toBeNull();
+    db.prepare("UPDATE orders SET status='WARRANTY_OPEN' WHERE order_code='CN_000001'").run();
+    expect((await rows('&view=warranty'))[0].care.warranty).toBe('received');
+    expect(await rows('&code=CN_000004')).toEqual([]);
+    db.prepare("UPDATE orders SET customer_id='999999999999999999' WHERE order_code='CN_000001'").run();
+    expect(await rows('&code=CN_000001')).toEqual([]);
+    expect(await rows('&view=warranty')).toEqual([]);
     expect((await request(user,false)).status).toBe(200);
     expect(memberNitro(store,user).enabled).toBe(false);
   } finally {

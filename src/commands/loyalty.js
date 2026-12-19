@@ -91,7 +91,7 @@ export async function execute(interaction) {
 
   if (sub === 'redeem') {
     const points = interaction.options.getInteger('points');
-    const result = redeemForCredit(interaction.guildId, interaction.user.id, points);
+    const result = redeemForCredit(interaction.guildId, interaction.user.id, points, interaction.id);
     if (!result.success) {
       await interaction.reply(v2Payload(notice(E, result.error, 'error'), true));
       return;

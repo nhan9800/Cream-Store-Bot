@@ -92,6 +92,8 @@ function vipCard(i, { icon, button, row }, prefix, all) {
           : `Mỗi điểm tích được có thể đổi lấy **${money(creditForPoints(1))}** vào ví.` },
       { title: `${icon('celebrate', 'icon_sparkle')} ${active ? 'Quyền lợi của bạn' : 'Sau khi xác minh'}`,
         content: tier.perks.map((perk,n)=>`${icon('num'+(n+1),'status_check')} ${perk}`).join('\n') },
+      { title: `${icon('gift','icon_gift')} Quà sinh nhật từ hạng Select`,
+        content: `[Nhận mã 20.000đ](${site}/account#quyen-loi) cho đơn từ 200.000đ trong tháng sinh. Mỗi năm một lần.` },
       { content: '-# Hạng tính theo giao dịch của tài khoản Discord này. Vai trò trên máy chủ có thể cập nhật sau.' },
     ],
   };
@@ -181,7 +183,8 @@ export function memberPanel(i, view = 'home', options = {}) {
   if (view === 'home') {
     const due = upcomingNitro(i.guildId,i.user.id);
     if (due.length) card.sections.unshift({title:ui.icon('reminder')+' Lịch Nitro · '+due.length+' gói cần theo dõi',
-      content:'Mở **Gói của tôi** để xem các kỳ sắp đến hoặc đang chờ xác nhận.'});
+      content:(due[0].reminder ? 'Kỳ gần nhất trong vòng **'+({'24h':'24 giờ','3d':'3 ngày','7d':'7 ngày'})[due[0].reminder]+'**. ' :
+        'Có kỳ đang chờ shop xác nhận. ')+'Mở **Gói của tôi** để xem lịch.'});
   }
   const { actions, ...info } = card;
   const payload = buildCommandInfoV2({ ...info, guildId: i.guildId, timestamp: false });

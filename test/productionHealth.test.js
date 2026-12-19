@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDiskMonitor } from '../src/services/hostingDiskMonitor.js';
-import { checkProduction, endpoints, hasScheduleGap, monitorSample, probe } from '../scripts/check-production-health.mjs';
+import { checkProduction, coveredScheduleGap, endpoints, hasScheduleGap, monitorSample, probe } from '../scripts/check-production-health.mjs';
 import { startPublicMonitor } from '../src/utils/publicMonitor.js';
 import { startLauncherMonitor } from '../src/utils/launcherMonitor.js';
 
@@ -10,6 +10,19 @@ const healthy = {
   discordSafety: { complianceHold: true, directMessagesPaused: true, memberRecoveryPaused: true },
   supplierAutobuyOrders: { workerRunning: true, lastRunAt: new Date().toISOString() },
 };
+
+it('only downgrades delayed scheduling with continuous independent coverage and fresh successful probes', () => {
+  const now = Date.now();
+  const last = new Date(now - 3600000).toISOString();
+  const sample = { coverageStart: now - 7200000, sampledAt: now - 180000, stale: false,
+    results: Object.fromEntries(Object.keys(endpoints).map(k => [k, 'ok'])) };
+  expect(coveredScheduleGap(last, sample, now)).toBe(true);
+  for (const change of [{coverageStart:now-3500000},{stale:true},{sampledAt:now+1},
+    {sampledAt:now-1800000},{results:{...sample.results,live:'failed'}},{results:{}}]) {
+    expect(coveredScheduleGap(last, {...sample,...change}, now)).toBe(false);
+  }
+  expect(coveredScheduleGap('', sample, now)).toBe(false);
+});
 
 describe('VibeHost local monitor', () => {
   it('uses only internal ports, reports once per incident and returns to a 15 minute interval', async () => {

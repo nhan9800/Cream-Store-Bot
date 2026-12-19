@@ -480,7 +480,10 @@ describe('Cenar price board V3', () => {
     expect(payloadJson).toContain('530.000');
     expect(payloadJson).toContain('150.000');
     expect(payloadJson).toContain('280.000');
-    expect(buildPriceBoardPayloads(GUILD_ID, {}, geminiProducts).map(serialize).join('')).not.toContain('190.000');
+    const board = buildPriceBoardPayloads(GUILD_ID, {}, geminiProducts).map(serialize).join('');
+    expect(board).not.toContain('190.000');
+    expect(board.match(/Không cần tham gia nhóm Google Family/g)).toHaveLength(1);
+    expect(board.match(/5 TB lưu trữ Google One/g)).toHaveLength(2);
     expect(payloadJson).not.toContain('69.000');
     expect(payloadJson).not.toContain('Bảo hành 4 tháng đầu');
 

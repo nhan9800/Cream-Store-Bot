@@ -13,16 +13,17 @@ import { registerBotApiRoutes } from '../src/services/botApiRoutes.js';
 import { getEditableCapcutProducts, updateCapcutPrice } from '../src/services/capcutPricingService.js';
 import { addWalletBalance, getWalletBalance } from '../src/services/walletService.js';
 import { getOrderByCode } from '../src/services/orderService.js';
+import { updateRewards } from '../src/services/memberRewards.js';
 
 const customerId = '1555555555555555555';
 let server, endpoint, sequence = 0, product;
 const nextId = () => `capcut_checkout_quote_${++sequence}`;
-async function request({ expectedPrice, requestId = nextId(), provider = 'WALLET', quantity = 1, collectible } = {}) {
+async function request({ expectedPrice, requestId = nextId(), provider = 'WALLET', quantity = 1, collectible, birthdayCode } = {}) {
   const response = await fetch(endpoint, { method: 'POST', headers: {
     'content-type': 'application/json', 'x-bot-api-key': process.env.BOT_API_KEY,
     'x-discord-id': customerId, 'x-user-id': 'capcut-web-user', 'x-user-role': 'member', 'x-idempotency-key': requestId,
   }, body: JSON.stringify({ items: [{ id: String(product.id), quantity, ...collectible, expected_price: expectedPrice }],
-    paymentProvider: provider, contact: 'local fixture customer' }) });
+    paymentProvider: provider, contact: 'local fixture customer', birthdayCode }) });
   return { status: response.status, body: await response.json() };
 }
 const paymentCount = () => db.prepare("SELECT COUNT(*) AS count FROM wallet_transactions WHERE type='PAYMENT'").get().count;
@@ -46,6 +47,29 @@ beforeEach(() => {
 afterAll(async () => {
   await new Promise(resolve => server.close(resolve)); db.close();
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${process.env.DATABASE_PATH}${suffix}`, { force: true });
+});
+
+it('redeems a private birthday gift once and atomically with the order, retaining the discounted invoice on retries',async()=>{
+  const guild = process.env.GUILD_ID;
+  const month = new Date(Date.now()+7*3600000).getUTCMonth()+1;
+  const act = input => updateRewards(guild,customerId,input);
+  act({action:'birthMonth',month});
+  expect(()=>act({action:'claim'})).toThrow();
+  expect(()=>act({action:'birthMonth',month:month%12+1})).toThrow();
+  expect((await request({expectedPrice:100000})).status).toBe(200);
+  db.prepare("UPDATE orders SET total_amount=1000000,amount_paid=1000000,payment_status='PAID',status='COMPLETED' WHERE customer_id=?").run(customerId);
+  const birthdayCode = act({action:'claim'}).rewards.birthday.code;
+  expect(birthdayCode).toMatch(/^BD-/);
+  expect(act({action:'claim'}).rewards.birthday.code).toBe(birthdayCode);
+  const args = {expectedPrice:100000,quantity:2,birthdayCode,requestId:nextId()};
+  expect((await request({...args,quantity:1})).status).toBe(409);
+  expect((await request({...args,quantity:6})).status).not.toBe(200);
+  const res = await request(args);
+  expect(res.body.data?.total_amount).toBe(180000);
+  expect((await request(args)).body.data.order_code).toBe(res.body.data.order_code);
+  expect((await request({...args,requestId:nextId()})).status).toBe(409);
+  expect(getWalletBalance(guild,customerId)).toBe(220000);
+  expect(paymentCount()).toBe(2);
 });
 
 describe('CapCut website quote confirmation and original-invoice retries', () => {
