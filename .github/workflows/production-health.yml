@@ -10,7 +10,7 @@ on:
       - 'src/utils/storeHealth.js'
       - 'src/utils/publicMonitor.js'
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '11,26,41,56 * * * *'
 
 permissions:
   contents: read
@@ -38,8 +38,8 @@ jobs:
         run: |
           echo "Triggered by ${{ github.event_name }} at $(date -u +%FT%TZ)"
           node scripts/check-production-health.mjs
-      - name: Alert on two missed scheduled observations
-        if: always() && github.event_name == 'schedule'
+      - name: Check scheduled coverage (only scheduled runs count as observations)
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -48,12 +48,20 @@ jobs:
             --jq '[.workflow_runs[] | select(.conclusion=="success" or .conclusion=="failure") | .run_started_at] | max // ""')
           LAST_SAMPLE="$last" node --input-type=module <<'NODE'
           import { hasScheduleGap, coveredScheduleGap, monitorSample } from './scripts/check-production-health.mjs';
-          if (hasScheduleGap(process.env.LAST_SAMPLE)) {
-            if (coveredScheduleGap(process.env.LAST_SAMPLE, await monitorSample())) {
+          import { appendFileSync } from 'node:fs';
+          const last = process.env.LAST_SAMPLE;
+          const summary = line => appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + '\n\n');
+          summary('Trigger: ' + process.env.GITHUB_EVENT_NAME + '. Previous scheduled run (UTC): ' + (last || 'none'));
+          if (hasScheduleGap(last)) {
+            const sample = await monitorSample();
+            if (coveredScheduleGap(last, sample)) {
+              summary('GitHub schedule delayed. VibeHost coverage since ' + new Date(sample.coverageStart).toISOString() +
+                ', latest successful sample ' + new Date(sample.sampledAt).toISOString() + '.');
               console.warn('::warning::GitHub schedule delayed. Independent monitor covered the interval and latest probes passed.');
             } else {
+              summary('Missing scheduled observations and no verified continuous VibeHost coverage.');
               console.error('::error::SCHEDULE GAP: no previous GitHub sample in 30 min and no verified continuous coverage.');
               process.exitCode = 1;
             }
-          }
+          } else summary('Previous scheduled run within 30 minutes.');
           NODE
