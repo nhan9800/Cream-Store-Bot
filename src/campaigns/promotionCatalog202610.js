@@ -1,3 +1,4 @@
+import { NITRO_DECOR_PRODUCTS } from '../config/nitroDecor.js';
 import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS, youtubeTier } from '../config/youtubePremiumPlans.js';
 // Data-only publication manifest. Never import database/db.js here: importing
@@ -146,8 +147,8 @@ export const PROMOTION_CATALOG_ROWS = Object.freeze([
   }),
 
   // 06-07: Expand every Decor SKU rather than implying an unknown price range.
-  ...[25, 35, 50, 60, 70, 79, 88].map((amount) => catalog(
-    'decor_account', `decor-discord-acc-co-nitro-goi-${amount}k`, `Decor Discord · Gói ${amount}k`, amount * 1000,
+  ...NITRO_DECOR_PRODUCTS.map(product => catalog(
+    'decor_account', product.product_key, 'Decor & Nameplate · Discord ' + product.original_price / 1000 + 'k', product.price,
     { duration: 'Vĩnh viễn', account: 'Tài khoản có Nitro' },
   )),
   ...[35, 60, 80, 90, 95, 110].map((amount) => catalog(

@@ -4,6 +4,7 @@
 // State/helper dùng chung import từ ./shared.js — KHÔNG khai báo lại.
 // ═══════════════════════════════════════════════════════════════════
 
+import { NITRO_DECOR_TIERS } from '../config/nitroDecor.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -94,15 +95,11 @@ export async function handlePriceListSelect(interaction) {
 
       desc = `**Giá Đít Cọt Bán** ${arrow} **Giá Sỉ To Bán**\n\n`;
 
-      desc += `${bullet} **Dành cho acc "CÓ" Nicho**\n`;
-      desc += `> • 66.000đ ${arrow} \`23.000đ\`\n`;
-      desc += `> • 72.000đ ${arrow} \`35.000đ\`\n`;
-      desc += `> • 92.000đ ${arrow} \`50.000đ\`\n`;
-      desc += `> • 105.000đ ${arrow} \`60.000đ\`\n`;
-      desc += `> • 111.000đ ${arrow} \`70.000đ\`\n`;
-      desc += `> • 131.000đ ${arrow} \`79.000đ\`\n`;
-      desc += `> • 141.000đ ${arrow} \`88.000đ\`\n`;
-      desc += `Vui lòng gửi tài khoản mật khẩu và 4-5 mã dự phòng khi mua\n\n`;
+      desc += bullet + ' **Decor / Nameplate · Tài khoản có Nitro**\n';
+      for (const [original, price] of NITRO_DECOR_TIERS) {
+        desc += '> • ' + original.toLocaleString('vi-VN') + 'đ ' + arrow + ' `' + price.toLocaleString('vi-VN') + 'đ`\n';
+      }
+      desc += 'Chỉ gửi liên kết vật phẩm. Giữ kín mật khẩu, OTP và mã dự phòng.\n\n';
 
       desc += `${bullet} **Dành cho acc "KHÔNG" Nicho**\n`;
       desc += `> • 79.000đ ${arrow} \`35.000đ\`\n`;
@@ -111,7 +108,7 @@ export async function handlePriceListSelect(interaction) {
       desc += `> • 141.000đ ${arrow} \`90.000đ\`\n`;
       desc += `> • 146.000đ ${arrow} \`95.000đ\`\n`;
       desc += `> • 189.000đ ${arrow} \`110.000đ\`\n`;
-      desc += `Vui lòng gửi tài khoản mật khẩu và 4-5 mã dự phòng khi mua\n\n`;
+      desc += 'Chỉ gửi liên kết vật phẩm. Giữ kín mật khẩu, OTP và mã dự phòng.\n\n';
 
       desc += `${bullet} **Dạng gip(bấm là nhận)**\n`;
       desc += `> • 66.000đ ${arrow} \`40.000đ\`\n`;

@@ -19,7 +19,7 @@ const themes = [
     lead: 'Một playlist, bộ phim hoặc góc sáng tạo mới. Chọn thời hạn hợp nhu cầu của bạn.' },
 ];
 const groups = [
-  [0, 'brand_nitro', 'NITRO BOOST', p => /nitro/i.test(p.name)],
+  [0, 'brand_nitro', 'NITRO BOOST', p => p.service_type !== 'decor' && !/decor/i.test(p.name) && /nitro/i.test(p.name)],
   [0, 'brand_boost', 'NÂNG CẤP MÁY CHỦ', p => /server.?boost|boost.?server/i.test(p.name)],
   [0, 'promo_decor', 'DECOR & GIFT', p => p.service_type === 'decor' || /decor/i.test(p.name)],
   [1, 'brand_chatgpt', 'CHATGPT', p => /chat\s*gpt/i.test(p.name)],

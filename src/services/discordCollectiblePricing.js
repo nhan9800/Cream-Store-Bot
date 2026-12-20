@@ -1,13 +1,6 @@
-const NITRO_SHOP_PRICES = new Map([
-  [66_000, 25_000],
-  [72_000, 35_000],
-  [92_000, 48_000],
-  [105_000, 60_000],
-  [111_000, 69_000],
-  [118_000, 75_000],
-  [131_000, 85_000],
-  [141_000, 95_000],
-]);
+import { NITRO_DECOR_TIERS } from '../config/nitroDecor.js';
+
+const NITRO_SHOP_PRICES = new Map(NITRO_DECOR_TIERS);
 
 const STANDARD_SHOP_PRICES = new Map([
   [79_000, 35_000],

@@ -1,3 +1,4 @@
+import { NITRO_DECOR_PRODUCTS } from '../src/config/nitroDecor.js';
 import { SPOTIFY_PRODUCTS } from '../src/config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS } from '../src/config/youtubePremiumPlans.js';
 import fs from 'node:fs';
@@ -24,7 +25,7 @@ const ownerPrices = {
 function seedProducts() {
   const source = fs.readFileSync(new URL('../src/database/db.js', import.meta.url), 'utf8');
   const literal = `${source.split('export const DEFAULT_PRODUCT_CATALOG = ')[1].split('\n];')[0]}\n]`;
-  return Function('GEMINI_PRO_ANTIGRAVITY_PRODUCTS', 'YOUTUBE_PRODUCTS', 'SPOTIFY_PRODUCTS', `return ${literal}`)(GEMINI_PRO_ANTIGRAVITY_PRODUCTS, YOUTUBE_PRODUCTS, SPOTIFY_PRODUCTS);
+  return Function('NITRO_DECOR_PRODUCTS', 'GEMINI_PRO_ANTIGRAVITY_PRODUCTS', 'YOUTUBE_PRODUCTS', 'SPOTIFY_PRODUCTS', `return ${literal}`)(NITRO_DECOR_PRODUCTS, GEMINI_PRO_ANTIGRAVITY_PRODUCTS, YOUTUBE_PRODUCTS, SPOTIFY_PRODUCTS);
 }
 
 function keyOf(product) {
@@ -83,7 +84,9 @@ describe('Current promotion catalog data', () => {
   });
 
   it('makes every Decor level and monthly-reset Adobe tier visible', () => {
-    expect(PROMOTION_CATALOG_ROWS.filter((row) => row.key.startsWith('decor-'))).toHaveLength(23);
+    expect(PROMOTION_CATALOG_ROWS.filter((row) => row.key.startsWith('decor-'))).toHaveLength(27);
+    expect(PROMOTION_CATALOG_ROWS.filter(row => row.key.startsWith('decor-nitro-')).map(row => row.price))
+      .toEqual([25000, 35000, 50000, 60000, 65000, 73000, 85000, 89000, 92000, 100000, 130000]);
     for (const key of ['adobe-creative-cloud-4-months-4000-ai-credits', 'adobe-creative-cloud-12-months-4000-ai-credits']) {
       expect(byKey(key).notes.join(' ')).toContain('reset mỗi tháng');
     }

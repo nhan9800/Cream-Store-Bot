@@ -1,3 +1,4 @@
+import { NITRO_DECOR_PRODUCTS } from '../config/nitroDecor.js';
 import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS, YOUTUBE_KEYS } from '../config/youtubePremiumPlans.js';
 import fs from 'node:fs';
@@ -1942,21 +1943,15 @@ export const DEFAULT_PRODUCT_CATALOG = [
     { product_key: 'discord-server-boost-14-3-months', name: 'Discord Server Boost 14 Boosts (3 Tháng)', aliases: ['Discord Server Boost Level 3 (3 Tháng)', '14 Nâng Cấp Server Boost Level 3 (3 Tháng)'], description: 'Loại có liền: nâng cấp máy chủ bằng 14 Boosts trong 3 tháng.', price: 320000, ctv_price: 240000, duration_months: 3, service_type: 'GAME', emoji: 'brand_boost', original_price: 0, is_featured: 1, virtual_purchase_count: 0 },
 
     // Decor Trang Trí - Có Nitro
-    { name: 'Decor Discord (Acc Có Nitro) - Gói 25k', description: 'Trang trí hồ sơ cho tài khoản ĐÃ CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 25000, duration_months: 1, service_type: 'decor', emoji: 'icon_sparkle', original_price: 66000 },
-    { name: 'Decor Discord (Acc Có Nitro) - Gói 35k', description: 'Trang trí hồ sơ cho tài khoản ĐÃ CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 35000, duration_months: 1, service_type: 'decor', emoji: 'icon_sparkle', original_price: 72000 },
-    { name: 'Decor Discord (Acc Có Nitro) - Gói 50k', description: 'Trang trí hồ sơ cho tài khoản ĐÃ CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 50000, duration_months: 1, service_type: 'decor', emoji: 'icon_sparkle', original_price: 92000 },
-    { name: 'Decor Discord (Acc Có Nitro) - Gói 60k', description: 'Trang trí hồ sơ cho tài khoản ĐÃ CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 60000, duration_months: 1, service_type: 'decor', emoji: 'icon_sparkle', original_price: 105000 },
-    { name: 'Decor Discord (Acc Có Nitro) - Gói 70k', description: 'Trang trí hồ sơ cho tài khoản ĐÃ CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 70000, duration_months: 1, service_type: 'decor', emoji: 'icon_sparkle', original_price: 111000 },
-    { name: 'Decor Discord (Acc Có Nitro) - Gói 79k', description: 'Trang trí hồ sơ cho tài khoản ĐÃ CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 79000, duration_months: 1, service_type: 'decor', emoji: 'icon_sparkle', original_price: 131000 },
-    { name: 'Decor Discord (Acc Có Nitro) - Gói 88k', description: 'Trang trí hồ sơ cho tài khoản ĐÃ CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 88000, duration_months: 1, service_type: 'decor', emoji: 'icon_sparkle', original_price: 141000 },
+    ...NITRO_DECOR_PRODUCTS.filter(product => product.aliases.length),
 
     // Decor Trang Trí - Không Nitro
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 35k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 35000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 79000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 60k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 60000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 105000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 80k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 80000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 131000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 90k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 90000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 141000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 95k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 95000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 146000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 110k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng.', price: 110000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 189000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 35k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 35000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 79000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 60k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 60000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 105000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 80k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 80000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 131000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 90k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 90000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 141000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 95k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 95000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 146000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 110k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 110000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 189000 },
 
     // Decor Trang Trí - Dạng Gift
     { name: 'Decor Discord Dạng Gift - Gói 50k', description: 'Trang trí hồ sơ dạng Gift (bấm nhận ngay). Tiết kiệm tối đa.', price: 50000, duration_months: 1, service_type: 'decor', emoji: '🎁', original_price: 66000 },
@@ -2146,6 +2141,8 @@ export const DEFAULT_PRODUCT_CATALOG = [
     { product_key: 'exitlag-1-month', name: 'ExitLag (1 tháng · Có liền)', description: 'Có liền. Chỉ gửi địa chỉ Gmail chưa từng đăng ký ExitLag cho shop trong ticket riêng. Không gửi mật khẩu hay mã OTP.', price: 160000, duration_months: 1, warranty_policy: 'Bảo hành trọn 1 tháng', service_type: 'exitlag', activation_method: 'OWN_ACCOUNT', emoji: 'icon_fire', original_price: 0 },
     { product_key: 'exitlag-12-months', name: 'ExitLag (12 tháng · Gói riêng)', description: 'Thường có liền, không cần chờ ghép nhóm. Chỉ gửi địa chỉ Gmail chưa từng đăng ký ExitLag cho shop trong ticket riêng. Không gửi mật khẩu hay mã OTP.', price: 650000, duration_months: 12, warranty_policy: 'Bảo hành trọn 12 tháng', service_type: 'exitlag', activation_method: 'OWN_ACCOUNT', emoji: 'icon_crown', original_price: 0 },
     { product_key: 'exitlag-12-months-group', name: 'ExitLag (12 tháng · Gói ghép 5 người)', description: 'Kích hoạt khi đủ 5 người. Thường chờ 4–5 ngày, có thể đến 1 tuần. Chỉ gửi địa chỉ Gmail chưa từng đăng ký ExitLag cho shop trong ticket riêng. Không gửi mật khẩu hay mã OTP.', price: 560000, duration_months: 12, warranty_policy: 'Bảo hành trọn 12 tháng', service_type: 'exitlag', activation_method: 'OWN_ACCOUNT', emoji: 'icon_group', original_price: 0 },
+    // Append new items so existing seed IDs stay stable for fresh installations.
+    ...NITRO_DECOR_PRODUCTS.filter(product => !product.aliases.length),
 ];
 
 export function seedProductCatalog(dbInstance) {
