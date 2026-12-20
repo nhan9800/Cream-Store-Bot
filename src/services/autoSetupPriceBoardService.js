@@ -248,6 +248,7 @@ export function groupPriceProducts(products) {
   const panels = [];
   for (const group of PRICE_GROUPS) {
     const items = visibleProducts.filter((product) => !used.has(product.id) && group.match(product));
+    if (group.key === 'decor_nitro') items.sort((a, b) => a.original_price - b.original_price);
     items.forEach((product) => used.add(product.id));
     if (items.length) panels.push({ group, items });
   }
@@ -405,10 +406,50 @@ function boardTerms(group, product, international) {
   return product.description;
 }
 
+function buildNitroDecorPanel(E, group, items) {
+  const panel = new ContainerBuilder().setAccentColor(group.accent);
+  const text = content => panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
+  const divider = () => panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  const menu = new StringSelectMenuBuilder().setCustomId('product:select')
+    .setPlaceholder('Chọn theo giá gốc trên Discord');
+  text([
+    '## ' + E('cenar_decor27_pink') + ' Decor & Nameplate · Tài khoản có Nitro',
+    '> ' + E('cenar_board26_nitro') + ' Dành cho tài khoản đã có Nitro. Xem giá gốc của từng món trên Discord rồi chọn đúng mức bên dưới.',
+  ].join('\n'));
+  divider();
+  const icons = ['star', 'gift', 'gem', 'tag', 'heart', 'cart', 'crown', 'wallet', 'card', 'package', 'receipt'];
+  const lines = ['### ' + E('cenar_ui26_store') + ' Giá Discord → Giá Cenar'];
+  items.forEach((item, index) => {
+    const slot = 'cenar_ui26_' + icons[index % icons.length];
+    const original = formatCurrency(item.original_price);
+    const retail = formatCurrency(item.price);
+    lines.push('> ' + E(slot) + '  ' + original + '  →  **' + retail + '**');
+    const option = { label: 'Discord ' + original, description: 'Giá Cenar · ' + retail, value: String(item.id) };
+    const emoji = E.component(slot);
+    if (emoji) option.emoji = emoji;
+    menu.addOptions(option);
+  });
+  text(lines.join('\n'));
+  divider();
+  text([
+    E('cenar_ui26_link') + ' **Combo** · Cộng giá Cenar của từng món. Nếu thiếu mức giá, gửi liên kết để shop báo giá.',
+    '-# ' + E('cenar_ui26_shield') + ' Chỉ gửi liên kết vật phẩm. Giữ kín mật khẩu, OTP và mã dự phòng.',
+  ].join('\n'));
+  return {
+    flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] },
+    components: [panel, new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Large),
+      new ActionRowBuilder().addComponents(menu)],
+  };
+}
+
 export function buildPriceGroupPayload(guildId, group, products) {
   const E = createPriceBoardEmojiResolver(guildId);
   const international = isInternationalGuild(guildId);
   if (international) group = translateCatalogGroup(group);
+  if (guildId === STORE_FORUMS.guildId && group.key === 'decor_nitro'
+    && products.every(item => Number(item.original_price) > 0 && Number(item.price) > 0)) {
+    return buildNitroDecorPanel(E, group, products);
+  }
   if (group.key === 'exitlag') return buildExitLagPanel(E, group, products, international);
   if (group.key === 'youtube_stable') return buildYouTubePanel(E, group, products, international);
   const groupArt = { decor_nitro: 'cenar_decor27_pink', decor_no_nitro: 'cenar_decor27_gold', services: 'cenar_code27_dev' }[group.key];

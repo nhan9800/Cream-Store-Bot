@@ -109,13 +109,19 @@ describe('Cenar price board V3', () => {
 
   it('uses the distinct live custom artwork for Decor and development headings, cards and selectors', () => {
     const payloads = buildPriceBoardPayloads(GUILD_ID, {}, getActiveProducts(GUILD_ID)).map(serialize);
-    for (const [title, name] of [['Tài Khoản Có Nitro', 'cenar_decor27_pink'], ['Tài Khoản Chưa Có Nitro', 'cenar_decor27_gold'], ['Bot, Website & Setup Discord', 'cenar_code27_dev']]) {
+    for (const [title, name] of [['Decor & Nameplate', 'cenar_decor27_pink'], ['Tài Khoản Chưa Có Nitro', 'cenar_decor27_gold'], ['Bot, Website & Setup Discord', 'cenar_code27_dev']]) {
       const board = payloads.find(json => json.includes(title));
       expect(board).toContain(name);
       expect(board.replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '')).not.toMatch(NATIVE_EMOJI);
       const parsed = JSON.parse(board);
       const selector = parsed.components.find(c => c.type === 1 && c.components[0]?.type === 3)?.components[0];
-      expect(selector.options.every(o => o.emoji?.name === name)).toBe(true);
+      if (title === 'Decor & Nameplate') {
+        expect(selector.options).toHaveLength(11);
+        expect(selector.options.every(o => o.emoji?.id)).toBe(true);
+        expect(new Set(selector.options.map(o => o.emoji.id)).size).toBe(11);
+      } else {
+        expect(selector.options.every(o => o.emoji?.name === name)).toBe(true);
+      }
     }
   });
   it('assigns every active product to exactly one clear category', () => {
@@ -500,6 +506,11 @@ describe('Cenar price board V3', () => {
       expect(productBlocks.length).toBeGreaterThan(0);
       for (const block of productBlocks) {
         expect(block.content).toContain('\n> ');
+        if (container.components[0].content.includes('Decor & Nameplate')) {
+          expect(productBlocks).toHaveLength(1);
+          expect(block.content.match(/VND  →  \*\*[\d.]+ VND\*\*/g)).toHaveLength(11);
+          continue;
+        }
         if (container.components[0].content.includes('YouTube Premium')) {
           expect(productBlocks).toHaveLength(2);
           expect(block.content.match(/tháng  ·  \*\*[\d.]+đ\*\*/g)).toHaveLength(3);
