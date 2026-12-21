@@ -1,3 +1,4 @@
+import { relayBookingOperations } from './services/bookingOperations.js';
 import { fork } from 'child_process';
 import { writeFileSync } from 'node:fs';
 import http from 'http';
@@ -162,6 +163,7 @@ if (process.env.IS_CHILD_BOT === 'true') {
     console.error('[LAUNCHER] Store 2 fork error:', err);
   });
   child2.on('exit', (code, signal) => handleChildExit('Store 2', code, signal));
+  relayBookingOperations(child2, child1);
   const trustedRead = key => safeKeyMatch(key, process.env.BOT_API_KEY);
   const reads1 = startupReadGate(child1, trustedRead);
   const reads2 = startupReadGate(child2, trustedRead);
