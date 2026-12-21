@@ -1,4 +1,5 @@
-import { readStoreHealth } from './operationsSnapshot.js';
+import { connectBookingOperations, recentBookingOperations } from './bookingOperations.js';
+import { readStoreHealth, readProbeSummary } from './operationsSnapshot.js';
 import { getAdminPriceIssues, getPendingBoards, rescanPrices, withPriceLock } from './priceSync.js';
 import { confirmRetail, previewRetail, retailHistory, retailOwner } from './retailSync.js';
 import { supplierAlerts } from './supplierAutobuyCatalogService.js';
@@ -89,7 +90,7 @@ import {
   getActiveRefund, getDailyNetRevenue, getRefundHistory, getRefundSummary, getRevenueSummary, listRefunds,
   REFUND_REASONS, MAX_REFUND_FEE_PERCENT, RefundLedgerError,
 } from './refundLedgerService.js';
-import { listOpenRefundCases } from './refundCaseService.js';
+import { listOpenRefundCases, pendingRefundReview } from './refundCaseService.js';
 import { getRefundCase } from './geminiRefundService.js';
 import { buildRefundPayoutData } from './refundPresentation.js';
 import { listGeminiWarrantySurvey } from './geminiWarrantySurveyReport.js';
@@ -126,6 +127,7 @@ function getAdminWalletIdentity(userId) {
 }
 
 export function registerAdminRoutes(app) {
+  connectBookingOperations(db, config.guildId);
   function safeEqual(a, b) {
     const bufA = Buffer.from(String(a ?? ''), 'utf8');
     const bufB = Buffer.from(String(b ?? ''), 'utf8');
@@ -469,7 +471,9 @@ export function registerAdminRoutes(app) {
   // Open refund cases (no bank details) so staff can follow up from the website.
   app.get('/api/bot/admin/refund-cases', requireAdminRole, (req, res) => {
     try {
-      res.json({ ok: true, data: listOpenRefundCases(db) });
+      res.set('Cache-Control', 'private, no-store');
+      const data = listOpenRefundCases(db);
+      res.json({ ok: true, data, review: pendingRefundReview(db, config.guildId) });
     } catch (e) {
       console.error('[ADMIN]', e); res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });
     }
@@ -1113,7 +1117,9 @@ export function registerAdminRoutes(app) {
     try {
       const memUsage = process.memoryUsage();
       const dbSizeRow = db.prepare("SELECT page_count * page_size as size FROM pragma_page_count(), pragma_page_size()").get();
-      const stores = await readStoreHealth();
+      const [stores, probe] = await Promise.all([readStoreHealth(), readProbeSummary()]);
+      const booking = stores.find(row => row.store === 2);
+      if (booking?.ready && booking.booking) booking.schedule = recentBookingOperations();
       const prices = stores.find(entry => entry.store === 1)?.prices;
       if (prices?.skipped) prices.issues = getAdminPriceIssues(prices.checkedAt);
       if (prices) prices.boards = getPendingBoards(prices.checkedAt);
@@ -1124,6 +1130,7 @@ export function registerAdminRoutes(app) {
       
       return successResponse(res, {
         stores,
+        probe,
         retail: retailHistory(),
         uptime: process.uptime(),
         memory: {

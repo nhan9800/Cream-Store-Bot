@@ -179,6 +179,17 @@ export function discardRefundDraft(db, { id, customerId }) {
 }
 
 /** Open cases for the website: no bank details, only what staff need to follow up. */
+// The queue is read-only. A previous quote must never be reused for a new status transition.
+export function pendingRefundReview(db, guildId) {
+  return db.prepare(`SELECT o.order_code, o.product_name, o.status_changed_at,
+    CASE WHEN c.id IS NULL THEN 'MISSING' ELSE 'STALE' END AS reason
+    FROM orders o LEFT JOIN order_refund_cases c
+      ON c.order_code=o.order_code AND c.guild_id=o.guild_id
+    WHERE o.guild_id=? AND o.status='REFUND_PENDING'
+      AND (c.id IS NULL OR o.status_changed_at IS NULL OR c.pending_status_at <> o.status_changed_at)
+    ORDER BY o.status_changed_at, o.order_code`).all(guildId);
+}
+
 export function listOpenRefundCases(db, { guildId } = {}) {
   ensureRefundDrafts(db);
   const rows = db.prepare(`SELECT c.id, c.order_code, c.guild_id, c.customer_id, c.stage, c.kind, c.quote_json, c.quote_revision,

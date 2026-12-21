@@ -17,6 +17,22 @@ export function getPermissionSummary(client, guildId) {
 
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
 const flag = v => typeof v === 'boolean' ? v : null;
+// The independent launcher records the last public probe. Never trigger a fresh probe here.
+export async function readProbeSummary(request = fetch, env = process.env) {
+  try {
+    const { publicPort } = resolveLauncherPorts(env);
+    const response = await request('http://127.0.0.1:' + publicPort + '/api/health/monitor', {
+      signal: AbortSignal.timeout(1000), redirect: 'error',
+    });
+    if (response.status !== 200) return null;
+    const row = await response.json();
+    const checks = ['live','ready','catalog','store1','store2'];
+    if (!count(row.sampledAt) || typeof row.stale !== 'boolean' || !row.results) return null;
+    return { checkedAt:row.sampledAt, stale:row.stale, samples:count(row.samples24h),
+      gaps:count(row.gaps24h), failed:checks.filter(name => row.results[name] !== 'ok') };
+  } catch { return null; }
+}
+
 export async function readStoreHealth(request = fetch, env = process.env) {
   const { store1Port, store2Port } = resolveLauncherPorts(env);
   return Promise.all([store1Port, store2Port].map(async (port, index) => {
@@ -37,6 +53,7 @@ export async function readStoreHealth(request = fetch, env = process.env) {
         blocked: count(safety?.blockedRequests),
         booking: store === 2 && typeof data.bookingStore?.status === 'string' ? data.bookingStore.status === 'ready' : null,
         overdue: store === 1 ? count(data.supplierAutobuyOrders?.monitor?.overdue) : null,
+        reminderPaused: flag(safety?.reminderDmPaused),
         paused: flag(safety?.directMessagesPaused), quarantine: flag(safety?.applicationQuarantined),
         permissionBlocks: count(safety?.permissionBlocks), missing: count(data.permissionChecks?.missing),
         forumMissing: count(data.permissionChecks?.forumMissing),

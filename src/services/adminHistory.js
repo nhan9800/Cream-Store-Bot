@@ -24,6 +24,10 @@ function list(db, guild, query, tickets) {
     conditions.push(alias + '.status = @status');
     args.status = status;
   }
+  const processing = !tickets && status === 'PROCESSING';
+  if (processing && query.age === '7d') {
+    conditions.push("date(o.created_at, '+7 hours') <= date('now', '+7 hours', '-7 days')");
+  }
   const q = searchText(query.q);
   let priority = '';
   if (tickets && query.order !== undefined) {
@@ -55,10 +59,13 @@ function list(db, guild, query, tickets) {
     WHERE ${conditions.join(' AND ')}`;
   const fields = tickets ? 't.*' : `o.id, o.order_code, o.product_name, o.quantity, o.customer_id, o.note,
     o.status, o.payment_status, o.payment_provider, o.total_amount, o.amount_paid, o.created_at,
-    o.duration_months, o.duration_days, o.expiry_at, o.discord_product_url`;
+    o.duration_months, o.duration_days, o.expiry_at, o.discord_product_url, o.claimed_by_id,
+    CASE WHEN o.status='PROCESSING' THEN (
+      SELECT MAX(datetime(COALESCE(t.last_activity_at, t.created_at))) FROM tickets t WHERE ${linked}
+    ) END AS ticket_last_activity_at`;
   const sort = tickets
     ? "CASE WHEN t.status = 'OPEN' THEN 0 ELSE 1 END, COALESCE(t.last_activity_at, t.created_at) DESC, t.id DESC"
-    : 'o.created_at DESC, o.id DESC';
+    : processing ? 'datetime(o.created_at) ASC, o.id ASC' : 'o.created_at DESC, o.id DESC';
   const { total } = db.prepare('SELECT count(*) AS total ' + from).get(args);
   const data = db.prepare(`SELECT ${fields}, COALESCE(u.discord_username, u.display_name) AS customer_name,
     u.discord_avatar AS customer_avatar ${from} ORDER BY ${priority} ${sort} LIMIT @limit OFFSET @offset`)

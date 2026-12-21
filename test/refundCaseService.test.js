@@ -5,7 +5,7 @@ vi.mock('../src/utils/emojiHelper.js', () => ({
   withButtonEmoji: (button) => button,
 }));
 import {
-  confirmRefundDraft, normalizeHolderName, openStandardRefundCase, readRefundDraft, resolveRefundBank, saveRefundDraft,
+  pendingRefundReview, listOpenRefundCases, confirmRefundDraft, normalizeHolderName, openStandardRefundCase, readRefundDraft, resolveRefundBank, saveRefundDraft,
 } from '../src/services/refundCaseService.js';
 import { getRefundCase } from '../src/services/geminiRefundService.js';
 import { recordPaidOrderRefund } from '../src/services/paidOrderRefundService.js';
@@ -40,6 +40,21 @@ const draft = (row, extra = {}) => saveRefundDraft(db, { id: row.id, customerId:
   bankInput: 'Vietcombank', account: '0071 0001 23456', name: 'Nguyễn Văn Á', ...extra });
 
 describe('standard refund case', () => {
+  it('keeps missing and stale cases out of the pay queue and never returns their old quote', () => {
+    open();
+    expect(listOpenRefundCases(db, { guildId:'shop' })).toHaveLength(1);
+    expect(pendingRefundReview(db,'shop')).toEqual([]);
+    db.exec(`UPDATE orders SET status_changed_at='2026-12-18';
+      INSERT INTO orders(order_code,guild_id,status,status_changed_at) VALUES
+        ('CN_222222','shop','REFUND_PENDING',NULL),
+        ('CN_333333','other','REFUND_PENDING','2026-12-01'),
+        ('CN_444444','shop','REFUNDED','2026-12-01');`);
+    expect(listOpenRefundCases(db, { guildId:'shop' })).toHaveLength(0);
+    const rows = pendingRefundReview(db,'shop');
+    expect(rows.map(r=>[r.order_code,r.reason])).toEqual([['CN_222222','MISSING'],['CN_654321','STALE']]);
+    expect(Object.keys(rows[1]).sort()).toEqual(['order_code','product_name','reason','status_changed_at']);
+  });
+
   it('opens a case for any paid order, moving it to refund pending with the standard quote', () => {
     const row = open();
     expect(row.active).toBe(true);
