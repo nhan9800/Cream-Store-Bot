@@ -16,7 +16,7 @@ it.runIf(process.platform === 'linux')('drains both child processes and serves m
     fs.mkdirSync(path.join(dir, 'src/services'));
     fs.mkdirSync(path.join(dir, 'src/database'));
     fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
-    for (const file of ['index', ...['ports', 'processLock', 'launcherConnection', 'launcherMonitor', 'storeHealth',
+    for (const file of ['index', 'services/bookingOperations', ...['ports', 'processLock', 'launcherConnection', 'launcherMonitor', 'storeHealth',
       'launcherResponse', 'oauthCallbackRouting', 'bookingPayos', 'startupCache', 'locale'].map(n => 'utils/' + n)]) {
       fs.copyFileSync('src/' + file + '.js', path.join(dir, 'src', file + '.js'));
     }
