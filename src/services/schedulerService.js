@@ -1,6 +1,8 @@
 import { runDeepNotifications, runSubscriptionNotifications } from './deepNotificationService.js';
 import { backupDatabase, latestTelegramSentAt, readLatestBackupStatus } from './backupService.js';
 import { BACKUP_CHECK_INTERVAL_MS, STARTUP_BACKUP_DELAY_MS, scheduledBackupReason } from './backupStartupPolicy.js';
+import { db } from '../database/db.js';
+import { startDailyCenter, stopDailyCenter } from './dailyOperations.js';
 import { config } from '../config.js';
 import { startFeedbackTicketAutoClose, stopFeedbackTicketAutoClose } from './feedbackTicketAutoCloseService.js';
 import { runAutoVinhDanh } from './vinhDanhService.js';
@@ -240,6 +242,10 @@ export function startScheduler(client) {
   // Backup checks have their own due-time and retry policy. A restart must not
   // consume another recovery slot or trigger an unscheduled upload.
   schedulerHandle = setTimeout(runSchedulerLoop, 5000);
+  if (config.guildId === STORE_ONE_GUILD_ID && process.env.ENV_FILE === '.env') {
+    try { startDailyCenter(db, client); }
+    catch { console.warn('[DAILY-OPS] START_FAILED'); }
+  }
 
   async function runCustomerRoleLoop() {
     if (!customerRoleHandle) return;
@@ -270,6 +276,7 @@ export function startScheduler(client) {
 }
 
 export function stopScheduler() {
+  stopDailyCenter();
   stopFeedbackTicketAutoClose();
   if (customerRoleHandle) clearTimeout(customerRoleHandle);
   customerRoleHandle = null;
