@@ -68,6 +68,14 @@ describe('system administration permissions', () => {
   it('also gates case-insensitive Express paths and trailing slashes', async () => {
     expect((await call('/DATA/BACKUP/')).status).toBe(403);
   });
+  it('reserves the daily operations report for the actual admin without removing staff health access', async () => {
+    const staff = await call('/system-health');
+    expect(staff.status).toBe(200);
+    expect((await staff.json()).data).not.toHaveProperty('dailyOps');
+    const admin = await call('/system-health', 'GET', undefined, 'admin');
+    expect(admin.headers.get('cache-control')).toContain('no-store');
+    expect((await admin.json()).data).toHaveProperty('dailyOps', null);
+  });
   it('keeps Staff order and music reads available', async () => {
     expect((await call('/orders')).status).toBe(200);
     expect((await call('/music')).status).toBe(200);

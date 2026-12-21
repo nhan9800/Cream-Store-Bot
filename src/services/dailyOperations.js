@@ -1,0 +1,140 @@
+import { ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, MessageFlags } from 'discord.js';
+import { STORE_ONE_GUILD_ID as STORE } from '../utils/locale.js';
+import { createEmojiResolver } from '../utils/emojiHelper.js';
+import { withUniqueCustomEmoji } from '../utils/uniqueCustomEmoji.js';
+import { getGuildConfig } from './guildConfigService.js';
+import { STORE_ONE_REMINDER_CHANNEL_ID } from './reminderRoutingService.js';
+import { restrictedToManagers } from './supplierAutobuyAlertService.js';
+import { getSupplierCatalogHealth } from './supplierAutobuyCatalogService.js';
+
+const dayMs = 86400000;
+const vnDate = ms => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+const dueToday = ms => Date.parse(vnDate(ms) + 'T08:00:00+07:00');
+const providers = ['cdkvietnam', 'dopermind'];
+const names = ['CDK Vietnam', 'Dopermind'];
+
+function sourceSnapshot(provider, read, now) {
+  const missing = status => ({ provider, status });
+  try {
+    const p = read(provider);
+    if (p?.enabled === false) return missing('DISABLED');
+    if (!p?.enabled || p.status !== 'READY') return missing('UNAVAILABLE');
+    const age = now - Date.parse(p.checkedAt);
+    if (!Number.isFinite(age) || age < 0 || age > 3600000) return missing('STALE');
+    const counts = { stockouts: p.outOfStockCount, blocked: p.blockedReasons?.NO_PROFITABLE_PRICE ?? 0,
+      changes: p.changedCostCount, available: p.availableCount };
+    if (Object.values(counts).some(n => !Number.isSafeInteger(n) || n < 0)) return missing('UNAVAILABLE');
+    return { provider, status: 'READY', ...counts, expiring: p.pricingStatus === 'EXPIRING' };
+  } catch { return missing('UNAVAILABLE'); }
+}
+
+// Match adminHistory's Vietnam calendar filter across the whole guild, not the visible page.
+// Only aggregate counters are stored. Never enumerate buyers, order codes or supplier secrets.
+export function dailySnapshot(db, now, read = getSupplierCatalogHealth) {
+  const queue = db.prepare(`SELECT
+    COUNT(CASE WHEN status='PROCESSING' THEN 1 END) processing,
+    COUNT(CASE WHEN status='PROCESSING' AND date(created_at,'+7 hours')<=date(?,'-7 days') THEN 1 END) aged,
+    MIN(CASE WHEN status='PROCESSING' THEN date(created_at,'+7 hours') END) oldest,
+    COUNT(CASE WHEN status='REFUND_PENDING' THEN 1 END) refunds
+    FROM orders WHERE guild_id=? AND status IN ('PROCESSING','REFUND_PENDING')`).get(vnDate(now), STORE);
+  return { at: now, ...queue, sources: providers.map(p => sourceSnapshot(p, read, now)) };
+}
+
+export function dailyMessage(report) {
+  const E = createEmojiResolver(STORE);
+  const display = content => new TextDisplayBuilder().setContent(content);
+  const date = value => value.split('-').reverse().join('/');
+  const label = { DISABLED: 'Đã tắt', STALE: 'Dữ liệu cũ, cần kiểm tra lại', UNAVAILABLE: 'Chưa đọc được nguồn' };
+  const lines = report.sources.map((s,i) => {
+    const title = E(i ? 'icon_cart' : 'order_product') + ' **' + names[i] + '**';
+    if (s.status !== 'READY') return title + ' · ' + label[s.status];
+    return title + (s.available ? '' : ' · **Không còn gói bán được**') + (s.expiring ? ' · Sắp hết hạn giá tham chiếu' : '')
+      + '\n' + s.stockouts + ' hết hàng · ' + s.blocked + ' chặn bán lỗ · ' + s.changes + ' đổi giá nhập trong 1 giờ';
+  });
+  const alert = report.aged || report.refunds || report.sources.some(s =>
+    s.status !== 'READY' || !s.available || s.stockouts || s.blocked || s.changes || s.expiring);
+  const card = new ContainerBuilder().setAccentColor(alert ? 0xf2ae55 : 0x48cba1)
+    .addTextDisplayComponents(display('## ' + E('icon_chart') + ' Vận hành Cenar · ' + date(vnDate(report.at))),
+      display(E('panel_order') + ' **' + report.processing + ' đơn đang xử lý** · ' + report.aged + ' đơn từ 7 ngày'
+        + (report.oldest ? '\nĐơn cũ nhất tạo ngày ' + date(report.oldest) : '')
+        + '\n' + E('icon_wallet') + ' **' + report.refunds + ' đơn chờ hoàn**'))
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
+    .addTextDisplayComponents(display(lines.join('\n\n')),
+      display('[Xem cảnh báo và xử lý đơn](https://cenarstore.xyz/admin/operations) · <t:' + Math.floor(report.at/1000) + ':t>'));
+  return withUniqueCustomEmoji({ components: [card], flags: MessageFlags.IsComponentsV2,
+    allowedMentions: { parse: [], users: [], roles: [], repliedUser: false } }, { guildId: STORE, seed: vnDate(report.at) });
+}
+
+let active;
+export function readDailyCenter(guildId) {
+  if (guildId !== STORE || !active) return null;
+  try { return active.view(); } catch { return null; }
+}
+
+// One writer per date. A crash/timeout after the claim needs manual review, never a blind resend.
+export function dailyRunner({ db, client, now = Date.now, read = getSupplierCatalogHealth,
+  settings = getGuildConfig, warn = console.warn }) {
+  let route = 'STARTING', busy = false, retryAt = 0;
+  const last = db.prepare('SELECT day,state,summary FROM admin_daily_ops ORDER BY day DESC LIMIT 7');
+  const find = db.prepare('SELECT state FROM admin_daily_ops WHERE day=?');
+  const reserve = db.prepare("INSERT OR IGNORE INTO admin_daily_ops(day,state,summary) VALUES(?,'PENDING',?)");
+  const mark = db.prepare('UPDATE admin_daily_ops SET state=? WHERE day=?');
+  const view = () => {
+    const time = now(), day = vnDate(time);
+    const history = last.all().map(r => ({ day:r.day, state:r.state, ...JSON.parse(r.summary) }));
+    const today = history.find(h => h.day === day);
+    return { current: dailySnapshot(db, time, read), route, history,
+      nextAt: dueToday(time) + (today ? dayMs : 0) };
+  };
+  async function tick() {
+    if (busy || now() < retryAt) return;
+    busy = true;
+    try {
+      const time = now(), day = vnDate(time);
+      if (find.get(day)) { route = 'RECORDED'; retryAt = dueToday(time + dayMs); return; }
+      const due = dueToday(time);
+      const guild = client.guilds.cache.get(STORE);
+      const channel = await guild?.channels.fetch(STORE_ONE_REMINDER_CHANNEL_ID, { force:true });
+      if (!channel || channel.id !== STORE_ONE_REMINDER_CHANNEL_ID ||
+          !restrictedToManagers(channel, guild, settings(STORE)?.manager_role_id, client.user.id)) {
+        route = 'NO_PRIVATE_CHANNEL';
+        retryAt = time < due ? Math.min(time + 300000, due) : time + 300000;
+        return;
+      }
+      route = 'READY';
+      if (time < due) { retryAt = Math.min(time + 3600000, due); return; }
+      if (day !== vnDate(now())) return;
+      const report = dailySnapshot(db, time, read);
+      const card = dailyMessage(report);
+      if (!reserve.run(day, JSON.stringify(report)).changes) return;
+      try {
+        const sent = await channel.send({ ...card, flags: card.flags | MessageFlags.SuppressNotifications,
+          nonce: 'ops-' + day, enforceNonce: true });
+        mark.run(sent?.id ? 'SENT' : 'CHECK', day);
+      } catch {
+        mark.run('CHECK', day);
+        warn('[DAILY-OPS] VERIFY_DISCORD');
+      }
+      db.prepare('DELETE FROM admin_daily_ops WHERE day < ?').run(vnDate(time - 6 * dayMs));
+    } catch {
+      route = 'UNAVAILABLE';
+      retryAt = now() + 300000;
+      warn('[DAILY-OPS] CHECK_REQUIRED');
+    } finally { busy = false; }
+  }
+  return { view, tick };
+}
+
+export function startDailyCenter(db, client) {
+  if (active) return;
+  const runner = dailyRunner({ db, client });
+  const timer = setInterval(runner.tick, 60000);
+  timer.unref();
+  active = { ...runner, timer };
+  // The first interval also lets supplier probes and emoji setup finish on a cold boot.
+}
+
+export function stopDailyCenter() {
+  if (active) clearInterval(active.timer);
+  active = undefined;
+}

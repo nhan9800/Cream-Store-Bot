@@ -1,3 +1,4 @@
+import { readDailyCenter } from './dailyOperations.js';
 import { connectBookingOperations, recentBookingOperations } from './bookingOperations.js';
 import { readStoreHealth, readProbeSummary } from './operationsSnapshot.js';
 import { getAdminPriceIssues, getPendingBoards, rescanPrices, withPriceLock } from './priceSync.js';
@@ -1131,6 +1132,7 @@ export function registerAdminRoutes(app) {
       return successResponse(res, {
         stores,
         probe,
+        dailyOps: req.adminRole === 'admin' ? readDailyCenter(config.guildId) : undefined,
         retail: retailHistory(),
         uptime: process.uptime(),
         memory: {
