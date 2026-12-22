@@ -23,7 +23,7 @@ import { getNitroTrialEligibility, isNitroTrialProduct } from '../constants/nitr
 import { API_CREDIT_DURATION, isApiCreditProduct } from '../config/apiCreditCatalog.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
 import { YOUTUBE_TIERS, YOUTUBE_FAMILY_NOTE, youtubeTier } from '../config/youtubePremiumPlans.js';
-import { GEMINI_PRO_ANTIGRAVITY_KEYS } from '../config/geminiProAntigravity202611.js';
+import { GEMINI_PRO_ANTIGRAVITY_KEYS, isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
 import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
 import { listForumPosts, upsertForumPost } from './forumPublicationService.js';
@@ -442,9 +442,34 @@ function buildNitroDecorPanel(E, group, items) {
   };
 }
 
+function buildPausedGeminiPanel(E, products, international) {
+  const title = '## ' + E('brand_gemini') + ' Gemini Pro · 5 TB Google One';
+  const status = international
+    ? '**New orders paused**\nWe will announce new prices when sales resume.'
+    : '**Tạm ngưng nhận đơn mới**\nShop đang kiểm tra lại nguồn cung. Cenar sẽ thông báo giá mới khi mở bán trở lại.';
+  const support = international
+    ? '**Already purchased?** Please send your order number in a private ticket for warranty support.'
+    : '**Đã mua trước đó?** Shop vẫn tiếp nhận bảo hành. Bạn gửi mã đơn trong ticket riêng để được hỗ trợ.';
+  const panel = new ContainerBuilder().setAccentColor(0x4285F4)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(title + '\n' + E('cenar_ui27_pause') + ' ' + status))
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(E('cenar_ui27_shield') + ' ' + support));
+  const buttons = new ActionRowBuilder();
+  for (const item of [...products].sort((a, b) => a.duration_months - b.duration_months)) {
+    const label = international ? ' months · Paused' : ' tháng · Tạm ngưng bán';
+    const button = new ButtonBuilder().setCustomId('product:paused:' + item.id)
+      .setStyle(ButtonStyle.Secondary).setLabel(item.duration_months + label).setDisabled(true);
+    buttons.addComponents(setButtonEmoji(button, E, Number(item.duration_months) === 3 ? 'cenar_ui27_lock' : 'cenar_ui27_stop'));
+  }
+  return { flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] }, components: [panel, buttons] };
+}
+
 export function buildPriceGroupPayload(guildId, group, products) {
   const E = createPriceBoardEmojiResolver(guildId);
   const international = isInternationalGuild(guildId);
+  if (group.key === 'gemini' && products.length && products.every(isGeminiSalePaused)) {
+    return buildPausedGeminiPanel(E, products, international);
+  }
   if (international) group = translateCatalogGroup(group);
   if (guildId === STORE_FORUMS.guildId && group.key === 'decor_nitro'
     && products.every(item => Number(item.original_price) > 0 && Number(item.price) > 0)) {

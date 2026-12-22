@@ -1,3 +1,4 @@
+import { isGeminiSalePaused, GEMINI_PAUSE_NOTICE } from '../config/geminiProAntigravity202611.js';
 // ═══════════════════════════════════════════════════════════════════
 // productHandlers.js — Nhóm xử lý Sản phẩm: chọn/mua/sửa/thêm/sale (tách từ interactionCreate.js).
 // Nằm CÙNG thư mục src/events/ để mọi đường dẫn '../services', '../utils', '../database' giữ nguyên.
@@ -88,6 +89,7 @@ export async function handleProductSelect(interaction) {
     }
   }
 
+  if (isGeminiSalePaused(product)) return safeReply(interaction, { content: GEMINI_PAUSE_NOTICE, flags: 64 });
   const flag = getCustomerFlag(interaction.guildId, interaction.user.id);
   if (product.is_active !== 1) {
     await safeReply(interaction, { content: 'Gói này đã ngừng bán. Vui lòng chọn từ bảng giá mới.', flags: 64 });
@@ -174,6 +176,7 @@ export async function handleClaudeTermsButton(interaction, productId) {
 export async function handleProductPurchaseFlow(interaction, productId, expectedPrice) {
   const E = createEmojiResolver(interaction.guildId);
   const product = getProductById(Number(productId));
+  if (isGeminiSalePaused(product)) return safeReply(interaction, { content: GEMINI_PAUSE_NOTICE, flags: 64 });
   if (!product || product.is_active !== 1) {
     await safeReply(interaction, { content: `${E('status_cross')} Sản phẩm không còn tồn tại.`, ephemeral: true });
     return;

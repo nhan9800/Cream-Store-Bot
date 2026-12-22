@@ -1,3 +1,4 @@
+import { isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
 import { db, nowIso } from '../database/db.js';
 import {
   ActionRowBuilder,
@@ -96,7 +97,7 @@ function accentForCategory(category) {
 
 function shopProducts(guildId, category) {
   let products = [];
-  const activeProducts = getActiveProducts(guildId);
+  const activeProducts = getActiveProducts(guildId).filter(p => !isGeminiSalePaused(p));
   const catLower = (category || '').toLowerCase();
 
   if (catLower === 'nitro') {

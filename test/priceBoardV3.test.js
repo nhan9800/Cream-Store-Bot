@@ -247,6 +247,10 @@ describe('Cenar price board V3', () => {
 
     for (const payload of payloads.slice(1)) {
       const row = payload.components.at(-1).toJSON();
+      if (row.components[0].custom_id?.startsWith('product:paused:')) {
+        expect(row.components.every(button => button.disabled && liveInventory.has(button.emoji?.id))).toBe(true);
+        continue;
+      }
       expect(row.components[0].type).toBe(3);
       expect(row.components[0].options.length).toBeGreaterThan(0);
       expect(row.components[0].options.every((option) => option.emoji?.id)).toBe(true);
@@ -468,7 +472,7 @@ describe('Cenar price board V3', () => {
     expect(() => buildAiCreativePricingAnnouncement(GUILD_ID, products)).toThrow('Thiếu sản phẩm đang mở bán');
   });
 
-  it('lists only the full-warranty Gemini Pro Antigravity plans', () => {
+  it('preserves Gemini terms for existing orders and disables both sales buttons', () => {
     const products = getActiveProducts(GUILD_ID);
     const claudePro = products.find((product) => (
       product.product_key === AI_CREATIVE_PRICING_UPDATE.productKeys.claudePro
@@ -484,12 +488,18 @@ describe('Cenar price board V3', () => {
 
     const payloadJson = buildPriceBoardPayloads(GUILD_ID, {}, products).map(serialize).join('\n');
     expect(payloadJson).toContain('530.000');
-    expect(payloadJson).toContain('150.000');
-    expect(payloadJson).toContain('280.000');
-    const board = buildPriceBoardPayloads(GUILD_ID, {}, geminiProducts).map(serialize).join('');
-    expect(board).not.toContain('190.000');
-    expect(board.match(/Không cần tham gia nhóm Google Family/g)).toHaveLength(1);
-    expect(board.match(/5 TB lưu trữ Google One/g)).toHaveLength(2);
+    const panels = buildPriceBoardPayloads(GUILD_ID, {}, geminiProducts);
+    const board = serialize(panels.at(-1));
+    expect(board).not.toMatch(/150\.000|280\.000|product:select/);
+    expect(board).toContain('Tạm ngưng nhận đơn mới');
+    const buttons = panels.at(-1).components.at(-1).toJSON().components;
+    expect(buttons).toHaveLength(2);
+    for (const product of geminiProducts) {
+      expect(buttons).toContainEqual(expect.objectContaining({
+        custom_id: 'product:paused:' + product.id, disabled: true,
+        label: product.duration_months + ' tháng · Tạm ngưng bán',
+      }));
+    }
     expect(payloadJson).not.toContain('69.000');
     expect(payloadJson).not.toContain('Bảo hành 4 tháng đầu');
 
@@ -500,6 +510,10 @@ describe('Cenar price board V3', () => {
     const payloads = buildPriceBoardPayloads(GUILD_ID, {}, getActiveProducts(GUILD_ID));
     for (const payload of payloads.slice(1)) {
       const container = payload.components[0].toJSON();
+      if (container.components[0].content.includes('Tạm ngưng nhận đơn mới')) {
+        expect(container.components[0].content).toContain('Gemini Pro');
+        continue;
+      }
       const productBlocks = container.components
         .filter((component) => component.type === 10 && component.content.startsWith('### '));
 

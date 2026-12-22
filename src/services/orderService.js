@@ -1,3 +1,4 @@
+import { isPausedOrder, GEMINI_PAUSE_NOTICE } from '../config/geminiProAntigravity202611.js';
 import { hasSupplierPayment } from './supplierPaymentEvidence.js';
 import { db, nowIso } from '../database/db.js';
 import { addHours } from '../utils/time.js';
@@ -153,6 +154,9 @@ export function createOrder({ guildId, ticketId, ticketChannelId, customerId, pr
   const linked = linkedProductId
     ? db.prepare('SELECT product_key, service_type FROM product_catalog WHERE id = ?').get(linkedProductId)
     : null;
+  if (isPausedOrder(linked, productName)) {
+    throw new OrderPaymentError('PRODUCT_PAUSED', GEMINI_PAUSE_NOTICE);
+  }
   if (linked && isNitroRenewalProduct(linked) && !hasPriorNitroPurchase(db, customerId)) {
     throw new OrderPaymentError('NOT_ELIGIBLE', NITRO_RENEWAL_NOT_ELIGIBLE);
   }

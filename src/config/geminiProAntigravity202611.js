@@ -46,5 +46,28 @@ export const GEMINI_PRO_ANTIGRAVITY_PRODUCTS = Object.freeze(
   GEMINI_PRO_ANTIGRAVITY_PLANS.map(({ descriptionEn: _en, ...row }) => Object.freeze(row)),
 );
 
+// Sales only. Keep the catalog rows intact for warranties and existing orders.
+export const GEMINI_SALES_PAUSED = true;
+export const GEMINI_PAUSE_NOTICE = 'Gemini Pro đang tạm ngưng bán đến khi có thông báo giá mới. Đơn đã mua vẫn được hỗ trợ bảo hành trong ticket.';
+
+export function isGeminiSalePaused(product) {
+  return GEMINI_SALES_PAUSED && GEMINI_PRO_ANTIGRAVITY_KEYS.includes(product?.product_key);
+}
+
+export function isPausedOrder(linked, productName) {
+  if (linked?.product_key) return isGeminiSalePaused(linked);
+  // Staff can also enter a free-form order without selecting a catalog row.
+  const name = String(productName ?? '').replace(/<a?:\w+:\d+>/g, '').trim();
+  return GEMINI_SALES_PAUSED && /^gemini(?:\b|[36](?:m|th|t)\b)/i.test(name);
+}
+
+export function publicSaleProduct(product) {
+  if (!isGeminiSalePaused(product)) return product;
+  return {
+    ...product, sale_paused: true, is_active: 0, is_featured: 0,
+    price: 0, original_price: 0, stock_count: 0, description: GEMINI_PAUSE_NOTICE,
+  };
+}
+
 const EN_BY_DESCRIPTION = new Map(GEMINI_PRO_ANTIGRAVITY_PLANS.map((p) => [p.description, p.descriptionEn]));
 export const translateGeminiAntigravityDescription = (value) => EN_BY_DESCRIPTION.get(value) ?? null;

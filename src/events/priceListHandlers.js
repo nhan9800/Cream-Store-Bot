@@ -1,3 +1,4 @@
+import { isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
 // ═══════════════════════════════════════════════════════════════════
 // priceListHandlers.js — Nhóm xử lý Bảng giá + Admin bảng giá (tách từ interactionCreate.js).
 // Nằm CÙNG thư mục src/events/ để mọi đường dẫn '../services', '../utils', '../database' giữ nguyên.
@@ -35,7 +36,7 @@ export async function handlePriceListSelect(interaction) {
   const E = createEmojiResolver(interaction.guildId);
   const category = interaction.values[0];
   const products = getActiveProducts(interaction.guildId).filter(
-    p => p.service_type && p.service_type.toLowerCase() === category.toLowerCase()
+    p => !isGeminiSalePaused(p) && p.service_type && p.service_type.toLowerCase() === category.toLowerCase()
   );
   const guildConfig = getGuildConfig(interaction.guildId);
 

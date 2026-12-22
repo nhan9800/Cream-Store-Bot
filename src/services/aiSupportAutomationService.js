@@ -1,3 +1,4 @@
+import { isGeminiSalePaused, GEMINI_PAUSE_NOTICE } from '../config/geminiProAntigravity202611.js';
 import { aiProductDuration, aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import {
   ActionRowBuilder,
@@ -361,6 +362,7 @@ export async function triageWarrantyMessage(message, ticket) {
 
 function resolveOrderProduct(guildId, productId) {
   const product = getProductById(Number(productId));
+  if (isGeminiSalePaused(product)) throw new Error(GEMINI_PAUSE_NOTICE);
   if (!product || Number(product.is_active) !== 1) throw new Error('Sản phẩm này hiện không còn mở bán.');
   if (!['WEB', String(guildId)].includes(String(product.guild_id))) throw new Error('Sản phẩm không thuộc cửa hàng này.');
   if (!Number.isFinite(Number(product.price)) || Number(product.price) <= 0) {

@@ -1,3 +1,4 @@
+import { GEMINI_SALES_PAUSED, isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
 import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS } from '../config/youtubePremiumPlans.js';
 import {
@@ -87,7 +88,9 @@ function buildOfficialCtvPricePanel(guildId) {
     officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.boost),
     '',
     `## ${E('brand_gemini')} Gemini Pro · Chính chủ`,
-    officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.gemini),
+    GEMINI_SALES_PAUSED
+      ? '- **Tạm ngưng bán gói 3 và 6 tháng** · Chờ thông báo giá mới. Đơn cũ vẫn được hỗ trợ trong ticket.'
+      : officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.gemini),
   ].join('\n')));
 
   const youtube = new ContainerBuilder().setAccentColor(accentFor('danger'));
@@ -153,7 +156,7 @@ export function buildCtvPricePages(guildId) {
   }
   const E = createEmojiResolver(guildId);
   const international = isInternationalGuild(guildId);
-  const products = getActiveProducts(guildId);
+  const products = getActiveProducts(guildId).filter(p => !isGeminiSalePaused(p));
   const lines = products.length
     ? products.map((product) => {
         const retail = Number(product.price || 0);
