@@ -191,8 +191,8 @@ describe('Partner and CTV system', () => {
       expect(text).toContain('795.000 VND');
       expect(text).toContain('Chính chủ, kích hoạt một lần');
       expect(text).toContain('Boost Server 3 Tháng');
-      expect(text).toContain('Gemini Pro Antigravity 3 Tháng + 5 TB Google One · Full bảo hành');
-      expect(text).toContain('Gemini Pro Antigravity 6 Tháng + 5 TB Google One · Full bảo hành');
+      expect(text).toContain('Tạm ngưng bán gói 3 và 6 tháng');
+      expect(text).not.toContain('Gemini Pro Antigravity');
       expect(text).not.toMatch(/Gemini Pro.*(24 Tháng|12 Tháng|18 Tháng|CDK)/);
       expect(text).toContain('YouTube Premium · Hai mức hỗ trợ');
       expect(text).toContain('hỗ trợ thêm lại trong ngày');

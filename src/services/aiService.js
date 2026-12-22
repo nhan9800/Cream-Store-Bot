@@ -1,3 +1,4 @@
+import { isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
 import { aiProductDuration, aiProductPrice } from '../utils/aiProductFacts.js';
 import { PermissionFlagsBits } from 'discord.js';
 import { GoogleGenAI } from '@google/genai';
@@ -130,7 +131,7 @@ export function buildDeterministicFallback(message, isTicket, contextMessages = 
       ? resolution.products
       : (intent === 'PRODUCT_ADVICE' && !resolution.hasProductSignal && (resolution.requestedBudget || browsingCatalog)
         ? getActiveProducts(message.guildId).filter((product) => {
-          if (Number(product.is_featured) !== 1) return false;
+          if (isGeminiSalePaused(product) || Number(product.is_featured) !== 1) return false;
           if (!resolution.requestedBudget) return true;
           const { amount, inclusive, scope } = resolution.requestedBudget;
           const total = Number(product.price) * (scope === 'UNIT' ? 1 : resolution.quantity);

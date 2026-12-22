@@ -70,7 +70,7 @@ describe('Gemini Pro Antigravity plans (2026-11-27)', () => {
   const RETIRED_GEMINI_KEYS = [GEMINI_PRO_CDK_KEY, 'gemini-pro-antigravity-24-months',
     'gemini-pro-google-one-5tb-12-months-full-warranty'];
 
-  it('sells only the owner-set 3-month 150k and 6-month 280k full-warranty plans', () => {
+  it('preserves the owner-set 3-month 150k and 6-month 280k full-warranty plans', () => {
     const gemini = getActiveProducts(GUILD_ID).filter((p) => /gemini/i.test(p.name));
     expect(gemini.map(({ product_key, price, duration_months, warranty_policy }) => ({ product_key, price, duration_months, warranty_policy })))
       .toEqual([
@@ -87,7 +87,8 @@ describe('Gemini Pro Antigravity plans (2026-11-27)', () => {
       expect(product.name).toContain('+ 5 TB Google One');
       expect(product.description).toContain('5 TB lưu trữ Google One');
       expect(product.description).toContain('tuân theo Google');
-      expect(knowledge).toContain(product.description);
+      expect(knowledge).not.toContain(product.description);
+      expect(knowledge).toContain('Gemini Pro đang tạm ngưng bán');
       expect(extractRequestedDuration(product.name)).toEqual({ days: null, months: product.duration_months });
     }
     expect(AUTOMATIC_MARKETING_PAUSED).toBe(true);
@@ -122,18 +123,17 @@ describe('Gemini Pro Antigravity plans (2026-11-27)', () => {
     } finally { database.close(); }
   });
 
-  it('renders both plans with full warranty and their terms in both locales within Discord limits', () => {
+  it('shows disabled Gemini buttons and warranty support in both locales within Discord limits', () => {
     const products = getActiveProducts(GUILD_ID);
     for (const guildId of [GUILD_ID, '1070676180103086132']) {
       const payloads = buildPriceBoardPayloads(guildId, {}, products);
       const components = payloads.flatMap(collectComponents);
-      for (const [months, price] of [[3, /150[.,]000/], [6, /280[.,]000/]]) {
-        const block = components.find(c => c.type === 10 && c.content.startsWith('### ') && c.content.includes(`Gemini Pro ${months}`));
-        expect(block.content).toMatch(price);
-        expect(block.content).toMatch(/Full trong suốt thời gian sử dụng|Full coverage for the entire service period/);
-        expect(block.content).toMatch(/model mới trong Antigravity|latest models in Antigravity/);
-        expect(block.content).toMatch(/5 TB/);
-      }
+      const buttons = components.filter(c => c.custom_id?.startsWith('product:paused:'));
+      expect(buttons).toHaveLength(2);
+      expect(buttons.every(c => c.disabled && c.type === 2)).toBe(true);
+      const gemini = components.find(c => c.content?.includes('Gemini Pro · 5 TB'));
+      expect(gemini.content).toMatch(/Tạm ngưng nhận đơn mới|New orders paused/);
+      expect(components.some(c => /tiếp nhận bảo hành|warranty support/.test(c.content))).toBe(true);
       expect(components.some(c => c.type === 10 && /CDK|190[.,]000|2 Năm|12 Tháng (Full BH)/.test(c.content) && /Gemini/.test(c.content))).toBe(false);
       for (const payload of payloads) {
         const panel = collectComponents(payload);

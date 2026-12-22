@@ -92,7 +92,8 @@ export function owned(thread, message, botId, name) {
     && thread.ownerId === botId && !thread.locked && message?.id === thread.id
     && message.author?.id === botId && !message.content && !message.attachments?.size
     && !message.embeds?.length && message.flags?.has(MessageFlags.IsComponentsV2)
-    && message.components.some(row => row.components?.some(item => item.customId === 'product:select'));
+    && message.components.some(row => row.components?.some(item => item.customId === 'product:select'
+      || (item.disabled === true && /^product:paused:\d+$/.test(item.customId))));
 }
 
 const starter = thread => thread.messages.fetch({ message: thread.id, force: true });

@@ -1,3 +1,4 @@
+import { isGeminiSalePaused, GEMINI_PAUSE_NOTICE, publicSaleProduct } from '../config/geminiProAntigravity202611.js';
 import { getMarketingPauseStatus } from './marketingPauseService.js';
 import { startHostingDiskMonitor } from './hostingDiskMonitor.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
@@ -481,7 +482,7 @@ export const PUBLIC_PRODUCT_COLUMNS = `
 
 function listPublicProducts() {
     const products = readWebCatalog(db, PUBLIC_PRODUCT_COLUMNS);
-    const publishedProducts = getPriceBoardProducts(products);
+    const publishedProducts = getPriceBoardProducts(products).map(publicSaleProduct);
     return isInternationalGuild(config.guildId) ? publishedProducts.map(internationalizeProduct) : publishedProducts;
 }
 
@@ -1677,6 +1678,9 @@ export function registerBotApiRoutes(app) {
                     WHERE id = ? AND is_active = 1
                     LIMIT 1
                 `).get(requestedProductId);
+            }
+            if (isGeminiSalePaused(catalogProduct)) {
+                return res.status(409).json({ ok: false, code: 'PRODUCT_PAUSED', error: GEMINI_PAUSE_NOTICE });
             }
             let unitPrice = Number(catalogProduct?.price);
             if (!catalogProduct || !Number.isFinite(unitPrice) || unitPrice <= 0) {

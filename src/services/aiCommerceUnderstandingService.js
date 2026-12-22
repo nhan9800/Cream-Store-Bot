@@ -1,3 +1,4 @@
+import { isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
 import { youtubeTier } from '../config/youtubePremiumPlans.js';
 import { getActiveProducts } from './productCatalogService.js';
 import { isApiCreditProduct } from '../config/apiCreditCatalog.js';
@@ -326,5 +327,5 @@ export function rankCatalogProducts(products, { content, contextMessages = [], l
 }
 
 export function resolveCatalogProductsForRequest(guildId, input) {
-  return rankCatalogProducts(getActiveProducts(guildId), input);
+  return rankCatalogProducts(getActiveProducts(guildId).filter(p => !isGeminiSalePaused(p)), input);
 }

@@ -1,3 +1,4 @@
+import { isGeminiSalePaused, GEMINI_PAUSE_NOTICE } from '../config/geminiProAntigravity202611.js';
 import { readWebCatalog } from './webCatalog.js';
 import { db, nowIso } from '../database/db.js';
 import { resolveProductEmoji } from './emojiService.js';
@@ -164,7 +165,9 @@ export function generateProductKnowledgeText(guildId) {
   if (!products.length) return '';
 
   const lines = ['=== DANH SÁCH SẢN PHẨM HIỆN TẠI ==='];
+  if (products.some(isGeminiSalePaused)) lines.push(GEMINI_PAUSE_NOTICE);
   for (const p of products) {
+    if (isGeminiSalePaused(p)) continue;
     const priceText = p.price > 0 ? `${Number(p.price).toLocaleString('vi-VN')} VND` : 'Liên hệ';
     const durationText = aiProductDuration(p);
     const emoji = resolveProductEmoji(guildId, p.emoji);
