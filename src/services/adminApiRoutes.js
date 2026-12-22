@@ -1,3 +1,4 @@
+import { followUpView, saveFollowUp } from './followUp.js';
 import { readDailyCenter } from './dailyOperations.js';
 import { connectBookingOperations, recentBookingOperations } from './bookingOperations.js';
 import { readStoreHealth, readProbeSummary } from './operationsSnapshot.js';
@@ -178,6 +179,25 @@ export function registerAdminRoutes(app) {
     };
     next();
   }
+
+  app.get('/api/bot/admin/follow-up', requireAdminRole, (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      return res.json({ok:true,data:followUpView(db,config.guildId,req.user)});
+    } catch {
+      return errorResponse(res,500,'Chưa đọc được danh sách cần xử lý.');
+    }
+  });
+  app.put('/api/bot/admin/follow-up', requireAdminRole, (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      const result=saveFollowUp(db,config.guildId,req.user,req.body);
+      if (result.error) return errorResponse(res,result.status,result.error);
+      return res.json({ok:true,data:result});
+    } catch {
+      return errorResponse(res,500,'Chưa lưu được phân công. Tải lại để kiểm tra.');
+    }
+  });
 
   app.get('/api/bot/admin/gemini-warranty-survey', requireAdminRole, (req, res) => {
     res.set('Cache-Control', 'private, no-store');

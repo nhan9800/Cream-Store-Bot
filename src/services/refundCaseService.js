@@ -186,7 +186,7 @@ export function pendingRefundReview(db, guildId) {
     FROM orders o LEFT JOIN order_refund_cases c
       ON c.order_code=o.order_code AND c.guild_id=o.guild_id
     WHERE o.guild_id=? AND o.status='REFUND_PENDING'
-      AND (c.id IS NULL OR o.status_changed_at IS NULL OR c.pending_status_at <> o.status_changed_at)
+      AND (c.id IS NULL OR o.status_changed_at IS NULL OR c.pending_status_at IS NOT o.status_changed_at)
     ORDER BY o.status_changed_at, o.order_code`).all(guildId);
 }
 

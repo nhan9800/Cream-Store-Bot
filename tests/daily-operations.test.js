@@ -41,6 +41,13 @@ beforeEach(() => {
   read = vi.fn(p=>({enabled:true,status:'READY',checkedAt:new Date(time).toISOString(),availableCount:3,
     changedCostCount:4,outOfStockCount:p==='dopermind'?17:1,blockedReasons:{NO_PROFITABLE_PRICE:5},secret:'DO_NOT_LEAK'}));
 });
+it('builds the private action summary on the real migrated schema',()=>{
+  const report=service.dailySnapshot(configDb,at,read);
+  expect(report.work).toMatchObject({refundReview:0,gemini:0,spotify:0,nitro:{d1:0,d3:0,d7:0}});
+  const payload=service.dailyMessage(report);
+  expect(JSON.stringify(payload)).toContain('/admin/follow-up');
+  expect(payload.allowedMentions.parse).toEqual([]);
+});
 const run = () => service.dailyRunner({db,client,read,now:()=>time,settings:()=>({manager_role_id:'admin'}),warn:vi.fn()});
 it('uses the full guild queue and Vietnam date boundary, not a 150-row page',()=>{
   const add = db.prepare('INSERT INTO orders VALUES(?,?,?)');
