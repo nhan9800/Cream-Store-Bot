@@ -44,6 +44,18 @@ it('tracks only matching warranty cases, without confusing the buyer or duplicat
   expect(rows.find(r=>!r.code)?.ticket).toBe('TKT_4');
   expect(workRows(db,'g',Date.parse('2026-12-27T17:00:00Z'))[0].late).toBe(true);
 });
+it('recognizes compact Gemini Pro warranty SKUs in orders and unlinked tickets without matching unrelated names',()=>{
+  insert(1,'WARRANTY_OPEN','geminipro12m');
+  insert(2,'WARRANTY','<:icon:123> GEMINIPRO6M');
+  insert(3,'WARRANTY_OPEN','geminiproject');
+  insert(4,'WARRANTY_OPEN','notgeminipro12m');
+  insert(5,'COMPLETED','geminipro12m');
+  db.exec("INSERT INTO tickets VALUES (6,'TKT_6','Bảo hành GeminiPro18m','g','u','OPEN','WARRANTY',NULL,'2026-12-05')");
+  const rows=workRows(db,'g',now);
+  expect(rows.map(r=>r.code || r.ticket).sort()).toEqual(['CN_1','CN_2','TKT_6']);
+  expect(rows.every(r=>r.service==='Gemini' && r.due==='2027-01-06')).toBe(true);
+  expect(workSummary(db,'g',now,[])).toMatchObject({gemini:3,spotify:0,unassigned:3});
+});
 it('blocks role escalation, stale edits and invalid deadlines, never changes a commercial claim',()=>{
   insert(1,'PROCESSING','Product');
   const view=followUpView(db,'g',manager,now);

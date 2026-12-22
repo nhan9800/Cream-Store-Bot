@@ -7,7 +7,7 @@ const stages = ['open', 'working', 'customer', 'supplier'];
 const start = Date.parse('2026-12-23T00:00:00+07:00');
 
 export function planFor(name) {
-  if (/\b(?:gemini|antigravity)(?=\d|\b)/i.test(name)) return 'Gemini';
+  if (/\b(?:gemini(?:pro)?|antigravity)(?=\d|\b)/i.test(name)) return 'Gemini';
   return classifyProduct(name).serviceFamily === 'SPOTIFY' ? 'Spotify' : null;
 }
 
