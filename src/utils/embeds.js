@@ -1834,7 +1834,6 @@ export function buildCustomerProfileEmbed(user, profile, orders) {
 
 // ═══ Customer Profile V2 (Components V2) ═══
 export function buildCustomerProfileV2(user, profile, orders, points, guildId = null) {
-  const em = guildId ? getEmojiMap(guildId) : {};
   const E = createEmojiResolver(guildId);
 
   const container = new ContainerBuilder().setAccentColor(accentFor('info'));
