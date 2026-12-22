@@ -6,6 +6,8 @@ import { getGuildConfig } from './guildConfigService.js';
 import { STORE_ONE_REMINDER_CHANNEL_ID } from './reminderRoutingService.js';
 import { restrictedToManagers } from './supplierAutobuyAlertService.js';
 import { getSupplierCatalogHealth } from './supplierAutobuyCatalogService.js';
+import { workSummary } from './followUp.js';
+import { scanNitro } from './nitroCycles.js';
 
 const dayMs = 86400000;
 const vnDate = ms => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
@@ -37,7 +39,10 @@ export function dailySnapshot(db, now, read = getSupplierCatalogHealth) {
     MIN(CASE WHEN status='PROCESSING' THEN date(created_at,'+7 hours') END) oldest,
     COUNT(CASE WHEN status='REFUND_PENDING' THEN 1 END) refunds
     FROM orders WHERE guild_id=? AND status IN ('PROCESSING','REFUND_PENDING')`).get(vnDate(now), STORE);
-  return { at: now, ...queue, sources: providers.map(p => sourceSnapshot(p, read, now)) };
+  let work = null;
+  try { work = workSummary(db,STORE,now,scanNitro(now).rows); }
+  catch { /* Keep the rest of the private report usable during a degraded scan. */ }
+  return { at: now, ...queue, work, sources: providers.map(p => sourceSnapshot(p, read, now)) };
 }
 
 export function dailyMessage(report) {
@@ -51,7 +56,15 @@ export function dailyMessage(report) {
     return title + (s.available ? '' : ' · **Không còn gói bán được**') + (s.expiring ? ' · Sắp hết hạn giá tham chiếu' : '')
       + '\n' + s.stockouts + ' hết hàng · ' + s.blocked + ' chặn bán lỗ · ' + s.changes + ' đổi giá nhập trong 1 giờ';
   });
-  const alert = report.aged || report.refunds || report.sources.some(s =>
+  const w = report.work, n = w?.nitro;
+  const summary = w ? [
+    E('clock')+' **Tuổi đơn** · 24–<72 giờ: '+w.day+' · 3–<7 ngày: '+w.three+' · Từ 7 ngày: '+w.week,
+    E('shield')+' **Bảo hành** · Gemini '+w.gemini+' · Spotify '+w.spotify+' · Trễ hẹn '+w.warrantyLate,
+    E('icon_search')+' Chưa phân công '+w.unassigned+' việc · Cần đối chiếu hoàn tiền '+w.refundReview,
+    E('brand_nitro')+' **Nitro 12 tháng** · Còn 7 ngày: '+n.d7+' · 3 ngày: '+n.d3+' · 1 ngày: '+n.d1+
+      '\nHôm nay '+n.today+' · Quá hạn '+n.late+' · Cần xác minh '+n.review,
+  ].join('\n') : 'Chưa đọc được lịch xử lý. Kiểm tra lại trên trang quản trị.';
+  const alert = !w || w.warrantyLate || w.unassigned || n.late || n.today || n.d1 || report.aged || report.refunds || report.sources.some(s =>
     s.status !== 'READY' || !s.available || s.stockouts || s.blocked || s.changes || s.expiring);
   const card = new ContainerBuilder().setAccentColor(alert ? 0xf2ae55 : 0x48cba1)
     .addTextDisplayComponents(display('## ' + E('icon_chart') + ' Vận hành Cenar · ' + date(vnDate(report.at))),
@@ -59,7 +72,8 @@ export function dailyMessage(report) {
         + (report.oldest ? '\nĐơn cũ nhất tạo ngày ' + date(report.oldest) : '')
         + '\n' + E('icon_wallet') + ' **' + report.refunds + ' đơn chờ hoàn**'))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
-    .addTextDisplayComponents(display(lines.join('\n\n')),
+    .addTextDisplayComponents(display(summary+'\n[Phân công và xem hạn xử lý](https://cenarstore.xyz/admin/follow-up)'),
+      display(lines.join('\n\n')),
       display('[Xem cảnh báo và xử lý đơn](https://cenarstore.xyz/admin/operations) · <t:' + Math.floor(report.at/1000) + ':t>'));
   return withUniqueCustomEmoji({ components: [card], flags: MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [], users: [], roles: [], repliedUser: false } }, { guildId: STORE, seed: vnDate(report.at) });

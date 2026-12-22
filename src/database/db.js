@@ -908,6 +908,12 @@ export function initDatabase() {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_retail_pending ON retail_price_jobs(board) WHERE state='queued';
     CREATE INDEX IF NOT EXISTS idx_retail_history ON retail_price_jobs(product_id, created_ms DESC);
+    CREATE TABLE IF NOT EXISTS admin_follow_up (
+      guild_id TEXT NOT NULL, task TEXT NOT NULL, owner TEXT NOT NULL, stage TEXT NOT NULL,
+      deadline TEXT, version INTEGER NOT NULL, actor TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY(guild_id,task)
+    );
+
     CREATE TABLE IF NOT EXISTS admin_daily_ops (
       day TEXT PRIMARY KEY,
       state TEXT NOT NULL CHECK (state IN ('PENDING','SENT','CHECK')),
