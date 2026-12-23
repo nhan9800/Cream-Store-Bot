@@ -11,6 +11,7 @@ import {
   TextDisplayBuilder,
 } from 'discord.js';
 import { config } from '../config.js';
+import { isMarketingWritePaused } from '../config/marketingAutomationPolicy.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 import { accentFor } from '../utils/uiKit.js';
 import { getTicketById, getTicketByChannelId } from './ticketService.js';
@@ -204,6 +205,10 @@ export function isAiPublicChannel(message) {
 }
 
 export function shouldAiReplyInPublic(message, { mentioned = false, isStaff = false } = {}) {
+  // Promotion and campaign channels can remain paused while support stays
+  // available in tickets. Do not enqueue an AI reply there, because the
+  // Discord write boundary intentionally rejects campaign writes.
+  if (isMarketingWritePaused(message?.channel?.id)) return false;
   if (isStaff) return Boolean(mentioned);
   if (mentioned) return true;
   return isAiPublicChannel(message)

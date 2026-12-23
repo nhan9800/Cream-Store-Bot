@@ -308,6 +308,15 @@ describe('AI support automation safety', () => {
     expect(shouldAiReplyInPublic({ ...base, channel: { id: 'other' } }, { mentioned: true })).toBe(true);
   });
 
+  it('does not enqueue public AI replies in channels whose marketing writes are paused', () => {
+    const paused = {
+      content: 'Shop tư vấn YouTube giúp mình?',
+      channel: { id: '1515008584549797979' },
+    };
+    expect(shouldAiReplyInPublic(paused, { mentioned: true })).toBe(false);
+    expect(shouldAiReplyInPublic(paused, { mentioned: true, isStaff: true })).toBe(false);
+  });
+
   it('respects response cooldowns and only answers the ticket customer', () => {
     expect(claimAiResponseSlot('test-slot', 10, 1_000)).toBe(true);
     expect(claimAiResponseSlot('test-slot', 10, 2_000)).toBe(false);
