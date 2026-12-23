@@ -1,4 +1,5 @@
 import { classifyProduct } from '../utils/serviceDetection.js';
+import { reviewQueue } from './followUpReview.js';
 
 const DAY = 86400000;
 const day = ms => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
@@ -78,12 +79,17 @@ export function workRows(db, guild, now) {
 }
 
 export function followUpView(db, guild, actor, now=Date.now()) {
+  return db.transaction(()=>readFollowUpView(db,guild,actor,now))();
+}
+
+function readFollowUpView(db,guild,actor,now) {
   const staff = roster(db);
   const rows = workRows(db,guild,now).map(({claim,...r})=>{
     const discord = claim && staff.find(s=>s.discord_id===claim);
     return {...r, claimed:claim ? discord?.label || 'Discord · …'+claim.slice(-4) : null};
   });
-  return {rows, now, me:actor.id, admin:actor.role==='admin', staff:staff.map(({id,label})=>({id,label}))};
+  const reviewReady=reviewQueue(db,guild,rows,actor.role==='admin');
+  return {rows, reviewReady, now, me:actor.id, admin:actor.role==='admin', staff:staff.map(({id,label})=>({id,label}))};
 }
 
 export function saveFollowUp(db,guild,actor,body,now=Date.now()) {
@@ -124,13 +130,23 @@ export function nitroMilestones(rows,now) {
 export function workSummary(db,guild,now,nitro) {
   const rows=workRows(db,guild,now);
   const count=fn=>rows.filter(fn).length;
+  const ready=reviewQueue(db,guild,rows);
+  const pending=new Map(rows.filter(r=>r.service==='Gemini' && r.review?.type==='refund'
+    && r.review.state!=='recorded').map(r=>[r.code,r.review.state]));
+  const states=[...pending.values()];
+  const priority=ready?{
+    closed:count(r=>r.review?.ticketState==='closed'), open:count(r=>r.review?.ticketState==='open'),
+    needsLink:count(r=>['missing','multiple'].includes(r.review?.ticketState)),
+    pending:states.length, confirmed:states.filter(s=>s==='confirmed').length,
+    waiting:states.filter(s=>s==='waiting').length, check:states.filter(s=>s==='check').length,
+  }:null;
   const hasCases=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='order_refund_cases'").get();
   const refunds=hasCases ? db.prepare(`SELECT count(*) total FROM orders o LEFT JOIN order_refund_cases c
     ON c.guild_id=o.guild_id AND c.order_code=o.order_code
     WHERE o.guild_id=? AND o.status='REFUND_PENDING'
       AND (c.id IS NULL OR o.status_changed_at IS NULL OR c.pending_status_at IS NOT o.status_changed_at)`).get(guild)
     : db.prepare("SELECT count(*) total FROM orders WHERE guild_id=? AND status='REFUND_PENDING'").get(guild);
-  return {day:count(r=>r.band==='24h'),three:count(r=>r.band==='3d'),week:count(r=>r.band==='7d'),
+  return {priority,day:count(r=>r.band==='24h'),three:count(r=>r.band==='3d'),week:count(r=>r.band==='7d'),
     gemini:count(r=>r.service==='Gemini'),spotify:count(r=>r.service==='Spotify'),
     warrantyLate:count(r=>r.service && r.late),unassigned:count(r=>!r.owner),refundReview:refunds.total,
     nitro:nitroMilestones(nitro,now)};
