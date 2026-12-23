@@ -4,9 +4,9 @@ import { getGuildConfig } from '../services/guildConfigService.js';
 import { emitStaffLog } from '../services/staffLogService.js';
 import { getTicketByChannelId } from '../services/ticketService.js';
 import { createOrder, getQueuePosition, saveOrderLogMessage } from '../services/orderService.js';
+import { sendOrderCreatedMessage } from '../services/orderCreatedMessageService.js';
 import { ensureRateLimit } from '../services/abuseService.js';
 import {
-  buildOrderCreatedV2,
   buildQueuePositionV2,
   buildPaymentMethodSelector,
 } from '../utils/embeds.js';
@@ -156,16 +156,16 @@ export async function execute(interaction) {
 
     // Gửi Order Created V2 + Queue V2 trong cùng 1 message
     try {
-      const { container: orderContainer, actionRow: orderActionRow, flags: orderFlags } = buildOrderCreatedV2(order, guildConfig.order_log_channel_id);
-      const components = [orderContainer, orderActionRow];
+      const extraComponents = [];
       if (queue) {
         const { container: queueContainer, actionRow: queueActionRow } = buildQueuePositionV2(order, queue.position, queue.total);
-        components.push(queueContainer, queueActionRow);
+        extraComponents.push(queueContainer, queueActionRow);
       }
-      await ticketChannel.send({
-        components,
-        flags: orderFlags,
-        allowedMentions: { users: [customer.id] },
+      await sendOrderCreatedMessage({
+        ticketChannel,
+        order,
+        orderChannelId: guildConfig.order_log_channel_id,
+        extraComponents,
       });
     } catch (e) {
       console.error('[ORDER] Lỗi gửi thông báo đơn vào ticket:', e.message);

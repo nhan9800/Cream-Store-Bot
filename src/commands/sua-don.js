@@ -13,6 +13,7 @@ import { scheduleAdminOrderCenterRefresh } from '../services/adminOrderCenterSer
 import { syncOrderFeedbackMessages } from '../services/feedbackService.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { assertStaffCapability } from '../utils/permissions.js';
+import { syncOrderCreatedMessage } from '../services/orderCreatedMessageService.js';
 
 export const data = new SlashCommandBuilder()
   .setName('sua-don')
@@ -99,6 +100,14 @@ export async function execute(interaction) {
       syncIssues.push('log đơn');
     }
 
+    let cardSync = { updated: false };
+    try {
+      cardSync = await syncOrderCreatedMessage(interaction.guild, after);
+    } catch (error) {
+      console.error(`[ORDER/EDIT] Không thể đồng bộ thẻ tạo đơn ${orderCode}:`, error);
+      syncIssues.push('thẻ tạo đơn');
+    }
+
     const completionSync = await refreshCompletedTicketMessage({
       guild: interaction.guild,
       order: after,
@@ -147,12 +156,13 @@ export async function execute(interaction) {
       : ['missing', 'channel_missing', 'missing_staff'].includes(completionSync.status)
         ? `\n${E('status_warn')} Dữ liệu đã lưu nhưng không tìm thấy thẻ hoàn thành cũ để sửa.`
         : '';
+    const cardText = cardSync.updated ? `\n${E('status_check')} Đã đồng bộ **thẻ tạo đơn** trong ticket.` : '';
     const issueText = syncIssues.length
       ? `\n${E('status_warn')} Chưa đồng bộ được: **${syncIssues.join(', ')}**. Dữ liệu đơn vẫn đã được lưu.`
       : '';
     const feedbackText = feedbackSync.count > 0 ? `\n${E('status_check')} Đã đồng bộ **bài feedback**, giữ nguyên số sao và nhận xét.` : '';
     const retryText = syncIssues.length ? `\nThử lại bằng \`/sua-don ma_don:${after.order_code} dong_bo:true\`; nếu vẫn lỗi, kiểm tra quyền bot và DM của khách.` : '';
-    await interaction.editReply(`${E('status_check')} Đã ${hasChanges ? 'cập nhật' : 'đồng bộ'} đơn \`${after.order_code}\`.${expiryText}${completionText}${feedbackText}${issueText}${retryText}`);
+    await interaction.editReply(`${E('status_check')} Đã ${hasChanges ? 'cập nhật' : 'đồng bộ'} đơn \`${after.order_code}\`.${expiryText}${cardText}${completionText}${feedbackText}${issueText}${retryText}`);
   } catch (error) {
     console.error('[ORDER/EDIT] Lỗi:', error);
     await interaction.editReply(`${E('status_cross')} Không thể sửa đơn: ${error.message ?? 'Lỗi không xác định'}`);

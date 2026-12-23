@@ -1310,6 +1310,7 @@ export function initDatabase() {
   ensureColumn('orders', 'completion_update_dm_message_id', 'TEXT');
   ensureColumn('orders', 'completion_staff_id', 'TEXT');
   ensureColumn('orders', 'completion_support_id', 'TEXT');
+  ensureColumn('orders', 'order_created_message_id', 'TEXT');
   ensureColumn('orders', 'ctv_order_log_channel_id', 'TEXT');
   ensureColumn('orders', 'ctv_order_log_message_id', 'TEXT');
   ensureColumn('orders', 'payment_expired_at', 'TEXT');

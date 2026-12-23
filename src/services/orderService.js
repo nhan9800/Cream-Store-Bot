@@ -192,6 +192,8 @@ export function saveCompletionUpdateDmReference(orderCode, { channelId, messageI
   db.prepare('UPDATE orders SET completion_update_dm_channel_id=?, completion_update_dm_message_id=? WHERE order_code=?')
     .run(channelId, messageId, orderCode);
 }
+// Presentation reference only, so the order version (updated_at) stays untouched.
+export function saveOrderCreatedMessage(orderCode, messageId){db.prepare('UPDATE orders SET order_created_message_id=? WHERE order_code=?').run(messageId ?? null, orderCode); return getOrderByCode(orderCode);}
 export function savePaymentMessage(orderCode, messageId){attachPaymentMessageStmt().run(messageId ?? null, nowIso(), orderCode); return getOrderByCode(orderCode);}
 export function savePaymentLinkData(orderCode,{paymentLinkId,checkoutUrl,qrCode,qrUrl=null,qrText=null,expiredAt=null}){savePaymentLinkStmt().run(paymentLinkId ?? null, checkoutUrl ?? null, qrCode ?? null, qrUrl ?? null, qrText ?? null, expiredAt ?? null, nowIso(), orderCode); return getOrderByCode(orderCode);}
 
