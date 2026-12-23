@@ -17,6 +17,11 @@ export function getPermissionSummary(client, guildId) {
 
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
 const flag = v => typeof v === 'boolean' ? v : null;
+const SUPPLIER_REASON_KEYS = ['NO_PROFITABLE_PRICE','POLICY_EXCLUDED','NOT_REVIEWED','SOURCE_LOCKED','SOURCE_CHANGED','REFERENCE_UNVERIFIED','REFERENCE_STALE','INVALID_PRICING_POLICY','TERMS_UNVERIFIED','INVALID_OVERRIDE','SUPPLIER_DURATION_UNCONFIRMED','SUPPLIER_ACTIVATION_UNCONFIRMED'];
+const supplierReasonCounts = value => Object.fromEntries(SUPPLIER_REASON_KEYS
+  .filter(key => Number.isSafeInteger(value?.[key]) && value[key] >= 0)
+  .map(key => [key, value[key]]));
+const safePauseReason = value => typeof value === 'string' && value.length <= 120 ? value : null;
 // The independent launcher records the last public probe. Never trigger a fresh probe here.
 export async function readProbeSummary(request = fetch, env = process.env) {
   try {
@@ -55,6 +60,7 @@ export async function readStoreHealth(request = fetch, env = process.env) {
         overdue: store === 1 ? count(data.supplierAutobuyOrders?.monitor?.overdue) : null,
         reminderPaused: flag(safety?.reminderDmPaused),
         paused: flag(safety?.directMessagesPaused), quarantine: flag(safety?.applicationQuarantined),
+        complianceHold: flag(safety?.complianceHold), pauseReason: safePauseReason(safety?.pauseReason),
         permissionBlocks: count(safety?.permissionBlocks), missing: count(data.permissionChecks?.missing),
         forumMissing: count(data.permissionChecks?.forumMissing),
         prices: store === 1 && data.priceSync?.status === 'checked' ? {
@@ -71,7 +77,15 @@ export async function readStoreHealth(request = fetch, env = process.env) {
             available: count(source.availableCount),
             checkedAt: Number.isFinite(Date.parse(source.checkedAt)) ? Date.parse(source.checkedAt) : null,
             costChanges: count(source.changedCostCount),
-            blocked: count(source.blockedReasons?.NO_PROFITABLE_PRICE ?? 0) }];
+            // Keep loss warnings separate from the whole blocked catalog. The latter also includes
+            // policy exclusions, unreviewed SKUs and locked supplier rows.
+            blocked: count(source.blockedReasons?.NO_PROFITABLE_PRICE ?? 0),
+            blockedTotal: count(source.blockedCount),
+            unreviewed: count(source.unreviewedCount),
+            locked: count(source.lockedCount),
+            policyExcluded: count(source.blockedReasons?.POLICY_EXCLUDED ?? 0),
+            blockedReasons: supplierReasonCounts(source.blockedReasons),
+          }];
         }),
       };
     } catch {
