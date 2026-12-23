@@ -21,7 +21,7 @@ beforeAll(async()=>{
 });
 afterAll(()=>{db?.close();process.env=orig;fs.rmSync(tmp,{recursive:true,force:true});});
 beforeEach(()=>{
-  db.exec("DELETE FROM order_refund_cases; DELETE FROM order_refunds; DELETE FROM payment_events; DELETE FROM orders; DELETE FROM tickets;");
+  db.exec("DELETE FROM wallet_transactions; DELETE FROM order_refund_cases; DELETE FROM order_refunds; DELETE FROM payment_events; DELETE FROM orders; DELETE FROM tickets;");
 });
 function insert(i,status='PROCESSING'){
   const c='CN_'+(710000+i);
@@ -72,4 +72,20 @@ it('checks the accepted revision, receipts, current pending state and previous r
   expect(JSON.stringify(view)).not.toContain('PRIVATE_TEST');
   expect(read('staff').rows.every(r=>!r.review.quote)).toBe(true);
   expect(db.prepare('SELECT total_changes() n').get().n).toBe(changes);
+});
+
+it('reconciles wallet debits separately, rejecting missing, ambiguous or unrelated receipts',()=>{
+  for(let i=1;i<=7;i++) insert(i);
+  db.exec(`UPDATE orders SET payment_provider='WALLET' WHERE order_code<>'CN_710007';
+    DELETE FROM payment_events WHERE order_code NOT IN ('CN_710006','CN_710007');`);
+  const debit=db.prepare("INSERT INTO wallet_transactions(guild_id,customer_id,amount,type,related_code,created_at) VALUES(?,?,?,?,?,'2026-12-01')");
+  debit.run('g','u',-200000,'PAYMENT','CN_710001');
+  debit.run('g','u',-200000,'PAY_ORDER','CN_710002');
+  debit.run('g','u',-100000,'PAYMENT','CN_710003');
+  debit.run('g','other',-200000,'PAYMENT','CN_710004');
+  debit.run('other','u',-200000,'PAYMENT','CN_710005');
+  debit.run('g','u',-200000,'PAYMENT','CN_710006');
+  debit.run('g','u',-200000,'PAYMENT','CN_710007');
+  const rows=read().rows.sort((a,b)=>a.code.localeCompare(b.code));
+  expect(rows.map(r=>r.review.paymentMatched)).toEqual([true,true,false,false,false,false,false]);
 });
