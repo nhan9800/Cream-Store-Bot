@@ -23,10 +23,24 @@ function sourceSnapshot(provider, read, now) {
     if (!p?.enabled || p.status !== 'READY') return missing('UNAVAILABLE');
     const age = now - Date.parse(p.checkedAt);
     if (!Number.isFinite(age) || age < 0 || age > 3600000) return missing('STALE');
-    const counts = { stockouts: p.outOfStockCount, blocked: p.blockedReasons?.NO_PROFITABLE_PRICE ?? 0,
-      changes: p.changedCostCount, available: p.availableCount };
+    // The original four fields are required for the alert to be actionable.
+    // New blocked-catalog details are optional so older supplier adapters remain
+    // compatible while they roll out the richer inventory response.
+    const counts = {
+      stockouts: p.outOfStockCount,
+      blocked: p.blockedReasons?.NO_PROFITABLE_PRICE ?? 0,
+      changes: p.changedCostCount,
+      available: p.availableCount,
+    };
     if (Object.values(counts).some(n => !Number.isSafeInteger(n) || n < 0)) return missing('UNAVAILABLE');
-    return { provider, status: 'READY', ...counts, expiring: p.pricingStatus === 'EXPIRING' };
+    const detail = {
+      blockedTotal: Number.isSafeInteger(p.blockedCount) && p.blockedCount >= 0 ? p.blockedCount : null,
+      unreviewed: Number.isSafeInteger(p.unreviewedCount) && p.unreviewedCount >= 0 ? p.unreviewedCount : null,
+      locked: Number.isSafeInteger(p.lockedCount) && p.lockedCount >= 0 ? p.lockedCount : null,
+      policyExcluded: Number.isSafeInteger(p.blockedReasons?.POLICY_EXCLUDED)
+        && p.blockedReasons.POLICY_EXCLUDED >= 0 ? p.blockedReasons.POLICY_EXCLUDED : null,
+    };
+    return { provider, status: 'READY', ...counts, ...detail, expiring: p.pricingStatus === 'EXPIRING' };
   } catch { return missing('UNAVAILABLE'); }
 }
 
@@ -53,8 +67,15 @@ export function dailyMessage(report) {
   const lines = report.sources.map((s,i) => {
     const title = E(i ? 'icon_cart' : 'order_product') + ' **' + names[i] + '**';
     if (s.status !== 'READY') return title + ' · ' + label[s.status];
+    const scope = [
+      Number.isSafeInteger(s.blockedTotal) ? s.blockedTotal + ' tổng tạm ẩn' : null,
+      Number.isSafeInteger(s.policyExcluded) && s.policyExcluded ? s.policyExcluded + ' loại theo chính sách' : null,
+      Number.isSafeInteger(s.unreviewed) && s.unreviewed ? s.unreviewed + ' chưa duyệt' : null,
+      Number.isSafeInteger(s.locked) && s.locked ? s.locked + ' khóa nguồn' : null,
+    ].filter(Boolean).join(' · ');
     return title + (s.available ? '' : ' · **Không còn gói bán được**') + (s.expiring ? ' · Sắp hết hạn giá tham chiếu' : '')
-      + '\n' + s.stockouts + ' hết hàng · ' + s.blocked + ' chặn bán lỗ · ' + s.changes + ' đổi giá nhập trong 1 giờ';
+      + '\n' + s.stockouts + ' hết hàng · ' + s.blocked + ' chặn bán lỗ · ' + s.changes + ' đổi giá nhập trong 1 giờ'
+      + (scope ? '\n' + scope : '');
   });
   const w = report.work, n = w?.nitro;
   const summary = w ? [

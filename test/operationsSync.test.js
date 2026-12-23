@@ -57,11 +57,20 @@ it('isolates failed stores and never forwards credentials or raw supplier fields
     expect(opts.redirect).toBe('error');
     if (url.includes(':8080/')) throw Error('sensitive');
     return { status: 200, json: async () => ({ service: 'cenar-store-bot', discordReady: true,
-      discordSafety: {directMessagesPaused: true}, private: 'secret',
-      supplierAutobuyCatalogs: { dopermind: { enabled: true, status: 'READY', outOfStockCount: 5, raw: 'secret' } } }) };
+      discordSafety: {directMessagesPaused: true, complianceHold: true, pauseReason: 'COMPLIANCE_HOLD'}, private: 'secret',
+      supplierAutobuyCatalogs: { dopermind: {
+        enabled: true, status: 'READY', outOfStockCount: 5, availableCount: 11, blockedCount: 9,
+        unreviewedCount: 2, lockedCount: 1,
+        blockedReasons: { NO_PROFITABLE_PRICE: 3, POLICY_EXCLUDED: 4, NOT_REVIEWED: 2, raw: 'secret' },
+        raw: 'secret',
+      } } }) };
   });
   const result = await readStoreHealth(request, {});
-  expect(result[0]).toMatchObject({ store: 1, ready: true, quarantine: null, paused: true, suppliers: [{ stockouts: 5 }] });
+  expect(result[0]).toMatchObject({ store: 1, ready: true, quarantine: null, complianceHold: true,
+    pauseReason: 'COMPLIANCE_HOLD', paused: true, suppliers: [{
+    stockouts: 5, available: 11, blocked: 3, blockedTotal: 9, unreviewed: 2, locked: 1, policyExcluded: 4,
+    blockedReasons: { NO_PROFITABLE_PRICE: 3, POLICY_EXCLUDED: 4, NOT_REVIEWED: 2 },
+  }] });
   expect(result[1]).toEqual({ store: 2, ready: null });
   expect(JSON.stringify(result)).not.toMatch(/sensitive|secret/);
 });

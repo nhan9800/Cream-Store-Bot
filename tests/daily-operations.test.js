@@ -39,13 +39,17 @@ beforeEach(() => {
   const guild = {id:store,ownerId:'owner',roles:{cache:new Map()},channels:{fetch:vi.fn(async()=>channel)}};
   client = { user:{id:'bot'},guilds:{cache:new Map([[store,guild]])} };
   read = vi.fn(p=>({enabled:true,status:'READY',checkedAt:new Date(time).toISOString(),availableCount:3,
-    changedCostCount:4,outOfStockCount:p==='dopermind'?17:1,blockedReasons:{NO_PROFITABLE_PRICE:5},secret:'DO_NOT_LEAK'}));
+    changedCostCount:4,outOfStockCount:p==='dopermind'?17:1,blockedCount:p==='dopermind'?21:8,
+    unreviewedCount:2,lockedCount:1,
+    blockedReasons:{NO_PROFITABLE_PRICE:5,POLICY_EXCLUDED:p==='dopermind'?12:3},secret:'DO_NOT_LEAK'}));
 });
 it('builds the private action summary on the real migrated schema',()=>{
   const report=service.dailySnapshot(configDb,at,read);
   expect(report.work).toMatchObject({refundReview:0,gemini:0,spotify:0,nitro:{d1:0,d3:0,d7:0}});
   const payload=service.dailyMessage(report);
   expect(JSON.stringify(payload)).toContain('/admin/follow-up');
+  expect(JSON.stringify(payload)).toContain('tổng tạm ẩn');
+  expect(JSON.stringify(payload)).toContain('loại theo chính sách');
   expect(payload.allowedMentions.parse).toEqual([]);
 });
 const run = () => service.dailyRunner({db,client,read,now:()=>time,settings:()=>({manager_role_id:'admin'}),warn:vi.fn()});
