@@ -4,7 +4,7 @@ import { linkedOrderTicket } from './adminHistory.js';
 const evidence = `
   WITH scope AS (
     SELECT order_code, guild_id, customer_id, status, status_changed_at, ticket_id, ticket_channel_id,
-      payment_status, amount_paid, total_amount, completed_at, delivered_at, completion_message_id
+      payment_provider, payment_status, amount_paid, total_amount, completed_at, delivered_at, completion_message_id
     FROM orders WHERE guild_id=@guild AND order_code IN (SELECT value FROM json_each(@codes))
   ), links AS (
     SELECT o.order_code, count(*) AS linked, sum(t.status='OPEN') AS opened, sum(t.status='CLOSED') AS closed,
@@ -14,6 +14,11 @@ const evidence = `
   ), receipts AS (
     SELECT order_code, sum(amount) AS received, min(coalesce(amount,0)) AS smallest
     FROM payment_events WHERE order_code IN (SELECT order_code FROM scope) GROUP BY order_code
+  ), debits AS (
+    SELECT o.order_code, count(*) AS entries, sum(w.amount) AS amount,
+      min(w.customer_id=o.customer_id) AS owns
+    FROM scope o JOIN wallet_transactions w ON w.related_code=o.order_code AND w.guild_id=o.guild_id
+    WHERE w.type IN ('PAYMENT','PAY_ORDER') GROUP BY o.order_code
   ), prior AS (
     SELECT order_code, max(new_status='REFUNDED') AS refunded,
       max(new_status IN ('COMPLETED','DELIVERED','DONE')) AS delivery
@@ -25,7 +30,9 @@ const evidence = `
   )
   SELECT o.order_code AS code, o.status, o.amount_paid AS paid,
     (o.payment_status='PAID' AND o.amount_paid>0 AND o.amount_paid=o.total_amount
-      AND p.received=o.amount_paid AND p.smallest>0) AS matched,
+      AND CASE WHEN o.payment_provider='WALLET' THEN
+        d.entries=1 AND d.owns AND d.amount=-o.amount_paid AND p.order_code IS NULL
+      ELSE p.received=o.amount_paid AND p.smallest>0 AND d.order_code IS NULL END) AS matched,
     l.linked, l.opened, l.closed, l.activity,
     (o.delivered_at IS NOT NULL OR o.completed_at IS NOT NULL OR o.completion_message_id IS NOT NULL
       OR coalesce(h.delivery,0) OR f.status IN ('DELIVERED','SENDING')) AS delivered,
@@ -34,7 +41,7 @@ const evidence = `
     (c.accepted_at IS NOT NULL AND length(c.bank_encrypted)>0) AS confirmed,
     (c.pending_quote_revision IS NOT NULL OR c.pending_quote_json IS NOT NULL) AS revised
   FROM scope o LEFT JOIN links l USING(order_code) LEFT JOIN receipts p USING(order_code)
-    LEFT JOIN prior h USING(order_code) LEFT JOIN returned w USING(order_code)
+    LEFT JOIN debits d USING(order_code) LEFT JOIN prior h USING(order_code) LEFT JOIN returned w USING(order_code)
     LEFT JOIN order_fulfillments f USING(order_code)
     LEFT JOIN order_refunds r ON r.order_code=o.order_code AND r.guild_id=o.guild_id AND r.voided_at IS NULL
     LEFT JOIN order_refund_cases c ON o.status='REFUND_PENDING' AND c.order_code=o.order_code
