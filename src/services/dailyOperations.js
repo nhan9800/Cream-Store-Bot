@@ -59,6 +59,11 @@ export function dailyMessage(report) {
   const w = report.work, n = w?.nitro;
   const summary = w ? [
     E('clock')+' **Tuổi đơn** · 24–<72 giờ: '+w.day+' · 3–<7 ngày: '+w.three+' · Từ 7 ngày: '+w.week,
+    ...(w.priority ? [
+      '**Đơn đủ 168 giờ** · Ticket đóng '+w.priority.closed+' · Mở '+w.priority.open+' · Cần kiểm tra liên kết '+w.priority.needsLink,
+      '**Gemini chờ hoàn** · '+w.priority.pending+' đơn trong nhóm bảo hành · Đã xác nhận tài khoản '+w.priority.confirmed+
+        ' · Chờ khách '+w.priority.waiting+' · Cần đối chiếu '+w.priority.check,
+    ] : ['Chưa đủ dữ liệu đối soát. Kiểm tra sổ hoàn và lịch sử từng đơn.']),
     E('shield')+' **Bảo hành** · Gemini '+w.gemini+' · Spotify '+w.spotify+' · Trễ hẹn '+w.warrantyLate,
     E('icon_search')+' Chưa phân công '+w.unassigned+' việc · Cần đối chiếu hoàn tiền '+w.refundReview,
     E('brand_nitro')+' **Nitro 12 tháng** · Còn 7 ngày: '+n.d7+' · 3 ngày: '+n.d3+' · 1 ngày: '+n.d1+

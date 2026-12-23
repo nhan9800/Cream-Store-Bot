@@ -1,8 +1,9 @@
 // Keep lookups local. Listing a page must never trigger Discord REST or checkout.
-const linked = `o.guild_id = t.guild_id AND o.customer_id = t.customer_id
+export const linkedOrderTicket = `o.guild_id = t.guild_id AND o.customer_id = t.customer_id
   AND (o.ticket_id = t.id OR o.order_code = t.related_order_code
     OR (o.ticket_channel_id = t.channel_id AND length(t.channel_id) BETWEEN 15 AND 22
         AND t.channel_id NOT GLOB '*[^0-9]*'))`;
+const linked = linkedOrderTicket;
 
 function searchText(value) {
   if (typeof value !== 'string') return '';
