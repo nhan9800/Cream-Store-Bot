@@ -1,4 +1,5 @@
 import { isGeminiSalePaused, GEMINI_PAUSE_NOTICE, publicSaleProduct } from '../config/geminiProAntigravity202611.js';
+import { recordFunnel } from './webFunnel.js';
 import { getMarketingPauseStatus } from './marketingPauseService.js';
 import { startHostingDiskMonitor } from './hostingDiskMonitor.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
@@ -854,6 +855,18 @@ export function registerBotApiRoutes(app) {
     app.get('/api/bot/ai-knowledge', (req, res) => {
         const result = safeQuery(() => ({ content: getAiKnowledge('WEB') }));
         res.json(result);
+    });
+
+    // Anonymous product counters, batched by the website server.
+    app.post('/api/bot/funnel', (req, res) => {
+        try {
+            const saved = recordFunnel(db, req.body?.events);
+            if (saved === null) return res.status(400).json({ ok: false, error: 'Dữ liệu đếm không hợp lệ.' });
+            return res.json({ ok: true, data: { saved } });
+        } catch (error) {
+            console.error('[WEB-FUNNEL] Không lưu được số liệu:', error.message);
+            return res.status(500).json({ ok: false, error: 'Không lưu được số liệu.' });
+        }
     });
 
     // ── STATS — số liệu tổng để hiển thị web admin ────────────

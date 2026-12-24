@@ -914,6 +914,14 @@ export function initDatabase() {
       PRIMARY KEY(guild_id,task)
     );
 
+    CREATE TABLE IF NOT EXISTS web_funnel_daily (
+      day TEXT NOT NULL,
+      product_id INTEGER NOT NULL,
+      step TEXT NOT NULL CHECK (step IN ('view','cart')),
+      hits INTEGER NOT NULL,
+      PRIMARY KEY (day, product_id, step)
+    ) WITHOUT ROWID;
+
     CREATE TABLE IF NOT EXISTS admin_daily_ops (
       day TEXT PRIMARY KEY,
       state TEXT NOT NULL CHECK (state IN ('PENDING','SENT','CHECK')),
