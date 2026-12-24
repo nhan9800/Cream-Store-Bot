@@ -9,6 +9,8 @@ export function getOrderStatusLabel(status, guildId = null) {
     COMPLETED: `${E('order_complete')} ĐÃ HOÀN THÀNH`,
     DELIVERED: `${E('order_product')} ĐÃ GIAO HÀNG`,
     CANCELLED: `${E('order_cancel')} ĐÃ HỦY`,
+    REFUND_PENDING: `${E('status_warn')} CHỜ HOÀN TIỀN`,
+    REFUNDED: `${E('status_check')} ĐÃ HOÀN TIỀN`,
     WARRANTY_OPEN: `${E('panel_warranty')} ĐANG BẢO HÀNH`,
   };
   return map[status] ?? String(status ?? 'Không xác định');

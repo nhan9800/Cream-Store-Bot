@@ -1,3 +1,4 @@
+import { decideWarranty } from './warrantyDecision.js';
 import { isPausedOrder, GEMINI_PAUSE_NOTICE } from '../config/geminiProAntigravity202611.js';
 import { hasSupplierPayment } from './supplierPaymentEvidence.js';
 import { db, nowIso } from '../database/db.js';
@@ -67,7 +68,6 @@ function countQueueAheadStmt(){return db.prepare(`SELECT COUNT(*) AS total FROM 
 function markOrderPaidStmt(){return db.prepare(`UPDATE orders SET payment_status='PAID', amount_paid=?, paid_at=?, paid_transaction_id=?, paid_transaction_content=?, status=CASE WHEN status='PENDING_PAYMENT' THEN 'PROCESSING' ELSE status END, status_changed_at=?, updated_at=? WHERE order_code=?`);}
 function markWalletOrderPaidStmt(){return db.prepare(`UPDATE orders SET payment_provider='WALLET', payment_status='PAID', amount_paid=?, paid_at=?, paid_transaction_id=?, paid_transaction_content=?, payment_cancel_reason=NULL, status='PROCESSING', status_changed_at=?, updated_at=? WHERE order_code=?`);}
 function setOrderStatusStmt(){return db.prepare('UPDATE orders SET status=?, status_changed_at=?, updated_at=? WHERE order_code=?');}
-function completeWarrantyStmt(){return db.prepare(`UPDATE orders SET status='COMPLETED', status_changed_at=?, warranty_completed_at=?, warranty_completed_by_id=?, warranty_count=COALESCE(warranty_count,0)+1, updated_at=? WHERE order_code=? AND status='WARRANTY_OPEN'`);}
 function getOutstandingOrdersStmt(){return db.prepare(`SELECT * FROM orders WHERE guild_id=? AND status IN ('PENDING_PAYMENT','PROCESSING','WARRANTY_OPEN') AND (? IS NULL OR customer_id=?) ORDER BY priority_rank DESC, created_at ASC LIMIT ? OFFSET ?`);}
 function listWarrantyOrdersStmt(){return db.prepare(`SELECT * FROM orders WHERE guild_id=? AND customer_id=? AND status IN ('COMPLETED','WARRANTY_OPEN') ORDER BY CASE status WHEN 'WARRANTY_OPEN' THEN 0 ELSE 1 END, COALESCE(completed_at, updated_at, created_at) DESC, id DESC LIMIT ?`);}
 function getOutstandingSummaryStmt(){return db.prepare(`SELECT COUNT(*) total_orders, SUM(CASE WHEN status='PENDING_PAYMENT' THEN 1 ELSE 0 END) waiting_payment, SUM(CASE WHEN status='PROCESSING' THEN 1 ELSE 0 END) processing, SUM(CASE WHEN status='WARRANTY_OPEN' THEN 1 ELSE 0 END) warranty_open FROM orders WHERE guild_id=? AND status IN ('PENDING_PAYMENT','PROCESSING','WARRANTY_OPEN') AND (? IS NULL OR customer_id=?)`);}
@@ -900,33 +900,24 @@ export function setOrderStatus(orderCode,status){
   broadcastDashboardEvent('order_update'); 
   return updated;
 }
-export function completeWarranty(orderCode, completedById){
-  const order = getOrderByCode(orderCode);
-  if (!order) return { completed: false, order: null };
-  const completedAt = nowIso();
-  const result = db.transaction(() => {
-    const update = completeWarrantyStmt().run(completedAt, completedAt, completedById, completedAt, orderCode);
-    if (update.changes > 0) {
-      recordStatusChange(db, {
-        orderCode,
-        previousStatus: order.status,
-        newStatus: 'COMPLETED',
-        actor: completedById || 'SYSTEM',
-        reason: 'Warranty approved and completed',
-      });
-    }
-    return update;
-  })();
-  const updated = getOrderByCode(orderCode);
-  if (result.changes > 0) {
-    markAdminOrderReminderLifecycleChanged(order, updated);
-    scheduleCtvOrderLogSync(updated);
-    try { syncCustomerStats(updated.guild_id, updated.customer_id); }
+export function reviewOrderWarranty(database, input) {
+  const result = decideWarranty(database, input);
+  if (database === db && result.previous) {
+    const { previous, order } = result;
+    markAdminOrderReminderLifecycleChanged(previous, order);
+    scheduleCtvOrderLogSync(order);
+    scheduleAdminOrderCenterRefresh(order.guild_id);
+    try { syncCustomerStats(order.guild_id, order.customer_id); }
     catch (error) { console.error('[WARRANTY] Customer stats sync failed:', error.message); }
-    try { broadcastDashboardEvent('order_update', `Warranty completed: ${orderCode}`); }
+    try { broadcastDashboardEvent('order_update', 'Warranty ' + result.outcome + ': ' + order.order_code); }
     catch (error) { console.error('[WARRANTY] Dashboard event failed:', error.message); }
   }
-  return { completed: result.changes > 0, order: updated };
+  return result;
+}
+
+export function completeWarranty(orderCode, completedById) {
+  const result = reviewOrderWarranty(db, { orderCode, reviewerId: completedById, decision: 'approve' });
+  return { completed: result.outcome === 'approved', order: result.order };
 }
 export function updateOrderEditableFields(orderCode,{productName,quantity,totalAmount,priorityRank}){const order=getOrderByCode(orderCode); if(!order) return null; const nextName=productName ?? order.product_name; const nextQty=quantity ?? order.quantity; const nextAmount=totalAmount === undefined ? order.total_amount : ensureAmountValue(totalAmount); const nextPriority=priorityRank === undefined ? Number(order.priority_rank ?? 0) : Number(priorityRank); const nextServiceType=productName === undefined ? detectServiceType(nextName, order.service_type) : detectServiceType(nextName); updateOrderFieldsStmt().run(nextName, nextServiceType, nextQty, nextAmount, normalizeQueueGroup(nextName) || 'mac-dinh', nextPriority, nowIso(), orderCode); return getOrderByCode(orderCode);}
 

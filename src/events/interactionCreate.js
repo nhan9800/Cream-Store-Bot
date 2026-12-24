@@ -33,13 +33,12 @@ import {
   getOrderByCode,
   getQueuePosition,
   markOrderCompleted,
-  setOrderStatus,
   getCompletedOrdersByCustomer,
   claimOrder,
   releaseOrderClaim,
   createOrder,
   saveOrderLogMessage,
-  completeWarranty,
+  reviewOrderWarranty,
 } from '../services/orderService.js';
 import { publishFeedback } from '../services/feedbackService.js';
 import { confirmOrderPaidManually, sendOrRefreshPaymentQr } from '../services/paymentService.js';
@@ -1180,26 +1179,28 @@ export function registerInteractionHandler(client, commandSource) {
       }
 
       // Xử lý duyệt bảo hành YouTube Premium - Đồng Ý
-      if (interaction.customId.startsWith('ytb:approve:')) {
+      if (interaction.customId.startsWith('ytb:approve:') || interaction.customId.startsWith('ytb:reject:')) {
         const parts = interaction.customId.split(':');
-        const ticketId = parseInt(parts[2], 10);
+        const decision = parts[1];
+        const ticketId = Number(parts[2]);
+        if (!Number.isSafeInteger(ticketId) || ticketId < 1) {
+          return safeReply(interaction, { content: 'Mã ticket bảo hành không hợp lệ.', ephemeral: true });
+        }
 
         const E = createEmojiResolver(interaction.guildId);
         const guildConfig = getGuildConfig(interaction.guildId);
+        await interaction.deferUpdate().catch(() => null);
         const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
-        
         if (!isStaffMember(member, guildConfig)) {
-          await interaction.reply({ content: E('status_cross') + ' Chỉ Staff mới có quyền duyệt bảo hành.', ephemeral: true }).catch(() => null);
+          await safeReply(interaction, { content: E('status_cross') + ' Chỉ staff mới có quyền xử lý bảo hành.', ephemeral: true });
           return;
         }
 
-        await interaction.deferUpdate().catch(() => null);
-
         try {
           // Truy vấn database SQLite lấy thông tin ticket
-          const ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(ticketId);
-          if (!ticket) {
-            await interaction.reply({ content: E('status_cross') + ' Không tìm thấy ticket bảo hành tương ứng trong database.', ephemeral: true }).catch(() => null);
+          const ticket = getTicketById(ticketId);
+          if (!ticket || ticket.guild_id !== interaction.guildId) {
+            await safeReply(interaction, { content: E('status_cross') + ' Không tìm thấy ticket bảo hành tương ứng trong database.', ephemeral: true }).catch(() => null);
             return;
           }
 
@@ -1270,66 +1271,49 @@ export function registerInteractionHandler(client, commandSource) {
           }
 
           if (!orderCode) {
-            await interaction.reply({ content: E('status_cross') + ' Không tìm thấy mã đơn hàng liên quan đến ticket này.', ephemeral: true }).catch(() => null);
+            await safeReply(interaction, { content: E('status_cross') + ' Không tìm thấy mã đơn hàng liên quan đến ticket này.', ephemeral: true }).catch(() => null);
             return;
           }
 
-          // Tìm order trong cả 2 database
-          let order = null;
+          // Resolve legacy orders in the other database only if absent locally.
           let targetDb = db;
-          let isAltDb = false;
-
-          order = db.prepare("SELECT * FROM orders WHERE order_code = ?").get(orderCode);
-          if (!order) {
-            // Thử database còn lại
+          if (!db.prepare('SELECT 1 FROM orders WHERE order_code=?').get(orderCode)) {
             const pathMod = await import('node:path');
             const fsMod = await import('node:fs');
             const DatabaseClass = (await import('better-sqlite3')).default;
-            
-            const projectRoot = pathMod.resolve(pathMod.dirname(fileURLToPath(import.meta.url)), '..', '..');
-            const dbPath1 = pathMod.resolve(projectRoot, 'data/shopbot.sqlite');
-            const dbPath2 = pathMod.resolve(projectRoot, 'data/shopbot-store2.sqlite');
-            const otherDbPath = db.name.includes('store2') ? dbPath1 : dbPath2;
-            
-            if (fsMod.existsSync(otherDbPath)) {
-              try {
-                targetDb = new DatabaseClass(otherDbPath);
-                order = targetDb.prepare("SELECT * FROM orders WHERE order_code = ?").get(orderCode);
-                isAltDb = true;
-              } catch (e) {
-                console.error('[DB-CROSS] Lỗi kết nối db phụ:', e.message);
-              }
-            }
+            const filename = db.name.includes('store2') ? 'shopbot.sqlite' : 'shopbot-store2.sqlite';
+            const otherDbPath = pathMod.resolve(__dirname, '..', '..', 'data', filename);
+            if (fsMod.existsSync(otherDbPath)) targetDb = new DatabaseClass(otherDbPath, { fileMustExist: true });
           }
 
-          if (!order) {
-            if (isAltDb && targetDb) targetDb.close();
-            await interaction.reply({ content: E('status_cross') + ` Không tìm thấy đơn hàng \`${orderCode}\` tương ứng trong hệ thống.`, ephemeral: true }).catch(() => null);
+          let result;
+          try {
+            const currentTicket = getTicketById(ticketId);
+            if (!currentTicket || currentTicket.channel_id !== ticket.channel_id) {
+              return safeReply(interaction, { content: E('status_warn') + ' Ticket vừa thay đổi. Hãy kiểm tra lại.', ephemeral: true });
+            }
+            result = reviewOrderWarranty(targetDb, {
+              orderCode, decision, ticket: currentTicket, reviewerId: interaction.user.id, guildId: interaction.guildId,
+            });
+          } finally {
+            if (targetDb !== db) targetDb.close();
+          }
+          if (result.outcome === 'blocked') {
+            await safeReply(interaction, {
+              content: E('status_warn') + ' ' + result.message,
+              ephemeral: true, allowedMentions: { parse: [] },
+            });
             return;
           }
 
-          // Nút duyệt có thể xuất hiện đồng thời ở ticket và kênh log. Trạng
-          // thái đơn là khóa idempotency để một hồ sơ không gửi DM/thông báo
-          // thành công nhiều lần khi staff bấm ở hai nơi.
-          if (order.status !== 'WARRANTY_OPEN') {
-            if (isAltDb && targetDb) targetDb.close();
-            if (!order.warranty_completed_at) {
-              await safeReply(interaction, {
-                content: E('status_warn') + ` Hồ sơ này không còn ở trạng thái chờ bảo hành nên không thể duyệt lại.`,
-                ephemeral: true,
-              });
-              return;
-            }
+          const updatedOrder = result.order;
+          if (result.outcome === 'already-approved') {
             await interaction.editReply({
               ...buildWarrantyReviewedStateV2({
-                order,
-                ticket,
-                reviewerId: interaction.user.id,
-                guildId: interaction.guildId,
-                state: 'approved',
+                order: updatedOrder, ticket, reviewerId: updatedOrder.warranty_completed_by_id || interaction.user.id,
+                guildId: interaction.guildId, state: 'approved',
               }),
-              content: null,
-              embeds: [],
+              content: null, embeds: [],
             }).catch(() => null);
             await closeApprovedWarrantyCase({ interaction, ticket, orderCode }).catch((error) => {
               console.error('[WARRANTY-CLOSE] Idempotent close error:', error.stack || error);
@@ -1338,62 +1322,82 @@ export function registerInteractionHandler(client, commandSource) {
           }
 
           const productDisplay = formatProductDisplayName(
-            interaction.guildId,
-            order.product_name || 'YouTube Premium',
-            E,
-          ) || 'YouTube Premium';
+            interaction.guildId, updatedOrder.product_name || 'Sản phẩm', E,
+          ) || 'Sản phẩm';
+          await updateOrderLogMessage(interaction.guild, updatedOrder).catch(() => null);
 
-          // Cập nhật trạng thái đơn hàng về COMPLETED
-          let updatedOrder = null;
-          let warrantyCompletionApplied = false;
-          if (isAltDb) {
-            try {
-              const now = new Date().toISOString();
-              const result = targetDb.prepare("UPDATE orders SET status='COMPLETED', status_changed_at=?, warranty_completed_at=?, warranty_completed_by_id=?, warranty_count=COALESCE(warranty_count,0)+1, updated_at=? WHERE order_code=? AND status='WARRANTY_OPEN'")
-                .run(now, now, interaction.user.id, now, orderCode);
-              warrantyCompletionApplied = result.changes > 0;
-              updatedOrder = targetDb.prepare("SELECT * FROM orders WHERE order_code = ?").get(orderCode);
-            } catch (e) {
-              console.error('[DB-CROSS] Lỗi update db phụ:', e.message);
-              throw e;
-            } finally {
-              targetDb.close();
+          if (result.outcome === 'rejected') {
+            // Dùng EmbedBuilder cấp module để tránh shadowing/temporal dead zone.
+            const customer = await interaction.client.users.fetch(ticket.customer_id).catch(() => null);
+            if (customer) {
+              const embedCustomer = new EmbedBuilder()
+                .setColor(0xED4245)
+                .setTitle(`${E('status_cross')} YÊU CẦU BẢO HÀNH BỊ TỪ CHỐI`)
+                .setDescription(
+                  `> ${E('status_warn')} Đơn hàng \`${orderCode}\` của bạn đã bị từ chối bảo hành.\n\n` +
+                  `${E('panel_support')} **Hỗ Trợ:** Vui lòng liên hệ staff trong ticket để biết thêm chi tiết.`
+                )
+                .setTimestamp()
+                .setFooter({ text: interaction.guild.name, iconURL: interaction.guild.iconURL() });
+
+              await customer.send({ embeds: [embedCustomer] }).catch(() => null);
             }
-          } else {
-            const result = completeWarranty(orderCode, interaction.user.id);
-            warrantyCompletionApplied = result.completed;
-            updatedOrder = result.order;
-          }
 
-          // Khóa cập nhật trong database quyết định staff nào xử lý thành công đầu tiên.
-          // Click đồng thời ở ticket/log chỉ đóng panel còn lại, không gửi trùng DM/log.
-          if (!warrantyCompletionApplied) {
+            // Gửi tin nhắn vào kênh ticket của khách hàng
+            const ticketChannel = await interaction.guild.channels.fetch(ticket.channel_id).catch(() => null);
+            if (ticketChannel?.isTextBased()) {
+              const embedTicket = new EmbedBuilder()
+                .setColor(0xED4245)
+                .setTitle(`${E('status_cross')} BẢO HÀNH BỊ TỪ CHỐI`)
+                .setDescription(
+                  `> Chào <@${ticket.customer_id}>, yêu cầu bảo hành cho đơn hàng \`${orderCode}\` của bạn đã bị từ chối.\n\n` +
+                  `${E('panel_support')} **Hỗ Trợ:** Vui lòng trao đổi trực tiếp với staff trong ticket này để giải quyết.`
+                )
+                .setTimestamp();
+
+              await ticketChannel.send({ content: `<@${ticket.customer_id}>`, embeds: [embedTicket] }).catch(() => null);
+            }
+
+            // Gửi log vào kênh log bảo hành chung
+            if (guildConfig?.warranty_log_channel_id) {
+              const logChannel = await interaction.guild.channels.fetch(guildConfig.warranty_log_channel_id).catch(() => null);
+              if (logChannel?.isTextBased()) {
+                const logEmbed = new EmbedBuilder()
+                  .setColor(0xED4245) // Danger red
+                  .setTitle(`${E('status_cross')} TỪ CHỐI BẢO HÀNH`)
+                  .setDescription([
+                    `> ${E('status_cross')} **Trạng thái:** Từ chối bởi <@${interaction.user.id}>`,
+                    '',
+                    `${E('ticket_user')} **Khách Hàng:** <@${ticket.customer_id}>`,
+                    `${E('order_id')} **Mã Đơn Hàng:** \`${orderCode}\``,
+                    `${E('order_product')} **Sản Phẩm:** ${productDisplay}`,
+                    `${E('ticket_open')} **Kênh Hỗ Trợ:** <#${ticket.channel_id}>`,
+                    `${E('icon_clock')} **Thời Gian:** <t:${Math.floor(Date.now() / 1000)}:F>`
+                  ].join('\n'))
+                  .setTimestamp()
+                  .setFooter({ text: interaction.guild.name, iconURL: interaction.guild.iconURL() });
+
+                await logChannel.send({ embeds: [logEmbed] }).catch(() => null);
+              }
+            }
+
             await interaction.editReply({
               ...buildWarrantyReviewedStateV2({
-                order: updatedOrder ?? order,
-                ticket,
-                reviewerId: updatedOrder?.warranty_completed_by_id || interaction.user.id,
-                guildId: interaction.guildId,
-                state: 'approved',
+                order: updatedOrder, ticket, reviewerId: interaction.user.id,
+                guildId: interaction.guildId, state: 'rejected',
               }),
-              content: null,
-              embeds: [],
+              content: null, embeds: [],
             }).catch(() => null);
-            await closeApprovedWarrantyCase({ interaction, ticket, orderCode }).catch(() => null);
             return;
           }
 
-          if (updatedOrder) {
-            await updateOrderLogMessage(interaction.guild, updatedOrder).catch(() => null);
-          }
-
           // Gửi log vào kênh log bảo hành chung
-          if (guildConfig.warranty_log_channel_id) {
+          if (guildConfig?.warranty_log_channel_id) {
             const logChannel = await interaction.guild.channels.fetch(guildConfig.warranty_log_channel_id).catch(() => null);
             if (logChannel?.isTextBased()) {
               const logEmbed = new EmbedBuilder()
                 .setColor(0x57F287) // Success green
-                .setTitle(`${E('status_check')} ĐÃ DUYỆT BẢO HÀNH YOUTUBE`)
+                .setTitle(`${E('status_check')} ĐÃ DUYỆT BẢO HÀNH`)
                 .setDescription([
                   `> ${E('icon_sparkle')} **Trạng thái:** Duyệt thành công bởi <@${interaction.user.id}>`,
                   '',
@@ -1410,14 +1414,12 @@ export function registerInteractionHandler(client, commandSource) {
             }
           }
 
-          const approvedOrder = updatedOrder ?? { ...order, status: 'COMPLETED' };
-
           // Gửi DM bằng Components V2 để khách nhận được xác nhận rõ ràng kể
           // cả khi họ không còn mở Discord ở kênh ticket.
           const customer = await interaction.client.users.fetch(ticket.customer_id).catch(() => null);
           if (customer) {
             await customer.send(buildWarrantyApprovedCustomerV2({
-              order: approvedOrder,
+              order: updatedOrder,
               ticket,
               reviewerId: interaction.user.id,
               guildId: interaction.guildId,
@@ -1429,7 +1431,7 @@ export function registerInteractionHandler(client, commandSource) {
           const ticketChannel = await interaction.guild.channels.fetch(ticket.channel_id).catch(() => null);
           if (ticketChannel?.isTextBased()) {
             const customerNotice = buildWarrantyApprovedCustomerV2({
-              order: approvedOrder,
+              order: updatedOrder,
               ticket,
               reviewerId: interaction.user.id,
               guildId: interaction.guildId,
@@ -1443,7 +1445,7 @@ export function registerInteractionHandler(client, commandSource) {
           // Khóa nút ở chính panel vừa thao tác và thay bằng trạng thái duyệt.
           await interaction.editReply({
             ...buildWarrantyReviewedStateV2({
-              order: approvedOrder,
+              order: updatedOrder,
               ticket,
               reviewerId: interaction.user.id,
               guildId: interaction.guildId,
@@ -1462,239 +1464,8 @@ export function registerInteractionHandler(client, commandSource) {
             console.error('[WARRANTY-CLOSE] Auto-close error:', error.stack || error);
           });
         } catch (err) {
-          console.error('[YTB-APPROVE] Error:', err.stack || err);
-          await safeReply(interaction, { content: E('status_cross') + ' Lỗi xử lý: ' + err.message, ephemeral: true });
-        }
-        return;
-      }
-
-      // Xử lý duyệt bảo hành YouTube Premium - Từ Chối
-      if (interaction.customId.startsWith('ytb:reject:')) {
-        const parts = interaction.customId.split(':');
-        const ticketId = parseInt(parts[2], 10);
-
-        const E = createEmojiResolver(interaction.guildId);
-        const guildConfig = getGuildConfig(interaction.guildId);
-        const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
-        
-        if (!isStaffMember(member, guildConfig)) {
-          await interaction.reply({ content: E('status_cross') + ' Chỉ Staff mới có quyền từ chối bảo hành.', ephemeral: true }).catch(() => null);
-          return;
-        }
-
-        await interaction.deferUpdate().catch(() => null);
-
-        try {
-          const ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(ticketId);
-          if (!ticket) {
-            await interaction.reply({ content: E('status_cross') + ' Không tìm thấy ticket bảo hành tương ứng trong database.', ephemeral: true }).catch(() => null);
-            return;
-          }
-
-          let orderCode = ticket.related_order_code;
-          if (!orderCode) {
-            // 1. Thử trích xuất từ nội dung tin nhắn log (nếu có)
-            if (interaction.message && interaction.message.components) {
-              for (const row of interaction.message.components) {
-                const list = row.components || [];
-                for (const comp of list) {
-                  const content = comp.content || (comp.data && comp.data.content);
-                  if (content) {
-                    const orderMatch = content.match(/\*\*Mã đơn hàng:\*\*\s*\*\*([a-zA-Z0-9_-]+)\*\*/i) ||
-                                       content.match(/Mã đơn hàng:\s*\*\*([a-zA-Z0-9_-]+)\*\*/i) ||
-                                       content.match(/\*\*Mã đơn hàng:\*\*\s*([a-zA-Z0-9_-]+)/i);
-                    if (orderMatch && orderMatch[1]) {
-                      orderCode = orderMatch[1].toUpperCase();
-                      break;
-                    }
-                  }
-                }
-                if (orderCode) break;
-              }
-            }
-
-            // 2. Thử trích xuất từ tên channel của ticket làm fallback tiếp theo
-            if (!orderCode) {
-              const channel = await interaction.guild.channels.fetch(ticket.channel_id).catch(() => null);
-              if (channel && channel.name) {
-                const match = channel.name.match(/bao-hanh-([a-z0-9_-]+)/i);
-                if (match && match[1]) {
-                  const suffix = match[1].toUpperCase();
-                  let foundOrder = null;
-                  if (suffix.includes('_')) {
-                    foundOrder = db.prepare("SELECT order_code FROM orders WHERE order_code = ?").get(suffix);
-                  } else {
-                    foundOrder = db.prepare("SELECT order_code FROM orders WHERE order_code LIKE ?").get(`%_${suffix}`);
-                  }
-
-                  if (!foundOrder) {
-                    const pathMod = await import('node:path');
-                    const fsMod = await import('node:fs');
-                    const DatabaseClass = (await import('better-sqlite3')).default;
-                    const projectRoot = pathMod.resolve(pathMod.dirname(fileURLToPath(import.meta.url)), '..', '..');
-                    const dbPath1 = pathMod.resolve(projectRoot, 'data/shopbot.sqlite');
-                    const dbPath2 = pathMod.resolve(projectRoot, 'data/shopbot-store2.sqlite');
-                    const otherDbPath = db.name.includes('store2') ? dbPath1 : dbPath2;
-                    if (fsMod.existsSync(otherDbPath)) {
-                      try {
-                        const tempDb = new DatabaseClass(otherDbPath);
-                        if (suffix.includes('_')) {
-                          foundOrder = tempDb.prepare("SELECT order_code FROM orders WHERE order_code = ?").get(suffix);
-                        } else {
-                          foundOrder = tempDb.prepare("SELECT order_code FROM orders WHERE order_code LIKE ?").get(`%_${suffix}`);
-                        }
-                        tempDb.close();
-                      } catch (e) {
-                        console.error('[DB-CROSS] Lỗi đọc db phụ khi trích xuất code:', e.message);
-                      }
-                    }
-                  }
-                  if (foundOrder) {
-                    orderCode = foundOrder.order_code;
-                  }
-                }
-              }
-            }
-          }
-
-          if (!orderCode) {
-            await interaction.reply({ content: E('status_cross') + ' Không tìm thấy mã đơn hàng liên quan đến ticket này.', ephemeral: true }).catch(() => null);
-            return;
-          }
-
-          // Tìm order trong cả 2 database
-          let order = null;
-          let targetDb = db;
-          let isAltDb = false;
-
-          if (orderCode) {
-            order = db.prepare("SELECT * FROM orders WHERE order_code = ?").get(orderCode);
-            if (!order) {
-              const pathMod = await import('node:path');
-              const fsMod = await import('node:fs');
-              const DatabaseClass = (await import('better-sqlite3')).default;
-              
-              const projectRoot = pathMod.resolve(pathMod.dirname(fileURLToPath(import.meta.url)), '..', '..');
-              const dbPath1 = pathMod.resolve(projectRoot, 'data/shopbot.sqlite');
-              const dbPath2 = pathMod.resolve(projectRoot, 'data/shopbot-store2.sqlite');
-              
-              const otherDbPath = db.name.includes('store2') ? dbPath1 : dbPath2;
-              if (fsMod.existsSync(otherDbPath)) {
-                try {
-                  targetDb = new DatabaseClass(otherDbPath);
-                  order = targetDb.prepare("SELECT * FROM orders WHERE order_code = ?").get(orderCode);
-                  isAltDb = true;
-                } catch (e) {
-                  console.error('[DB-CROSS] Lỗi kết nối db phụ khi từ chối:', e.message);
-                }
-              }
-            }
-          }
-
-          if (!order) {
-            if (isAltDb && targetDb) targetDb.close();
-            await interaction.reply({ content: E('status_cross') + ` Không tìm thấy đơn hàng \`${orderCode}\` tương ứng.`, ephemeral: true }).catch(() => null);
-            return;
-          }
-
-          const productDisplay = formatProductDisplayName(
-            interaction.guildId,
-            order.product_name || 'YouTube Premium',
-            E,
-          ) || 'YouTube Premium';
-
-          // Cập nhật trạng thái đơn hàng về COMPLETED
-          const updatedOrder = setOrderStatus(orderCode, 'COMPLETED');
-          if (updatedOrder) {
-            await updateOrderLogMessage(interaction.guild, updatedOrder).catch(() => null);
-          }
-
-          // Dùng EmbedBuilder cấp module để tránh shadowing/temporal dead zone.
-          const customer = await interaction.client.users.fetch(ticket.customer_id).catch(() => null);
-          if (customer) {
-            const embedCustomer = new EmbedBuilder()
-              .setColor(0xED4245)
-              .setTitle(`${E('status_cross')} YÊU CẦU BẢO HÀNH BỊ TỪ CHỐI`)
-              .setDescription(
-                `> ${E('status_warn')} Đơn hàng \`${orderCode}\` của bạn đã bị từ chối bảo hành.\n\n` +
-                `${E('panel_support')} **Hỗ Trợ:** Vui lòng liên hệ staff trong ticket để biết thêm chi tiết.`
-              )
-              .setTimestamp()
-              .setFooter({ text: interaction.guild.name, iconURL: interaction.guild.iconURL() });
-
-            await customer.send({ embeds: [embedCustomer] }).catch(() => null);
-          }
-
-          // Gửi tin nhắn vào kênh ticket của khách hàng
-          const ticketChannel = await interaction.guild.channels.fetch(ticket.channel_id).catch(() => null);
-          if (ticketChannel?.isTextBased()) {
-            const embedTicket = new EmbedBuilder()
-              .setColor(0xED4245)
-              .setTitle(`${E('status_cross')} BẢO HÀNH BỊ TỪ CHỐI`)
-              .setDescription(
-                `> Chào <@${ticket.customer_id}>, yêu cầu bảo hành cho đơn hàng \`${orderCode}\` của bạn đã bị từ chối.\n\n` +
-                `${E('panel_support')} **Hỗ Trợ:** Vui lòng trao đổi trực tiếp với staff trong ticket này để giải quyết.`
-              )
-              .setTimestamp();
-
-            await ticketChannel.send({ content: `<@${ticket.customer_id}>`, embeds: [embedTicket] }).catch(() => null);
-          }
-
-          // Gửi log vào kênh log bảo hành chung
-          if (guildConfig.warranty_log_channel_id) {
-            const logChannel = await interaction.guild.channels.fetch(guildConfig.warranty_log_channel_id).catch(() => null);
-            if (logChannel?.isTextBased()) {
-              const logEmbed = new EmbedBuilder()
-                .setColor(0xED4245) // Danger red
-                .setTitle(`${E('status_cross')} TỪ CHỐI BẢO HÀNH YOUTUBE`)
-                .setDescription([
-                  `> ${E('status_cross')} **Trạng thái:** Từ chối bởi <@${interaction.user.id}>`,
-                  '',
-                  `${E('ticket_user')} **Khách Hàng:** <@${ticket.customer_id}>`,
-                  `${E('order_id')} **Mã Đơn Hàng:** \`${orderCode}\``,
-                  `${E('order_product')} **Sản Phẩm:** ${productDisplay}`,
-                  `${E('ticket_open')} **Kênh Hỗ Trợ:** <#${ticket.channel_id}>`,
-                  `${E('icon_clock')} **Thời Gian:** <t:${Math.floor(Date.now() / 1000)}:F>`
-                ].join('\n'))
-                .setTimestamp()
-                .setFooter({ text: interaction.guild.name, iconURL: interaction.guild.iconURL() });
-
-              await logChannel.send({ embeds: [logEmbed] }).catch(() => null);
-            }
-          }
-
-          // Cập nhật tin nhắn trong kênh duyệt
-          const oldEmbed = interaction.message.embeds[0];
-          if (oldEmbed) {
-            const embed = EmbedBuilder.from(oldEmbed)
-              .setColor(0xED4245)
-              .setTitle((oldEmbed.title || 'YÊU CẦU BẢO HÀNH YOUTUBE PREMIUM') + ' [ĐÃ TỪ CHỐI]')
-              .setDescription((oldEmbed.description || '') + `\n\n${E('status_cross')} **Đã từ chối bảo hành bởi:** <@${interaction.user.id}>`);
-            await interaction.editReply({ embeds: [embed], components: [] }).catch(() => null);
-          } else {
-            // Đây là V2 Container!
-            const { ContainerBuilder, TextDisplayBuilder } = await import('discord.js');
-            let originalContent = '';
-            if (interaction.message.components && interaction.message.components[0]) {
-              const row = interaction.message.components[0];
-              const comp = row.components && row.components[0];
-              if (comp) {
-                originalContent = comp.content || (comp.data && comp.data.content) || '';
-              }
-            }
-            
-            const updatedContent = originalContent + `\n\n${E('status_cross')} **Đã từ chối bảo hành bởi:** <@${interaction.user.id}>`;
-            const container = new ContainerBuilder().setAccentColor(0xED4245);
-            container.addTextDisplayComponents(new TextDisplayBuilder().setContent(updatedContent));
-            
-            await interaction.editReply({
-              components: [container],
-              flags: MessageFlags.IsComponentsV2
-            }).catch(() => null);
-          }
-        } catch (err) {
-          console.error('[YTB-REJECT] Error:', err.stack || err);
-          await safeReply(interaction, { content: E('status_cross') + ' Lỗi xử lý: ' + err.message, ephemeral: true });
+          console.error('[WARRANTY-REVIEW] Error:', err.stack || err);
+          await safeReply(interaction, { content: E('status_cross') + ' Chưa xác minh được kết quả. Hãy kiểm tra lịch sử đơn trước khi thử lại.', ephemeral: true });
         }
         return;
       }
