@@ -76,6 +76,7 @@ import {
 import { getPriceSyncStatus } from './priceSync.js';
 import { readWebCatalog } from './webCatalog.js';
 import { getPriceBoardProducts, PRICE_BOARD_VERSION } from './autoSetupPriceBoardService.js';
+import { isCatalogProductPaused } from './productCatalogService.js';
 import { scheduleFeedbackTicketAutoClose } from './feedbackService.js';
 import { getOrderByCode, hasSubmittedFeedback, submitFeedback } from './orderService.js';
 import { isDiscordCustomerId, resolveOrderCustomer } from './orderCustomerIdentity.js';
@@ -483,7 +484,9 @@ export const PUBLIC_PRODUCT_COLUMNS = `
 
 function listPublicProducts() {
     const products = readWebCatalog(db, PUBLIC_PRODUCT_COLUMNS);
-    const publishedProducts = getPriceBoardProducts(products).map(publicSaleProduct);
+    const publishedProducts = getPriceBoardProducts(products)
+        .filter((product) => !isCatalogProductPaused(product))
+        .map(publicSaleProduct);
     return isInternationalGuild(config.guildId) ? publishedProducts.map(internationalizeProduct) : publishedProducts;
 }
 
@@ -1691,6 +1694,13 @@ export function registerBotApiRoutes(app) {
                     WHERE id = ? AND is_active = 1
                     LIMIT 1
                 `).get(requestedProductId);
+            }
+            if (isCatalogProductPaused(catalogProduct)) {
+                return res.status(409).json({
+                    ok: false,
+                    code: 'PRODUCT_TEMPORARILY_PAUSED',
+                    error: 'Spotify đang tạm ngưng nhận đơn mới để rà soát nguồn hàng. Các đơn cũ vẫn được hỗ trợ trong ticket.',
+                });
             }
             if (isGeminiSalePaused(catalogProduct)) {
                 return res.status(409).json({ ok: false, code: 'PRODUCT_PAUSED', error: GEMINI_PAUSE_NOTICE });

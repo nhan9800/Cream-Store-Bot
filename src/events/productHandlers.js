@@ -27,7 +27,7 @@ import { CLAUDE_PRO_PRODUCT_KEY, acceptClaudeProTerms, clearClaudeProTermsAccept
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { getCustomerFlag, getTicketMuteStatus } from '../services/blacklistService.js';
 import { canOpenMultipleOrderTickets, isStaffMember, TICKET_MEMBER_PERMISSIONS } from '../utils/permissions.js';
-import { getProductById, updateProduct, addProduct, getProductByName } from '../services/productCatalogService.js';
+import { getProductById, updateProduct, addProduct, getProductByName, isCatalogProductPaused } from '../services/productCatalogService.js';
 import { refreshAllShopPanels } from '../services/shopPanelService.js';
 import { getCenarHub } from '../services/cenarHub.js';
 import { createTicket, getOpenTicketByCustomer, closeTicket } from '../services/ticketService.js';
@@ -91,8 +91,8 @@ export async function handleProductSelect(interaction) {
 
   if (isGeminiSalePaused(product)) return safeReply(interaction, { content: GEMINI_PAUSE_NOTICE, flags: 64 });
   const flag = getCustomerFlag(interaction.guildId, interaction.user.id);
-  if (product.is_active !== 1) {
-    await safeReply(interaction, { content: 'Gói này đã ngừng bán. Vui lòng chọn từ bảng giá mới.', flags: 64 });
+  if (Number(product.is_active) !== 1 || isCatalogProductPaused(product)) {
+    await safeReply(interaction, { content: `${E('status_warn')} ${product.name} đang tạm ngưng nhận đơn mới. Các đơn cũ vẫn được hỗ trợ trong ticket.`, flags: 64 });
     return;
   }
   if (Number(flag.is_blacklisted) === 1) {
@@ -177,8 +177,12 @@ export async function handleProductPurchaseFlow(interaction, productId, expected
   const E = createEmojiResolver(interaction.guildId);
   const product = getProductById(Number(productId));
   if (isGeminiSalePaused(product)) return safeReply(interaction, { content: GEMINI_PAUSE_NOTICE, flags: 64 });
-  if (!product || product.is_active !== 1) {
+  if (!product || Number(product.is_active) !== 1) {
     await safeReply(interaction, { content: `${E('status_cross')} Sản phẩm không còn tồn tại.`, ephemeral: true });
+    return;
+  }
+  if (isCatalogProductPaused(product)) {
+    await safeReply(interaction, { content: `${E('status_warn')} ${product.name} đang tạm ngưng nhận đơn mới. Các đơn cũ vẫn được hỗ trợ trong ticket.`, ephemeral: true });
     return;
   }
 

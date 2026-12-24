@@ -6,7 +6,7 @@ vi.mock('../src/database/db.js', () => ({ db: {} }));
 vi.mock('../src/utils/emojiHelper.js', () => ({ createEmojiResolver: () => slot => slot }));
 vi.mock('../src/services/guildConfigService.js', () => ({ getGuildConfig: () => ({ ticket_category_id: 'category' }) }));
 vi.mock('../src/services/blacklistService.js', () => ({ getCustomerFlag: () => ({}), getTicketMuteStatus: () => ({ is_ticket_muted: false }) }));
-vi.mock('../src/services/productCatalogService.js', () => ({ getProductById: () => ({ ...mocks.product }), updateProduct: vi.fn(), addProduct: vi.fn(), getProductByName: vi.fn() }));
+vi.mock('../src/services/productCatalogService.js', () => ({ getProductById: () => ({ ...mocks.product }), isCatalogProductPaused: () => false, updateProduct: vi.fn(), addProduct: vi.fn(), getProductByName: vi.fn() }));
 vi.mock('../src/services/shopPanelService.js', () => ({ refreshAllShopPanels: vi.fn() }));
 vi.mock('../src/services/cenarHub.js', () => ({ getCenarHub: () => null }));
 vi.mock('../src/services/ticketService.js', () => ({ createTicket: mocks.ticket, getOpenTicketByCustomer: () => null, closeTicket: mocks.close }));

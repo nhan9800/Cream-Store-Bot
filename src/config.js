@@ -148,12 +148,21 @@ export function collectProductionConfigIssues({
 }
 
 const isStoreTwoEnvironment = getEnv('GUILD_ID') === '1070676180103086132';
+const pausedCatalogServicesEnv = process.env.PAUSED_CATALOG_SERVICES === undefined
+  ? 'spotify'
+  : (normalizeEnvValue(process.env.PAUSED_CATALOG_SERVICES) ?? '');
 
 export const config = {
   botToken: getEnv('BOT_TOKEN'),
   clientId: getEnv('CLIENT_ID'),
   guildId: getEnv('GUILD_ID'),
   databasePath: getEnv('DATABASE_PATH', './data/shopbot.sqlite'),
+  // Product families listed here are temporarily unavailable for new orders.
+  // Historical orders and admin records remain accessible.
+  pausedCatalogServices: pausedCatalogServicesEnv
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean),
   feedbackTimeoutHours: Number.parseInt(getEnv('FEEDBACK_TIMEOUT_HOURS', '48'), 10),
   defaultDeliveryNotes: getMultilineEnv(
     isStoreTwoEnvironment ? 'GLOBAL_DEFAULT_DELIVERY_NOTES' : 'DEFAULT_DELIVERY_NOTES',

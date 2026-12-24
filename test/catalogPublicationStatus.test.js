@@ -10,6 +10,7 @@ vi.mock('../src/services/productCatalogService.js', () => ({
   getActiveProducts: () => [{ id: 1, product_key: 'test-chatgpt', name: 'ChatGPT Plus',
     price: 485000, duration_months: 1, service_type: 'AI', warranty_policy: 'BH gói',
     activation_method: 'OWN_ACCOUNT', secret_account: 'never-return-this' }],
+  isCatalogProductPaused: () => false,
 }));
 vi.mock('../src/services/guildConfigService.js', () => ({
   getGuildConfig: () => ({ price_list_channel_id: '1514606995842273280' }),
