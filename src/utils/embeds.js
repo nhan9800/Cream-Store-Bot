@@ -682,8 +682,15 @@ export function buildOrderCreatedEmbed(order, orderChannelId) {
 }
 
 // ═══ Order Created V2 (Components V2) ═══
+// The ticket card is redrawn after an edit, so it must follow the order's real state.
+const CLOSED_ORDER_CARD_STATUSES = new Set([
+  'COMPLETED', 'CANCELLED', 'REFUND_PENDING', 'REFUNDED', 'WARRANTY', 'WARRANTY_OPEN',
+]);
+
 export function buildOrderCreatedV2(order, orderChannelId) {
   const hasPay = order.total_amount > 0;
+  const closed = CLOSED_ORDER_CARD_STATUSES.has(order.status);
+  const paid = ['PAID', 'FREE', 'REFUNDED'].includes(order.payment_status);
   const E = createEmojiResolver(order.guild_id);
   const container = new ContainerBuilder().setAccentColor(accentFor(hasPay ? 'primary' : 'success'));
 
@@ -691,7 +698,11 @@ export function buildOrderCreatedV2(order, orderChannelId) {
     new TextDisplayBuilder().setContent(joinLines(
       h2(`${E('order_created')} ĐƠN HÀNG ĐÃ TẠO`),
       `${fmt.user(order.customer_id)} · ${E('order_id')} ${fmt.code(order.order_code)}`,
-      hasPay
+      closed
+        ? null
+        : hasPay && paid
+        ? `${E('payment_success')} Shop đã nhận thanh toán, đơn đang được xử lý.`
+        : hasPay
         ? `Chọn ${fmt.b('phương thức thanh toán')} bên dưới để đơn được xử lý.`
         : `${E('icon_gift')} Đơn không cần thanh toán — đưa vào hàng xử lý ngay!`,
     ))
@@ -723,7 +734,8 @@ export function buildOrderCreatedV2(order, orderChannelId) {
   const cancelBtn = new ButtonBuilder()
     .setCustomId(`order:cancel:${order.order_code}`)
     .setLabel('Hủy Đơn')
-    .setStyle(ButtonStyle.Danger);
+    .setStyle(ButtonStyle.Danger)
+    .setDisabled(closed);
   const cancelEmoji = E.component('order_cancel');
   if (cancelEmoji) cancelBtn.setEmoji(cancelEmoji);
   const actionRow = new ActionRowBuilder().addComponents(cancelBtn);

@@ -451,10 +451,21 @@ export async function probeConfiguredAiProvider() {
 async function safeReply(message, content) {
   const clean = cleanAssistantReply(content);
   if (!clean) return false;
-  await message.reply({
-    content: clean,
-    allowedMentions: { parse: [], repliedUser: false },
-  });
+  try {
+    await message.reply({
+      content: clean,
+      allowedMentions: { parse: [], repliedUser: false },
+    });
+  } catch (error) {
+    // A paused campaign channel is an expected local policy decision. The
+    // request was never sent, so suppress it instead of exposing a Discord
+    // stack trace to the customer. Other failures still reach the caller.
+    if (error?.code === 'MARKETING_PAUSED' && error?.requestNotSent === true) {
+      console.warn('[AI RESPONSE SUPPRESSED]', { code: error.code, channelId: message.channel?.id });
+      return false;
+    }
+    throw error;
+  }
   return true;
 }
 

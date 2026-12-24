@@ -1,4 +1,5 @@
 import { followUpView, saveFollowUp } from './followUp.js';
+import { readFunnel } from './webFunnel.js';
 import { readDailyCenter } from './dailyOperations.js';
 import { connectBookingOperations, recentBookingOperations } from './bookingOperations.js';
 import { readStoreHealth, readProbeSummary } from './operationsSnapshot.js';
@@ -431,6 +432,18 @@ export function registerAdminRoutes(app) {
   });
 
   // ==== 1.1 REVENUE CHART ====
+  app.get('/api/bot/admin/funnel', requireAdminRole, (req, res) => {
+    const days = Number(req.query.days ?? 30);
+    if (!Number.isSafeInteger(days) || days < 1 || days > 90) return errorResponse(res, 400, 'Khoảng ngày không hợp lệ.');
+    try {
+      res.set('Cache-Control', 'private, no-store');
+      return res.json({ ok: true, data: readFunnel(db, days) });
+    } catch (error) {
+      console.error('[WEB-FUNNEL] Không đọc được số liệu:', error.message);
+      return errorResponse(res, 500, 'Không đọc được số liệu phễu.');
+    }
+  });
+
   app.get('/api/bot/admin/revenue-chart', requireAdminRole, (req, res) => {
     try {
       // Net per day: received on that day's orders minus refunds paid out that day.

@@ -11,6 +11,7 @@ import {
   TextDisplayBuilder,
 } from 'discord.js';
 import { config } from '../config.js';
+import { isMarketingWritePaused } from '../config/marketingAutomationPolicy.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 import { accentFor } from '../utils/uiKit.js';
 import { getTicketById, getTicketByChannelId } from './ticketService.js';
@@ -21,12 +22,13 @@ import {
   getQueuePosition,
   saveOrderLogMessage,
 } from './orderService.js';
+import { sendOrderCreatedMessage } from './orderCreatedMessageService.js';
 import { getProductById, isCatalogProductPaused } from './productCatalogService.js';
 import { getGuildConfig } from './guildConfigService.js';
 import { priceBoardChannelId } from '../config/storeForums202611.js';
 import { openWarrantyTicket } from './warrantyService.js';
 import { sendOrRefreshPaymentQr, sendVietQRPayment } from './paymentService.js';
-import { buildOrderCreatedV2, buildQueuePositionV2 } from '../utils/embeds.js';
+import { buildQueuePositionV2 } from '../utils/embeds.js';
 import { buildOrderLogContent } from '../utils/formatters.js';
 import { emitStaffLog } from './staffLogService.js';
 import { emitAutomationLog } from './automationLogService.js';
@@ -204,6 +206,10 @@ export function isAiPublicChannel(message) {
 }
 
 export function shouldAiReplyInPublic(message, { mentioned = false, isStaff = false } = {}) {
+  // Promotion and campaign channels can remain paused while support stays
+  // available in tickets. Do not enqueue an AI reply there, because the
+  // Discord write boundary intentionally rejects campaign writes.
+  if (isMarketingWritePaused(message?.channel?.id)) return false;
   if (isStaff) return Boolean(mentioned);
   if (mentioned) return true;
   return isAiPublicChannel(message)
@@ -525,12 +531,12 @@ async function createVerifiedOrderFromInteraction(interaction, ticket, product, 
   const logMessage = await orderLogChannel.send({ content: buildOrderLogContent(order) });
   saveOrderLogMessage(order.order_code, logMessage.id);
   const queue = getQueuePosition(order);
-  const { container: orderContainer, actionRow: orderActionRow, flags } = buildOrderCreatedV2(order, guildConfig.order_log_channel_id);
   const { container: queueContainer, actionRow: queueActionRow } = buildQueuePositionV2(order, queue.position, queue.total);
-  await interaction.channel.send({
-    components: [orderContainer, orderActionRow, queueContainer, queueActionRow],
-    flags,
-    allowedMentions: { users: [ticket.customer_id] },
+  await sendOrderCreatedMessage({
+    ticketChannel: interaction.channel,
+    order,
+    orderChannelId: guildConfig.order_log_channel_id,
+    extraComponents: [queueContainer, queueActionRow],
   });
 
   let qrProvider = 'PAYOS';

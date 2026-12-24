@@ -914,6 +914,14 @@ export function initDatabase() {
       PRIMARY KEY(guild_id,task)
     );
 
+    CREATE TABLE IF NOT EXISTS web_funnel_daily (
+      day TEXT NOT NULL,
+      product_id INTEGER NOT NULL,
+      step TEXT NOT NULL CHECK (step IN ('view','cart')),
+      hits INTEGER NOT NULL,
+      PRIMARY KEY (day, product_id, step)
+    ) WITHOUT ROWID;
+
     CREATE TABLE IF NOT EXISTS admin_daily_ops (
       day TEXT PRIMARY KEY,
       state TEXT NOT NULL CHECK (state IN ('PENDING','SENT','CHECK')),
@@ -1310,6 +1318,7 @@ export function initDatabase() {
   ensureColumn('orders', 'completion_update_dm_message_id', 'TEXT');
   ensureColumn('orders', 'completion_staff_id', 'TEXT');
   ensureColumn('orders', 'completion_support_id', 'TEXT');
+  ensureColumn('orders', 'order_created_message_id', 'TEXT');
   ensureColumn('orders', 'ctv_order_log_channel_id', 'TEXT');
   ensureColumn('orders', 'ctv_order_log_message_id', 'TEXT');
   ensureColumn('orders', 'payment_expired_at', 'TEXT');
