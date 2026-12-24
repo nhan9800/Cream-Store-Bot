@@ -21,7 +21,7 @@ import {
   getQueuePosition,
   saveOrderLogMessage,
 } from './orderService.js';
-import { getProductById } from './productCatalogService.js';
+import { getProductById, isCatalogProductPaused } from './productCatalogService.js';
 import { getGuildConfig } from './guildConfigService.js';
 import { priceBoardChannelId } from '../config/storeForums202611.js';
 import { openWarrantyTicket } from './warrantyService.js';
@@ -363,7 +363,9 @@ export async function triageWarrantyMessage(message, ticket) {
 function resolveOrderProduct(guildId, productId) {
   const product = getProductById(Number(productId));
   if (isGeminiSalePaused(product)) throw new Error(GEMINI_PAUSE_NOTICE);
-  if (!product || Number(product.is_active) !== 1) throw new Error('Sản phẩm này hiện không còn mở bán.');
+  if (!product || Number(product.is_active) !== 1 || isCatalogProductPaused(product)) {
+    throw new Error('Sản phẩm này đang tạm ngưng nhận đơn mới.');
+  }
   if (!['WEB', String(guildId)].includes(String(product.guild_id))) throw new Error('Sản phẩm không thuộc cửa hàng này.');
   if (!Number.isFinite(Number(product.price)) || Number(product.price) <= 0) {
     throw new Error('Sản phẩm cần staff báo giá trước khi tạo đơn.');

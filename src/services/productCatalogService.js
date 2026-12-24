@@ -1,4 +1,5 @@
 import { isGeminiSalePaused, GEMINI_PAUSE_NOTICE } from '../config/geminiProAntigravity202611.js';
+import { config } from '../config.js';
 import { readWebCatalog } from './webCatalog.js';
 import { db, nowIso } from '../database/db.js';
 import { resolveProductEmoji } from './emojiService.js';
@@ -8,6 +9,33 @@ import { aiProductDuration } from '../utils/aiProductFacts.js';
 // Product Catalog CRUD
 // ═══════════════════════════════════════════════
 
+function normalizedCatalogValue(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+export function isCatalogProductPaused(productOrService) {
+  const paused = Array.isArray(config.pausedCatalogServices)
+    ? config.pausedCatalogServices
+    : [];
+  if (!paused.length) return false;
+
+  const product = productOrService && typeof productOrService === 'object'
+    ? productOrService
+    : { service_type: productOrService };
+  const serviceType = normalizedCatalogValue(product.service_type);
+  const productKey = normalizedCatalogValue(product.product_key);
+  const name = normalizedCatalogValue(product.name);
+
+  return paused.some((service) => {
+    if (!service) return false;
+    if (service === serviceType) return true;
+    return service === 'spotify'
+      && (serviceType === 'spotify'
+        || productKey.startsWith('spotify-premium-')
+        || /\bspotify\b/.test(name));
+  });
+}
+
 export function getActiveProducts(guildId) {
   let products = readWebCatalog(db);
   if (!products || products.length === 0) {
@@ -15,7 +43,7 @@ export function getActiveProducts(guildId) {
       'SELECT * FROM product_catalog WHERE guild_id = ? AND is_active = 1 ORDER BY sort_order ASC, id ASC'
     ).all(guildId);
   }
-  return products;
+  return products.filter((product) => !isCatalogProductPaused(product));
 }
 
 export function getAllProducts(guildId) {

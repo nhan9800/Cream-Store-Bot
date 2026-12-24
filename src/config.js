@@ -154,6 +154,12 @@ export const config = {
   clientId: getEnv('CLIENT_ID'),
   guildId: getEnv('GUILD_ID'),
   databasePath: getEnv('DATABASE_PATH', './data/shopbot.sqlite'),
+  // Product families listed here are temporarily unavailable for new orders.
+  // Historical orders and admin records remain accessible.
+  pausedCatalogServices: (getEnv('PAUSED_CATALOG_SERVICES', 'spotify') || '')
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean),
   feedbackTimeoutHours: Number.parseInt(getEnv('FEEDBACK_TIMEOUT_HOURS', '48'), 10),
   defaultDeliveryNotes: getMultilineEnv(
     isStoreTwoEnvironment ? 'GLOBAL_DEFAULT_DELIVERY_NOTES' : 'DEFAULT_DELIVERY_NOTES',
