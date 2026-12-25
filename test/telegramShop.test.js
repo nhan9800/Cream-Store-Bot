@@ -759,7 +759,8 @@ describe('animated emoji and media', () => {
     for (const slot of Object.keys(EMOJI)) {
       const file = fs.readFileSync(`assets/telegram/emoji/${slot}.webm`);
       expect(file.subarray(0, 4).toString('hex')).toBe('1a45dfa3');
-      expect(file.length).toBeLessThanOrEqual(256 * 1024);
+      // Video stickers may be 256 KB, but custom emoji only 64 KB; one larger file refuses the whole pack.
+      expect(file.length, slot).toBeLessThanOrEqual(64 * 1024);
     }
   });
 
@@ -820,6 +821,17 @@ describe('animated emoji and media', () => {
     online = true; clock = 21_000; await pack.prepare('Bot');
     expect(added).toEqual([`attach://${Object.keys(EMOJI)[51]}`]);
     expect(pack.status()).toBe('READY');
+  });
+
+  it('says when Telegram refuses the artwork, with the reason in the log', async () => {
+    let clock = 0;
+    const warn = vi.fn(), call = vi.fn(async method => { throw new TelegramError(400, { description: method === 'createNewStickerSet' ? 'Bad Request: file is too big' : 'Bad Request: STICKERSET_INVALID' }); });
+    const pack = createEmojiPack({ call, ownerId: 5, now: () => clock, log: { log() {}, warn }, readFile: () => Buffer.from('x') });
+    await pack.prepare('Bot');
+    expect(pack.status()).toBe('REFUSED');
+    expect(warn.mock.calls[0].join(' ')).toContain('file is too big');
+    clock = 60_000; await pack.prepare('Bot');
+    expect(call).toHaveBeenCalledTimes(2);
   });
 
   it('leaves no ordinary emoji in the private chat once the pack is ready', () => {

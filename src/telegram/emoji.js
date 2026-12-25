@@ -58,10 +58,11 @@ export function createEmojiPack({ call, ownerId, now = Date.now, log = console, 
     if (status === 'READY' || !username || (!force && now() < nextTry)) return Promise.resolve();
     nextTry = now() + RETRY_MS;
     flight ||= load(username).then(() => { failures = 0; }, error => {
-      status = 'FAILED';
-      // A refusal needs the owner; a lost connection, common right after a restart, only needs another try.
+      // A refusal needs new artwork or the owner; a lost connection, common right after a restart, only needs another try.
+      status = error.code === 400 ? 'REFUSED' : 'FAILED';
       if (error.code !== 400) nextTry = now() + Math.max((error.retryAfter ?? 0) * 1000, Math.min(RETRY_MS, SOON_MS * 2 ** failures++));
-      log.warn('[TELEGRAM-SHOP] EMOJI_PACK_PENDING', error.code);
+      // Telegram's reason names only the sticker problem here, never a chat or a message.
+      log.warn('[TELEGRAM-SHOP] EMOJI_PACK_PENDING', error.code, error.description || '');
     }).finally(() => { flight = null; });
     return flight;
   }
