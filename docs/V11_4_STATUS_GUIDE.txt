@@ -39,7 +39,7 @@ BIẾN .ENV TÙY CHỌN
 PRESENCE_ROTATION_INTERVAL_MINUTES=1
 
 Các trạng thái sẽ tự xoay:
-- Cream Store | /oder
+- Cream Store | /order
 - PayOS thanh toán tự động
 - X đơn đang xử lý
 - Y đơn đã hoàn thành

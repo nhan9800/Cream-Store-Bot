@@ -53,7 +53,7 @@ npm run confirm:webhook
 
 ## Flow gợi ý
 1. Khách mở ticket từ panel
-2. Staff chạy `/oder`
+2. Staff chạy `/order`
 3. Nếu có giá tiền, bot tự gửi embed QR + nút checkout PayOS trong ticket
 4. Khách thanh toán trên PayOS
 5. PayOS bắn webhook -> bot tự đổi trạng thái đơn sang `ĐANG XỬ LÍ`
@@ -64,7 +64,7 @@ npm run confirm:webhook
 - `/setup-ticket`
 - `/setup-payos`
 - `/setup-bank` (alias cũ để xem cấu hình PayOS)
-- `/oder`
+- `/order`
 - `/qr`
 - `/hoanthanh`
 - `/done`
