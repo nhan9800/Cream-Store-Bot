@@ -1,5 +1,7 @@
 import { db } from '../database/db.js';
+import { isClaudeProProduct } from '../config/claudeProTerms202611.js';
 import { isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
+import { isNitroRenewalProduct } from '../config/nitroPricing202611.js';
 import { getPriceBoardProducts, priceBoardFacts } from './autoSetupPriceBoardService.js';
 import { isCatalogProductPaused } from './productCatalogService.js';
 import { readWebCatalog } from './webCatalog.js';
@@ -14,7 +16,11 @@ const isLegacyDecor = product => /^(?:discord[-_\s]+)?decor$/i.test(String(produ
   || /^decor-/i.test(product.product_key || '') || /^(?:discord\s+decor|decor\s+discord)\b/i.test(product.name || '');
 const CATEGORY = { service: 'Dịch vụ', ai: 'AI & công cụ', game: 'Game', netflix: 'Giải trí', streaming: 'Giải trí', youtube: 'Giải trí', spotify: 'Giải trí' };
 
-/** The price list for Telegram. Buying continues on the website, which owns sign-in, eligibility and terms. */
+/**
+ * The price list for Telegram. Two packs are bought on the website only: Claude Pro
+ * needs its terms accepted there, and the returning-customer Nitro price needs the
+ * Discord account whose earlier order proves it.
+ */
 export function listShopProducts({ websiteUrl = null } = {}) {
   return readPublishedProducts()
     .filter(product => !isLegacyDecor(product) && !isGeminiSalePaused(product) && Number.isSafeInteger(product.price) && product.price > 0)
@@ -23,6 +29,8 @@ export function listShopProducts({ websiteUrl = null } = {}) {
       originalPriceVnd: product.original_price > product.price ? product.original_price : null,
       category: CATEGORY[String(product.service_type || '').toLowerCase()] ?? 'Tiện ích',
       ...priceBoardFacts(product), description: product.description || null, onWebsite: true,
+      buyInChat: !isClaudeProProduct(product) && !isNitroRenewalProduct(product),
+      productId: product.id, serviceType: product.service_type || null, durationMonths: product.duration_months ?? null, durationDays: product.duration_days ?? null,
       url: websiteUrl ? new URL(`/products/${product.id}`, websiteUrl).href : null,
     }));
 }

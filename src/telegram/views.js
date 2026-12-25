@@ -60,17 +60,18 @@ const CHANNEL_NOTE = {
   BOT_NOT_ADMIN: 'Bot chưa là quản trị viên có quyền đăng tin trong kênh, nên khách chưa xem được giá.',
 };
 
-export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, channel = null } = {}) {
+export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, channel = null, noelFrom = null } = {}) {
   return { media: 'home', caption: lines(
     ui.name(), '', `<b>Chào ${clip(firstName, 40) || 'bạn'}, mua hàng chỉ 3 bước</b>`,
     box(`${ui.e('cart')} Chọn gói bạn cần`,
-      `${ui.e('globe')} Bấm “Mua trên website” để đặt và thanh toán`,
-      `${ui.e('gift')} Nhận hàng và theo dõi đơn trên website`),
+      `${ui.e('qr')} Quét QR, tiền vào là máy tự xác nhận`,
+      `${ui.e('gift')} Shop gửi hàng vào chat này`),
     `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 12 tháng</code>`,
     waiting !== null && CHANNEL_NOTE[channel] && `\n${ui.e('alert')} <i>${CHANNEL_NOTE[channel]}</i>`),
   keyboard: [
     ...(waiting === null ? [] : [[ui.button('gift', `Đơn chờ bạn giao · ${waiting}`, go('dlist'), 'primary')], [ui.button('rocket', 'Đăng thông báo', go('news'))]]),
     [ui.button('cart', 'Mua hàng', go('shop'), 'success')],
+    ...(noelFrom ? [[ui.button('gift', `Giá Noel · từ ${money(noelFrom)}`, go('noel'), 'danger')]] : []),
     [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ui.button('search', 'Tìm gói', go('find'))],
     [ui.button('support', 'Hỗ trợ', go('help')), ...groupButton(ui, groupUrl)],
     ...(websiteUrl ? [[ui.button('globe', 'Website', { url: websiteUrl })]] : []),
@@ -89,7 +90,7 @@ const SOURCE = { web: ['globe', 'Mua trên website'], discord: ['discord', 'Mua 
 // Staff type some product names by hand, so anything that may identify a buyer hides the whole name.
 const PERSONAL = /@|https?:|www\.|\.(?:com|net|vn|gg)\b|\d(?:[\s.-]?\d){7,}|[:|]/i;
 /** Under everything the bot posts in public. */
-export const shopButtons = (ui, { shopUrl, websiteUrl }) => [[...(shopUrl ? [ui.button('cart', 'Xem bảng giá', { url: shopUrl }, 'success')] : []), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])]];
+export const shopButtons = (ui, { shopUrl, websiteUrl }) => [[...(shopUrl ? [ui.button('cart', 'Mua trên Telegram', { url: shopUrl }, 'success')] : []), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])]];
 /** Public post: never the buyer, the order code or the amount. */
 export function noticeView(ui, order, { shopUrl, websiteUrl }) {
   const [icon, source] = SOURCE[order.source], name = order.listed || !PERSONAL.test(order.productName) ? order.productName : 'Dịch vụ tại Cenar Store';
@@ -142,23 +143,29 @@ export const findView = ui => ({ media: 'home', caption: lines(`${ui.e('search')
   'Gõ tên rồi gửi vào đây. Ví dụ:', '<code>chatgpt 1 tháng</code>', '<code>capcut 12 tháng</code>', '<code>youtube</code>'),
 keyboard: [[ui.button('cart', 'Xem tất cả gói', go('shop'), 'success')], homeRow(ui)] });
 
-const maxQuantity = offer => (offer.unlimited ? 10 : Math.max(1, Math.min(10, offer.stock)));
+const maxQuantity = offer => (offer.unlimited || offer.onWebsite ? 10 : Math.max(1, Math.min(10, offer.stock)));
 export const clampQuantity = (offer, quantity) => Math.min(Math.max(1, quantity || 1), maxQuantity(offer));
 
-/** A pack from the website and Discord price list. Its payment page is on the website. */
-const websiteItemView = (ui, offer, group) => ({ media: 'home', caption: lines(`${ui.e(group.icon)} <b>${clip(offer.name, 110)}</b>`,
+const quantityRow = (ui, offer, quantity) => (maxQuantity(offer) > 1 ? [[...(quantity > 1 ? [ui.button('minus', 'Bớt', go(`item:${offer.ref}:${quantity - 1}`))] : []),
+  ui.button(null, `Số lượng: ${quantity}`, go('noop')),
+  ...(quantity < maxQuantity(offer) ? [ui.button('plus', 'Thêm', go(`item:${offer.ref}:${quantity + 1}`))] : [])]] : []);
+const buyRow = (ui, offer, quantity) => [ui.button('cart', `Mua ngay · ${money(offer.unitPriceVnd * quantity)}`, go(`buy:${offer.ref}:${quantity}`), 'success')];
+
+/** A pack from the website and Discord price list. The few that need the website's own checks are bought there. */
+const catalogueItemView = (ui, offer, group, quantity) => ({ media: 'home', caption: lines(`${ui.e(group.icon)} <b>${clip(offer.name, 110)}</b>`,
   box(`${ui.e('price')} ${offer.originalPriceVnd ? `<s>${money(offer.originalPriceVnd)}</s> ` : ''}<b>${money(offer.unitPriceVnd)}</b>`,
     offer.termLabel && `${ui.e('clock')} Thời hạn: ${clip(offer.termLabel, 80)}`,
     offer.warrantyLabel && `${ui.e('shield')} ${clip(offer.warrantyLabel, 170)}`),
   offer.description && clip(offer.description, 380), '',
-  `${ui.e('info')} <i>${offer.url ? 'Gói này đặt và thanh toán trên website, cùng giá với Discord.' : 'Bấm Hỏi shop để đặt gói này.'}</i>`),
-keyboard: [...(offer.url ? [[ui.button('cart', `Mua trên website · ${money(offer.unitPriceVnd)}`, { url: offer.url }, 'success')]] : []),
-  [ui.button('support', 'Hỏi shop', go('help'))], [ui.button('back', group.name, go(`list:${group.id}:0`)), ...homeRow(ui)]] });
+  `${ui.e('info')} <i>${offer.buyInChat ? 'Cần email, link hay thông tin khác thì shop hỏi bạn ngay trong chat này sau khi thanh toán.' : offer.url ? 'Gói này cần xác nhận điều kiện nên đặt trên website, cùng giá.' : 'Bấm Hỏi shop để đặt gói này.'}</i>`),
+keyboard: [...(offer.buyInChat ? [...quantityRow(ui, offer, quantity), buyRow(ui, offer, quantity)] : []),
+  ...(offer.url && !offer.buyInChat ? [[ui.button('cart', `Mua trên website · ${money(offer.unitPriceVnd)}`, { url: offer.url }, 'success')]] : []),
+  [...(offer.url && offer.buyInChat ? [ui.button('globe', 'Xem trên website', { url: offer.url })] : []), ui.button('support', 'Hỏi shop', go('help'))], [ui.button('back', group.name, go(`list:${group.id}:0`)), ...homeRow(ui)]] });
 
 export function itemView(ui, offer, quantity = 1) {
-  if (offer.onWebsite) return websiteItemView(ui, offer, groupOf(offer));
-  const group = groupOf(offer), max = maxQuantity(offer);
+  const group = groupOf(offer);
   quantity = clampQuantity(offer, quantity);
+  if (offer.onWebsite) return catalogueItemView(ui, offer, group, quantity);
   return { media: 'home', caption: lines(`${ui.e(group.icon)} <b>${clip(offer.name, 110)}</b>`,
     box(`${ui.e('price')} <b>${money(offer.unitPriceVnd)}</b> mỗi gói`,
       offer.termLabel && `${ui.e('clock')} Thời hạn: ${clip(offer.termLabel, 80)}`,
@@ -167,10 +174,7 @@ export function itemView(ui, offer, quantity = 1) {
       `${ui.e('package')} ${offer.unlimited ? 'Luôn sẵn hàng' : `Còn ${offer.stock} gói`}`),
     offer.comparisonDisclosure && `${ui.e('info')} <i>${clip(offer.comparisonDisclosure, 260)}</i>`),
   keyboard: [
-    ...(max > 1 ? [[...(quantity > 1 ? [ui.button('minus', 'Bớt', go(`item:${offer.ref}:${quantity - 1}`))] : []),
-      ui.button(null, `Số lượng: ${quantity}`, go('noop')),
-      ...(quantity < max ? [ui.button('plus', 'Thêm', go(`item:${offer.ref}:${quantity + 1}`))] : [])]] : []),
-    [ui.button('cart', `Mua ngay · ${money(offer.unitPriceVnd * quantity)}`, go(`buy:${offer.ref}:${quantity}`), 'success')],
+    ...quantityRow(ui, offer, quantity), buyRow(ui, offer, quantity),
     [ui.button('back', group.name, go(`list:${group.id}:0`)), ...homeRow(ui)],
   ] };
 }
@@ -179,11 +183,11 @@ export function quoteView(ui, quote, offer) {
   return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Kiểm tra lại đơn nhé</b>`,
     box(`${ui.e('package')} <b>${clip(quote.productName, 110)}</b> × ${quote.quantity}`,
       `${ui.e('price')} Tổng tiền: <b>${money(quote.totalPriceVnd)}</b>`,
-      `${ui.e('clock')} ${clip(quote.termLabel, 80)}`,
-      `${ui.e('shield')} ${clip(quote.warrantyLabel, 150)}`,
+      quote.termLabel && `${ui.e('clock')} ${clip(quote.termLabel, 80)}`,
+      quote.warrantyLabel && `${ui.e('shield')} ${clip(quote.warrantyLabel, 150)}`,
       quote.accountForm && `${ui.e('key')} ${clip(quote.accountForm, 150)}`),
     `${ui.e('alert')} <b>Thanh toán trước:</b> Shop chuẩn bị và gửi hàng sau khi nhận tiền, nên có thể cần chờ thêm. Chỉ tiếp tục nếu bạn đồng ý chờ.`, '',
-    '<i>Giá và tồn kho được kiểm tra lại trước khi tạo đơn.</i>'),
+    '<i>Giá được kiểm tra lại trước khi tạo đơn.</i>'),
   keyboard: [[ui.button('check', 'Đồng ý, lấy mã QR', go(`ok:${quote.quoteId}`), 'success')],
     [ui.button('back', 'Xem lại gói', go(offer ? `item:${offer.ref}:${quote.quantity}` : 'shop')), ...homeRow(ui)]] };
 }
@@ -192,7 +196,7 @@ export function orderState(order) {
   if (order.status === 'PENDING_PAYMENT') return 'unpaid';
   if (['CANCELLED', 'REFUNDED'].includes(order.status)) return 'closed';
   if (order.status === 'COMPLETED' || order.deliveryStatus === 'DELIVERED') return 'done';
-  if (['REVIEW', 'BLOCKED'].includes(order.deliveryStatus)) return 'review';
+  if (['REVIEW', 'BLOCKED'].includes(order.deliveryStatus) || ['REFUND_PENDING', 'FAILED'].includes(order.status)) return 'review';
   return order.hasGoods ? 'ready' : 'working';
 }
 export const STATE_MEDIA = Object.freeze({ unpaid: 'qr', working: 'work', ready: 'work', review: 'work', done: 'done', closed: 'home' });
@@ -212,7 +216,7 @@ export function orderView(ui, order, state = orderState(order)) {
     closed: `${ui.e('cross')} <b>${order.status === 'REFUNDED' ? 'Đơn đã hoàn tiền' : 'Đơn đã hủy'}</b>`,
   }[state];
   const note = {
-    working: 'Shop sẽ gửi hàng vào chat này. Bạn không cần chuyển thêm hay đặt lại.', ready: 'Hàng đang được gửi vào chat này.',
+    working: 'Shop sẽ gửi hàng vào chat này, cần thêm thông tin thì shop hỏi bạn tại đây. Bạn không cần chuyển thêm hay đặt lại.', ready: 'Hàng đang được gửi vào chat này.',
     review: 'Tiền và đơn của bạn đã được ghi nhận. Cần gấp thì bấm Hỗ trợ và gửi mã đơn.',
     done: order.hasDelivery ? 'File hàng nằm ngay trong chat. Bạn có thể lấy lại bất cứ lúc nào.' : 'Shop đã giao hàng cho bạn. Chưa thấy hàng thì bấm Hỗ trợ và gửi mã đơn.',
     closed: order.paymentStatus === 'UNPAID' || order.paymentStatus === 'CANCELLED' ? 'Mã QR cũ không còn dùng được. Vui lòng không chuyển tiền vào mã đó.' : 'Cần đối chiếu thì bấm Hỗ trợ và gửi mã đơn.',
@@ -253,9 +257,10 @@ export const cancelView = (ui, order) => ({ media: 'home', caption: lines(`${ui.
   'Nếu bạn vừa chuyển tiền, đừng hủy. Bấm “Giữ đơn” rồi chờ bot xác nhận.'),
 keyboard: [[ui.button('cross', 'Hủy đơn', go(`stopok:${order.orderCode}`), 'danger'), ui.button('check', 'Giữ đơn', go(`pay:${order.orderCode}`), 'success')]] });
 
+const linkedRow = ui => [ui.button('globe', 'Đơn Discord, website', go('web:0'), 'primary')];
 export function ordersView(ui, orders, page, hasMore) {
-  if (!orders.length) return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Bạn chưa có đơn nào${page ? ' ở trang này' : ''}</b>`, '', 'Đơn đặt trên website thì xem tại website nhé.'),
-    keyboard: [[ui.button('cart', 'Mua hàng', go('shop'), 'success')], homeRow(ui)] };
+  if (!orders.length) return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Bạn chưa có đơn nào${page ? ' ở trang này' : ''}</b>`, '', 'Đơn mua trong chat này sẽ hiện ở đây.'),
+    keyboard: [[ui.button('cart', 'Mua hàng', go('shop'), 'success')], linkedRow(ui), homeRow(ui)] };
   return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Đơn của bạn</b>`, '',
     ...orders.map(order => {
       const [icon, text] = STATE_TEXT[orderState({ ...order, hasGoods: order.hasDelivery })];
@@ -263,7 +268,23 @@ export function ordersView(ui, orders, page, hasMore) {
     })),
   keyboard: [...orders.map(order => [ui.button(STATE_TEXT[orderState({ ...order, hasGoods: order.hasDelivery })][0], `${order.orderCode} · ${label(order.productName, 26)}`, go(`view:${order.orderCode}`))]),
     ...(page || hasMore ? [[...(page ? [ui.button('back', 'Mới hơn', go(`orders:${page - 1}`))] : []), ...(hasMore ? [ui.button('next', 'Cũ hơn', go(`orders:${page + 1}`))] : [])]] : []),
-    homeRow(ui)] };
+    linkedRow(ui), homeRow(ui)] };
+}
+
+/** Orders of the linked Discord account. Read-only: goods and payment stay where the order was made. */
+export function linkedOrdersView(ui, link, orders, page, hasMore, { websiteUrl } = {}) {
+  if (!link) return { media: 'home', caption: lines(`${ui.e('globe')} <b>Xem đơn Discord và website tại đây</b>`,
+    box(`${ui.e('discord')} Vào server Discord của shop, gõ lệnh <code>/telegram</code>`, `${ui.e('next')} Bấm nút bot gửi riêng cho bạn, rồi chọn Bắt đầu`),
+    'Bạn chỉ cần làm một lần. Bot hiện mã đơn, tên gói, số tiền và trạng thái, không hiện tài khoản hay mật khẩu.'),
+  keyboard: [...(websiteUrl ? [[ui.button('globe', 'Mở website', { url: websiteUrl })]] : []), [ui.button('back', 'Đơn của tôi', go('orders:0')), ...homeRow(ui)]] };
+  return { media: 'home', caption: lines(`${ui.e('globe')} <b>Đơn Discord, website</b>${link.discordName ? ` · <code>${esc(link.discordName)}</code>` : ''}`, '',
+    ...(orders.length ? orders.map(order => {
+      const [icon, text] = STATE_TEXT[orderState(order)];
+      return `${ui.e(icon)} <code>${esc(order.orderCode)}</code> · ${text}\n${clip(order.productName, 60)} · ${money(order.totalAmount)} · ${when(order.createdAt)}\n`;
+    }) : [`Chưa có đơn nào${page ? ' ở trang này' : ''}.`])),
+  keyboard: [...(page || hasMore ? [[...(page ? [ui.button('back', 'Mới hơn', go(`web:${page - 1}`))] : []), ...(hasMore ? [ui.button('next', 'Cũ hơn', go(`web:${page + 1}`))] : [])]] : []),
+    ...(websiteUrl ? [[ui.button('globe', 'Mở đơn trên website', { url: new URL('/orders', websiteUrl).href }, 'primary')]] : []),
+    [ui.button('cross', 'Ngắt nối', go('unweb')), ui.button('back', 'Đơn của tôi', go('orders:0'))], homeRow(ui)] };
 }
 
 /** Support is a chat with the bot in between: whatever the buyer writes after opening this goes to the shop. */
@@ -291,7 +312,7 @@ export function goodsView(ui, delivery) {
 }
 
 export const goodsFile = delivery => Buffer.from(`\uFEFF${[
-  'CENAR STORE', `Mã đơn: ${delivery.orderCode}`, `Sản phẩm: ${delivery.productName}`, `Thời hạn: ${delivery.termLabel}`, `Bảo hành: ${delivery.warrantyLabel}`, '',
+  'CENAR STORE', `Mã đơn: ${delivery.orderCode}`, `Sản phẩm: ${delivery.productName}`, ...(delivery.termLabel ? [`Thời hạn: ${delivery.termLabel}`] : []), ...(delivery.warrantyLabel ? [`Bảo hành: ${delivery.warrantyLabel}`] : []), '',
   ...delivery.items.flatMap((item, i) => [delivery.items.length > 1 ? `----- Gói ${i + 1}/${delivery.items.length} -----` : '----- Thông tin nhận hàng -----', item, '']),
 ].join('\r\n')}`, 'utf8');
 

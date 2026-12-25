@@ -8,6 +8,8 @@ const databasePath = vi.hoisted(() => {
     ENCRYPTION_KEY: 'synthetic-telegram-encryption-key-never-used-in-production' });
   return value;
 });
+const username = vi.hoisted(() => vi.fn(() => null));
+vi.mock('../src/telegram/index.js', async original => ({ ...await original(), getTelegramShopUsername: username }));
 vi.mock('../src/services/ctvOrderLogService.js', () => ({ syncCtvOrderLog: vi.fn().mockResolvedValue(null) }));
 vi.mock('../src/services/adminOrderCenterService.js', () => ({
   markAdminOrderReminderLifecycleChanged: vi.fn(), scheduleAdminOrderCenterRefresh: vi.fn(),
@@ -28,7 +30,12 @@ import { getLeaderboardRows } from '../src/services/leaderboardService.js';
 import { queueCustomerRoleSync } from '../src/services/customerRoleSyncService.js';
 import { buildOrderLogV2Update } from '../src/utils/embeds.js';
 import { STORE_ONE_GUILD_ID } from '../src/utils/locale.js';
-import { telegramShopServices } from '../src/telegram/index.js';
+import { finalizePaidOrder } from '../src/services/paymentService.js';
+import { createTelegramLinks } from '../src/services/telegramLinkService.js';
+import { noelSale } from '../src/services/noelOffers.js';
+import { linkedOrdersView } from '../src/telegram/views.js';
+import { saleItemView, saleProductView, saleView } from '../src/telegram/noel.js';
+import { createPackOrders, routeTelegramOrders, telegramShopServices } from '../src/telegram/index.js';
 import { isTelegramCustomer, telegramCustomerId, telegramIdFrom } from '../src/utils/telegramCustomer.js';
 import { createTelegramApi, TelegramError } from '../src/telegram/api.js';
 import { channelTarget, groupLink } from '../src/telegram/channel.js';
@@ -48,9 +55,9 @@ let sequence = 0;
 const json = data => new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });
 const visible = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
-function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, groupUrl = null, products = () => [], supplierPacks = true } = {}) {
+function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, groupUrl = null, products = () => [], supplierPacks = true, start = NOW } = {}) {
   const n = ++sequence, userId = 5000 + n, customerId = telegramCustomerId(userId);
-  let clock = NOW, messageId = 100;
+  let clock = start, messageId = 100;
   const posts = [];
   const provider = createDopermindClient({ apiKey: 'synthetic-telegram-provider-key', enforceRateLimits: false, fetchImpl: async (url, options) => {
     const { pathname } = new URL(url);
@@ -78,13 +85,15 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, 
   const checkout = createSupplierAutobuyCheckout({ database: db, enabled: () => true, engine, payosLink, syncPayos: async () => null, verifyCancellation: async () => true, cancelUnpaid: cancelOrder,
     guildConfig: () => ({ order_log_channel_id: '1514607026247045121' }), customerFlag: () => ({}), ticketMute: () => ({}), publishOrder: async () => null });
   const at = args => ({ client, guildId: STORE_ONE_GUILD_ID, ...args });
+  const outside = { verifyCancellation: vi.fn(async () => {}), syncPayos: vi.fn(async () => null), publishOrder: vi.fn(async () => {}), refreshOrder: vi.fn(async () => {}), ticketMute: vi.fn(() => ({})) };
+  const routed = routeTelegramOrders(createPackOrders({ products, now: () => clock, payosLink, guildConfig: () => ({ order_log_channel_id: '1514607026247045121' }), customerFlag: () => ({}), ...outside }), {
+    quote: args => engine.prepareSupplierCheckout(args), confirm: args => checkout.confirm(args), pay: args => checkout.payment({ ...args, method: 'PAYOS' }), status: args => checkout.status(args),
+    order: async args => engine.getSupplierOrderForCustomer(args), goods: async args => engine.getSupplierDeliveryForCustomer(args),
+    delivered: async args => engine.acknowledgeSupplierDeliveryRetrieval(args), handOver: async args => engine.handOverTelegramOrder(args), cancel: args => checkout.cancel({ ...args, provider: 'dopermind' }),
+  });
   const services = {
-    products, offers: supplierPacks ? async () => (await catalog.getOffers()).offers : undefined, quote: args => engine.prepareSupplierCheckout(at(args)), confirm: args => checkout.confirm(at(args)),
-    pay: args => checkout.payment(at({ ...args, method: 'PAYOS' })), status: args => checkout.status(at(args)), order: async args => engine.getSupplierOrderForCustomer(at(args)),
-    orders: async args => engine.listSupplierOrdersForCustomer(at(args)), goods: async args => engine.getSupplierDeliveryForCustomer(at(args)),
-    delivered: vi.fn(async args => engine.acknowledgeSupplierDeliveryRetrieval(at(args))),
-    handOver: vi.fn(async args => engine.handOverTelegramOrder(at(args))),
-    cancel: args => checkout.cancel(at({ ...args, provider: 'dopermind' })), closeTicket: id => closeTicketIfOpen(id, client.user.id),
+    ...Object.fromEntries(Object.entries(routed).map(([name, operation]) => [name, name === 'readQuote' ? operation : vi.fn(async args => operation(at(args)))])),
+    products, offers: supplierPacks ? async () => (await catalog.getOffers()).offers : undefined, closeTicket: id => closeTicketIfOpen(id, client.user.id),
   };
   const calls = [];
   const call = vi.fn(async (method, params = {}, options = {}) => {
@@ -125,7 +134,7 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, 
     },
     async give(text) { await owner.reply(text); await owner.press('Gửi cho khách'); },
   };
-  return { userId, customerId, shop, restart: open, owner, calls, client, engine, services, posts, payosLink, discordSend, last, shown, buttons, tap, press,
+  return { outside, userId, customerId, shop, restart: open, owner, calls, client, engine, services, posts, payosLink, discordSend, last, shown, buttons, tap, press,
     say: (text, extra = {}) => shop.handleUpdate({ message: { message_id: 1, text, from, chat, ...extra } }),
     raw: update => shop.handleUpdate(update), from, chat,
     code: () => db.prepare('SELECT order_code AS code FROM orders WHERE customer_id=? ORDER BY id DESC').get(customerId)?.code,
@@ -439,7 +448,7 @@ describe('Telegram shop with the real order engine', () => {
     expect(t.services.handOver).not.toHaveBeenCalled();
   });
 
-  it('reads the website and Discord price list live, and sends the buyer to the website to pay', async () => {
+  it('reads the website and Discord price list live, and takes the price again before an order is made', async () => {
     const products = () => listShopProducts({ websiteUrl: 'https://cenarstore.xyz' }), t = fixture({ products });
     const published = new Map(readPublishedProducts().map(product => [`shop:${product.id}`, product.price]));
     expect(products().length).toBeGreaterThan(30);
@@ -455,10 +464,12 @@ describe('Telegram shop with the real order engine', () => {
       await t.press('71.234đ');
       expect(visible(t.shown())).toContain(name);
       expect(t.shown()).toContain('<b>71.234đ</b>');
-      expect(t.buttons().find(button => button.text.includes('Mua trên website')).url).toBe(`https://cenarstore.xyz/products/${id}`);
-      expect(t.buttons().some(button => /^(buy|ok):/.test(button.callback_data ?? ''))).toBe(false);
+      expect(t.buttons().find(button => button.text.includes('Xem trên website')).url).toBe(`https://cenarstore.xyz/products/${id}`);
       await t.tap(`buy:${ref}:3`);
-      expect(t.buttons().some(button => button.text.includes('Mua trên website'))).toBe(true);
+      expect(t.shown()).toContain('<b>213.702đ</b>');
+      db.prepare('UPDATE product_catalog SET price=81234 WHERE id=?').run(id);
+      await t.press('Đồng ý');
+      expect(t.shown()).toContain('Giá hoặc điều kiện vừa đổi');
       expect(t.code()).toBeUndefined();
       db.prepare('UPDATE product_catalog SET is_active=0 WHERE id=?').run(id);
       await t.tap(`item:${ref}:1`);
@@ -479,6 +490,21 @@ describe('Telegram shop with the real order engine', () => {
     }
     await t.say(NAME);
     expect(t.buttons().some(button => button.text.includes(NAME))).toBe(false);
+  });
+
+  it('keeps packs with website-only checks on the website', async () => {
+    const products = () => listShopProducts({ websiteUrl: 'https://cenarstore.xyz' }), only = products().filter(product => !product.buyInChat);
+    expect(only.map(product => product.name).join()).toMatch(/Claude Pro/);
+    expect(only.length).toBeLessThanOrEqual(2);
+    const t = fixture({ products, supplierPacks: false });
+    await t.say('claude pro');
+    const ref = t.buttons().find(button => button.callback_data?.startsWith('item:')).callback_data.split(':')[1];
+    for (const data of [`item:${ref}:1`, `buy:${ref}:1`]) {
+      await t.tap(data);
+      expect(t.buttons().find(button => button.text.includes('Mua trên website')).url).toContain('/products/');
+      expect(t.buttons().some(button => /^(buy|ok):/.test(button.callback_data ?? ''))).toBe(false);
+    }
+    await expect(t.services.quote({ customerId: t.customerId, productKey: only[0].productKey, quantity: 1 })).rejects.toMatchObject({ code: 'PRODUCT_UNAVAILABLE' });
   });
 
   it('finds packs from typed text and escapes customer text', async () => {
@@ -505,6 +531,246 @@ describe('Telegram shop with the real order engine', () => {
     expect(syncRoles).not.toHaveBeenCalled();
     expect(sendNotice).not.toHaveBeenCalled();
     expect(db.prepare("SELECT COUNT(*) AS n FROM staff_logs WHERE related_order_code=? AND action='PAYMENT_CONFIRMED_PENDING_DELIVERY'").get(code).n).toBe(1);
+  });
+});
+
+describe('shop packs paid inside the chat', () => {
+  const products = () => listShopProducts({ websiteUrl: 'https://cenarstore.xyz' });
+  const make = (options = {}) => fixture({ products, supplierPacks: false, ...options });
+  const receipt = code => ({ amount: getOrderByCode(code).total_amount, orderCode: getOrderByCode(code).payos_order_code, paymentLinkId: `link-${code}` });
+  async function buy(t, words = 'netflix') {
+    t.advance(11_000);
+    await t.say(words);
+    await t.tap(t.buttons().find(button => button.callback_data?.startsWith('item:')).callback_data);
+    await t.press('Mua ngay'); await t.press('Đồng ý');
+    return t.code();
+  }
+
+  it('goes from the price list to delivered goods without a supplier, a wallet or Discord messages', async () => {
+    const t = make(), code = await buy(t), order = getOrderByCode(code), pack = products().find(product => /netflix/i.test(product.name));
+    expect(order).toMatchObject({ customer_id: t.customerId, status: 'PENDING_PAYMENT', payment_status: 'UNPAID', fulfillment_mode: 'MANUAL',
+      product_id: pack.productId, product_name: pack.name, total_amount: pack.unitPriceVnd, duration_months: pack.durationMonths });
+    expect(getTicketById(order.ticket_id)).toMatchObject({ support_source: 'TELEGRAM_SHOP', ticket_subject: 'Telegram @binh_an', status: 'OPEN' });
+    expect(t.outside.publishOrder).toHaveBeenCalledTimes(1);
+    expect(t.last().method).toBe('sendPhoto');
+    expect(t.buttons().find(button => button.url).url).toBe('https://pay.payos.vn/web/synthetic');
+    expect(t.owner.messages()).toHaveLength(0);
+
+    const paid = await finalizePaidOrder(t.client, order, receipt(code), `tx-${code}`, 'bank');
+    expect(paid).toMatchObject({ duplicate: false, updated: { status: 'PROCESSING', payment_status: 'PAID' } });
+    await finalizePaidOrder(t.client, getOrderByCode(code), receipt(code), `tx-${code}`, 'bank');
+    expect(db.prepare("SELECT COUNT(*) AS n FROM staff_logs WHERE related_order_code=? AND action='PAYMENT_CONFIRMED_PENDING_DELIVERY'").get(code).n).toBe(1);
+    expect(db.prepare('SELECT 1 FROM customer_role_sync_jobs WHERE customer_id=?').get(t.customerId)).toBeUndefined();
+
+    await t.shop.tick();
+    expect(t.shown()).toContain('Shop đã nhận tiền');
+    expect(t.owner.shown()).toContain(code);
+    expect(t.shop.health().waitingHandOver).toBeGreaterThan(0);
+    await t.owner.give(GOODS);
+    const goods = t.calls.filter(call => call.method === 'sendDocument');
+    expect(goods).toHaveLength(1);
+    expect(goods[0].files.goods.data.toString('utf8')).toContain(GOODS);
+    expect(goods[0].files.goods.data.toString('utf8')).not.toMatch(/null|undefined/);
+    expect(getOrderByCode(code).status).toBe('COMPLETED');
+    expect(db.prepare('SELECT status,encrypted_payload AS payload FROM telegram_pack_orders WHERE order_code=?').get(code)).toMatchObject({ status: 'DELIVERED', payload: expect.stringMatching(/^enc:v1:/) });
+    expect(getTicketById(order.ticket_id).status).toBe('CLOSED');
+    await t.tap(`show:${code}`);
+    expect(t.buttons()[0].copy_text.text).toBe(GOODS);
+    await t.shop.tick();
+    expect(t.calls.filter(call => call.method === 'sendDocument')).toHaveLength(1);
+    expect(t.posts).toHaveLength(0);
+    expect(t.discordSend).not.toHaveBeenCalled();
+  });
+
+  it('never gives one buyer another buyer\'s order, quote or goods', async () => {
+    const a = make(), b = make(), code = await buy(a);
+    await a.say('netflix'); await a.tap(a.buttons().find(button => button.callback_data?.startsWith('item:')).callback_data); await a.press('Mua ngay');
+    const quote = a.buttons().find(button => button.callback_data?.startsWith('ok:')).callback_data;
+    await b.tap(quote);
+    expect(b.shown()).toContain('Báo giá đã hết hạn');
+    expect(b.code()).toBeUndefined();
+    for (const action of ['view', 'pay', 'paid', 'stop', 'stopok', 'file', 'show']) { await b.tap(`${action}:${code}`); expect(b.shown()).not.toContain('Netflix'); }
+    expect(getOrderByCode(code).status).toBe('PENDING_PAYMENT');
+    // A second press returns the same order.
+    await a.tap(quote); await a.tap(quote);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE customer_id=?').get(a.customerId).n).toBe(2);
+  });
+
+  it('cancels only after PayOS confirms that no money arrived', async () => {
+    const t = make(), code = await buy(t);
+    t.outside.verifyCancellation.mockRejectedValueOnce(new Error('unclear'));
+    await t.tap(`stopok:${code}`);
+    expect(t.shown()).toContain('đang đối soát');
+    expect(getOrderByCode(code).status).toBe('PENDING_PAYMENT');
+    await t.tap(`stopok:${code}`);
+    expect(getOrderByCode(code).status).toBe('CANCELLED');
+    expect(t.shown()).toContain('Đã đóng');
+    await t.tap(`pay:${code}`);
+    expect(t.shown()).toContain('không còn chờ thanh toán');
+  });
+
+  it('says plainly that an expired QR is over', async () => {
+    const t = make(), code = await buy(t);
+    t.payosLink.mockImplementationOnce(async order => { cancelOrder(order.order_code, 'expired'); throw Object.assign(new Error('expired'), { code: 'PAYMENT_RECONCILIATION_REQUIRED' }); });
+    await t.tap(`pay:${code}`);
+    expect(t.shown()).toContain('không còn chờ thanh toán');
+  });
+
+  it('refuses restricted buyers and more than two unpaid orders', async () => {
+    const t = make();
+    await buy(t); await buy(t, 'capcut');
+    await buy(t, 'youtube');
+    expect(t.shown()).toContain('2 đơn chờ thanh toán');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE customer_id=?').get(t.customerId).n).toBe(2);
+    t.outside.ticketMute.mockReturnValue({ is_ticket_muted: true });
+    t.advance(61_000);
+    await t.say('netflix'); await t.tap(t.buttons().find(button => button.callback_data?.startsWith('item:')).callback_data); await t.press('Mua ngay');
+    expect(t.shown()).toContain('chưa thể đặt hàng');
+  });
+
+  it('closes when staff complete the order on Discord, and when the owner delivered it elsewhere', async () => {
+    for (const finish of [code => markOrderCompleted(code, 'staff'), null]) {
+      const t = make(), code = await buy(t);
+      pay(code);
+      await t.shop.tick();
+      if (finish) finish(code); else await t.owner.tap(`ddone:${code}`);
+      await t.shop.tick();
+      expect(getOrderByCode(code).status).toBe('COMPLETED');
+      expect(t.shown()).toContain('Shop đã giao hàng cho bạn');
+      expect(t.owner.shown()).toContain('Đơn đã giao xong');
+    }
+  });
+});
+
+const NOEL = Date.parse('2026-12-10T05:00:00Z');
+const noelScreens = ui => { const sale = noelSale(NOEL); return [saleView(ui, sale), ...sale.products.map((product, i) => saleProductView(ui, product, i)),
+  saleItemView(ui, sale, { name: 'x'.repeat(200), unitPriceVnd: 1, termLabel: 'y'.repeat(300) }, 10, 3)]; };
+describe('Noel prices', () => {
+  const ask = async t => { await t.say('/start'); await t.press('Giá Noel'); await t.press('Nitro Boost'); await t.press('Trial 3 tháng'); await t.press('Đặt giá này'); };
+
+  it('creates the order only when the owner confirms, at the published price', async () => {
+    const t = fixture({ start: NOEL });
+    await ask(t);
+    expect(t.shown()).toContain('Shop đã nhận yêu cầu');
+    expect(t.code()).toBeUndefined();
+    expect(t.owner.shown()).toContain('chưa từng sử dụng Nitro');
+    const approve = t.owner.last().params.reply_markup.inline_keyboard[0][0].callback_data, card = t.owner.last().params;
+    // The buyer cannot confirm for themselves, with either button.
+    await t.tap(approve); await t.tap(approve.replace('nok', 'ok'));
+    expect(t.code()).toBeUndefined();
+    expect(card.text).not.toContain('t.me');
+
+    await t.owner.tap(approve);
+    const order = getOrderByCode(t.code());
+    expect(order).toMatchObject({ total_amount: 50000, product_name: 'Nitro Boost Trial 3 tháng · Giá Noel', fulfillment_mode: 'MANUAL', status: 'PENDING_PAYMENT', duration_months: 3 });
+    expect(t.last()).toMatchObject({ method: 'sendPhoto', params: { chat_id: t.userId } });
+    expect(t.owner.shown()).toContain(`Đã gửi QR cho khách · ${order.order_code}`);
+    await t.owner.tap(approve);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE customer_id=?').get(t.customerId).n).toBe(1);
+  });
+
+  it('carries the conversation about a request both ways', async () => {
+    const t = fixture({ start: NOEL });
+    await ask(t);
+    const request = t.owner.messages().at(-1), id = t.calls.findLastIndex(call => call === request) >= 0 && db.prepare("SELECT message_id AS id FROM telegram_shop_talk_links WHERE side='shop' AND telegram_id=?").get(String(t.userId)).id;
+    await t.owner.say('Acc bạn tạo bao lâu rồi?', { reply_to_message: { message_id: id, from: { is_bot: true }, text: 'x' } });
+    expect(t.calls.findLast(call => call.method === 'copyMessage').params.chat_id).toBe(t.userId);
+    await t.say('Hơn 1 năm');
+    expect(t.owner.shown()).toContain('Hơn 1 năm');
+  });
+
+  it('is only there while the sale runs, and an old screen or request cannot outlive it', async () => {
+    const early = fixture();
+    await early.say('/start');
+    expect(early.buttons().some(button => button.text.includes('Noel'))).toBe(false);
+    await early.tap('nask:0:0');
+    expect(early.shown()).toContain('đã kết thúc');
+    expect(early.owner.messages()).toHaveLength(0);
+
+    const t = fixture({ start: Date.parse('2027-01-01T16:00:00Z') });
+    await ask(t);
+    const approve = t.owner.last().params.reply_markup.inline_keyboard[0][0].callback_data;
+    t.advance(2 * 3600_000);
+    await t.owner.tap(approve);
+    expect(t.owner.shown()).toContain('đã kết thúc');
+    expect(t.code()).toBeUndefined();
+  });
+
+  it('tells the buyer the truth when the request did not reach the owner', async () => {
+    const t = fixture({ start: NOEL, telegram: (method, params) => (method === 'sendMessage' && params.chat_id === 777 ? new TelegramError(500) : undefined) });
+    await ask(t);
+    expect(t.shown()).toContain('Chưa làm được bước này');
+  });
+});
+
+describe('Discord and website orders in Telegram', () => {
+  const links = now => createTelegramLinks(db, { now });
+  const discordOrder = (customerId, productName) => createOrder({ guildId: STORE_ONE_GUILD_ID, ticketId: createTicket({ guildId: STORE_ONE_GUILD_ID, channelId: `12345678901234567${customerId.slice(-1)}`, customerId, openedById: customerId }).id, ticketChannelId: '123456789012345678', customerId, productName, quantity: 1, totalAmount: 45000, orderLogChannelId: '1', createdById: customerId });
+
+  it('opens after the one-time button from Discord, and closes from either side', async () => {
+    const discord = '1138315103821889501', mine = discordOrder(discord, 'Gói của tôi'), other = discordOrder('1138315103821889502', 'Gói người khác');
+    const t = fixture(), stranger = fixture(), store = links(() => NOW);
+    saveDelivery(mine.order_code, 'staff', 'mail@example.invalid', 'secret-pass', null, null, null, null, null, null);
+    await t.say('/donhang'); await t.press('Đơn Discord, website');
+    expect(t.shown()).toContain('/telegram');
+    const token = store.issue(discord, 'binh.an');
+    expect(JSON.stringify(db.prepare('SELECT * FROM telegram_link_codes').all())).not.toContain(token);
+    await t.say(`/start l_${token}`);
+    expect(t.shown()).toContain(mine.order_code);
+    expect(t.shown()).toContain('binh.an');
+    expect(t.shown()).toContain('Chờ thanh toán');
+    expect(t.shown()).not.toContain(other.order_code);
+    expect(JSON.stringify(t.calls)).not.toMatch(/secret-pass|mail@example\.invalid/);
+    expect(t.buttons().find(button => button.url).url).toBe('https://cenarstore.xyz/orders');
+
+    await stranger.say(`/start l_${token}`);
+    expect(stranger.shown()).toContain('đã hết hạn hoặc đã dùng');
+    await stranger.tap('web:0'); await stranger.tap(`view:${mine.order_code}`);
+    expect(stranger.shown()).not.toContain('Gói của tôi');
+
+    await t.press('Ngắt nối');
+    expect(t.shown()).toContain('/telegram');
+    await t.say(`/start l_${store.issue(discord, 'binh.an')}`);
+    expect(store.removeDiscord(discord)).toBe(true);
+    await t.tap('web:0');
+    expect(t.shown()).not.toContain(mine.order_code);
+  });
+
+  it('refuses an old button and moves the link to the newest Telegram account', () => {
+    let clock = NOW;
+    const store = links(() => clock), old = store.issue('1138315103821889503', 'a');
+    clock += 11 * 60_000;
+    expect(store.redeem(old, 1)).toBeNull();
+    for (const bad of ['', undefined, 'x'.repeat(32), "' OR 1=1 --"]) expect(store.redeem(bad, 1)).toBeNull();
+    store.redeem(store.issue('1138315103821889503', 'a'), 1);
+    store.redeem(store.issue('1138315103821889503', 'a'), 2);
+    expect(store.of(1)).toBeNull();
+    expect(store.of(2)).toMatchObject({ discordId: '1138315103821889503' });
+    store.redeem(store.issue('1138315103821889504', 'b'), 2);
+    expect(store.of(2)).toMatchObject({ discordId: '1138315103821889504' });
+  });
+});
+
+describe('/telegram on Discord', () => {
+  it('answers privately with a one-time button, and only while the bot is on', async () => {
+    const { data, execute } = await import('../src/commands/telegram.js'), { config } = await import('../src/config.js');
+    const reply = vi.fn(async payload => payload), saved = config.guildId;
+    const run = (guildId = STORE_ONE_GUILD_ID, unlink = false) => execute({ guildId, user: { id: '1138315103821889505', username: 'an' }, options: { getBoolean: () => unlink }, reply });
+    const text = () => JSON.stringify(reply.mock.lastCall[0].components.map(part => part.toJSON()));
+    expect(data.toJSON()).toMatchObject({ name: 'telegram', options: [{ name: 'huy_noi', required: false }] });
+    try {
+      config.guildId = STORE_ONE_GUILD_ID;
+      await run('1'); expect(text()).toContain('chỉ dùng cho server');
+      await run(); expect(text()).toContain('tạm nghỉ');
+      await run(STORE_ONE_GUILD_ID, true); expect(text()).toContain('Chưa có tài khoản Telegram');
+      username.mockReturnValue('CenarStoreBot');
+      await run();
+      const token = /https:\/\/t\.me\/CenarStoreBot\?start=l_([\w-]{32})"/.exec(text())[1];
+      expect(createTelegramLinks(db).redeem(token, 42)).toMatchObject({ discordId: '1138315103821889505' });
+      await run(STORE_ONE_GUILD_ID, true); expect(text()).toContain('Đã ngắt');
+      // Every answer is only visible to the person who asked.
+      for (const [payload] of reply.mock.calls) expect(payload.flags & 64).toBe(64);
+    } finally { config.guildId = saved; username.mockReturnValue(null); }
   });
 });
 
@@ -943,7 +1209,8 @@ describe('animated emoji and media', () => {
     const order = { orderCode: 'CN_123456', productName: NAME, quantity: 1, totalAmount: 1000, status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID', hasDelivery: true };
     const all = [views.homeView(ui, { waiting: 1, channel: 'NOT_SET', groupUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/a' }), views.groupsView(ui, views.groupOffers([offer])), views.searchView(ui, 'x', []),
       views.itemView(ui, offer, 5), views.quoteView(ui, { ...offer, quoteId: 'a', productName: NAME, totalPriceVnd: 1, quantity: 1 }, offer), views.helpView(ui, { canTalk: true, websiteUrl: 'https://a.vn', groupUrl: 'https://t.me/a' }),
-      ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, order, state)), views.cancelView(ui, order), views.ordersView(ui, [order], 1, true)];
+      ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, order, state)), views.cancelView(ui, order), views.ordersView(ui, [order], 1, true),
+      ...noelScreens(ui), linkedOrdersView(ui, null, [], 0, false, { websiteUrl: 'https://a.vn' }), linkedOrdersView(ui, { discordName: 'a' }, [{ ...order, createdAt: new Date(NOW).toISOString() }], 1, true, { websiteUrl: 'https://a.vn' })];
     for (const view of all) {
       expect(left(view.caption)).toBeNull();
       for (const button of view.keyboard.flat()) expect(left(button.text)).toBeNull();
@@ -983,7 +1250,8 @@ describe('Telegram message limits', () => {
       views.quoteView(ui, { ...offer, quoteId: 'a'.repeat(36), productName: long, totalPriceVnd: 1, quantity: 10 }, offer), views.cancelView(ui, order), views.helpView(ui, {}), views.helpView(ui, { canTalk: true, websiteUrl: 'https://a.vn', groupUrl: 'https://t.me/CenarChat' }),
       ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, { ...order, hasDelivery: true }, state)),
       views.paymentView(ui, order, { orderCode: order.orderCode, totalAmount: 1, expiresAt: new Date(NOW).toISOString() }), views.ordersView(ui, Array(5).fill(order), 1, true),
-      views.goodsView(ui, { ...order, items: ['x'] })];
+      views.goodsView(ui, { ...order, items: ['x'] }), views.itemView(ui, { ...offer, onWebsite: true, buyInChat: true, originalPriceVnd: 99999999, description: long, url: 'https://a.vn' }, 5),
+      ...noelScreens(ui), linkedOrdersView(ui, null, [], 0, false, { websiteUrl: 'https://a.vn' }), linkedOrdersView(ui, { discordName: long.slice(0, 64) }, Array(5).fill({ ...order, createdAt: new Date(NOW).toISOString() }), 1, true, { websiteUrl: 'https://a.vn' })];
     for (const view of all) {
       expect(visible(view.caption).length).toBeLessThanOrEqual(1024);
       for (const button of view.keyboard.flat()) {

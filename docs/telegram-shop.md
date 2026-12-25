@@ -1,6 +1,6 @@
 # Telegram shop
 
-A Telegram price list and support desk that runs inside the Store 1 bot process. It lists only the shop's own packs, read live from the catalogue the website and the Discord price board use, and sends the buyer to the website to order and pay. Supplier AutoBuy packs are not listed (owner request 2026-12-25). Telegram orders made before that keep working: automatic up to payment, then handed over by the owner. It is off until `TELEGRAM_SHOP_BOT_TOKEN` is set.
+A Telegram shop that runs inside the Store 1 bot process. It lists only the shop's own packs, read live from the catalogue the website and the Discord price board use. The buyer pays by PayOS QR in the chat, and the owner hands the goods over. Supplier AutoBuy packs are not listed (owner request 2026-12-25). It is off until `TELEGRAM_SHOP_BOT_TOKEN` is set.
 
 ## Turn it on (owner)
 
@@ -11,6 +11,21 @@ A Telegram price list and support desk that runs inside the Store 1 bot process.
 5. Optional: `TELEGRAM_SHOP_GROUP`, the group where customers talk to each other (`@name`, a t.me link or an invite link). The home and support screens then show a "Nhóm chat" button. Add the bot to the group as an ordinary member so it can post announcements there; it never reads the group. Announcements need the public `@name`, an invite link only gives the button.
 
 Check `telegramShop` in the bot health response: `status` should be `READY` and `customEmoji` should be `ACTIVE`. `OWNER_NEEDS_PREMIUM` means Telegram removed the animated emoji. `ANOTHER_INSTANCE` means a second process is polling with the same token. `handOver` is `OWNER_MUST_OPEN_BOT` when the owner has not pressed Start or has blocked the bot; paid orders still appear on Discord.
+
+## Buying in the chat
+
+- "Mua ngay" makes a quote for ten minutes. Pressing "Đồng ý, lấy mã QR" reads the catalogue again; a changed price or term stops the order. Two unpaid orders per buyer, PayOS only.
+- **Bought on the website instead:** Claude Pro (its terms are accepted there) and the returning-customer Nitro price (it needs the Discord account that bought before). `buyInChat` in `src/services/shopCatalogService.js` decides this. Without PayOS settings every pack goes back to the website button.
+- Orders are ordinary `MANUAL` orders with the catalogue's product ID. Staff see the usual order log card on Discord. A paid order writes one staff log line, and the owner gets a card in Telegram.
+- Information the shop still needs (an email, a server link) is asked with "Nhắn khách" after payment.
+
+## Noel prices
+
+`src/data/noelOffers.json` is a byte-for-byte copy of the website's `src/app/noel/offers.json`. Change both together. The home screen shows "Giá Noel" only between `startsAt` and `endsAt`. These prices have conditions, so a buyer sends a request and pays nothing yet. The owner gets a card: "Xác nhận, gửi QR" creates the order at that price and sends the QR; replying to the card talks to the buyer. A request is valid for 24 hours and never after the sale ends.
+
+## Discord and website orders
+
+"Đơn của tôi" → "Đơn Discord, website" lists the orders of a linked Discord account: code, pack, total, state and date, never goods or logins. The buyer types `/telegram` in the Discord server and presses the private button (one use, ten minutes). One Discord account opens in one Telegram account; the newest link wins. "Ngắt nối" in Telegram or `/telegram huy_noi:True` on Discord ends it. Only a hash of the button's code is stored.
 
 ## Hand an order over (owner)
 
@@ -42,14 +57,13 @@ Only a channel is accepted, because there only administrators can post. `channel
 
 ## How it works
 
-- `src/telegram/` holds presentation only: API client, emoji pack, screens, state and routing. It calls the existing supplier checkout and order services.
+- `src/telegram/` holds presentation only: API client, emoji pack, screens, state and routing. `src/services/telegramPackOrderService.js` owns orders for the shop's own packs; `routeTelegramOrders` in `src/telegram/index.js` sends older supplier orders to their own engine.
 - Updates come from long polling, so there is no public route or webhook. Only private chats are served.
 - A buyer's `customer_id` is `99` plus the Telegram ID padded to 18 digits (`src/utils/telegramCustomer.js`). It is above 2^64, so it cannot be a Discord account. Role sync and the public leaderboard skip these buyers.
 - Each order has a ticket row `telegram-<quoteId>` and no Discord channel.
-- The supplier engine never buys for a Telegram order (`TELEGRAM_MANUAL`). `handOverTelegramOrder` is the only way forward: with text it stores the goods, and the shop sends the private file, saves the message ID and only then marks the order delivered. A crash between those steps can repeat a message to the same buyer.
+- Nothing is ever bought from a supplier for a Telegram order. The hand-over is the only way forward: with text it stores the goods, and the shop sends the private file, saves the message ID and only then marks the order delivered. A crash between those steps can repeat a message to the same buyer.
 - `src/telegram/owner.js` accepts hand-over actions only from `TELEGRAM_SHOP_OWNER_ID`. Drafts stay in memory for 30 minutes and are never logged.
-- An order waiting over 15 minutes also shows as "Telegram, chờ bạn giao" in the private AutoBuy digest on Discord.
-- Prices come from `src/services/shopCatalogService.js`. The in-chat checkout (`services.offers` in `src/telegram/shop.js`) is still there and tested, but the live bot supplies no packs to it. Its rules: two unpaid orders per buyer, PayOS only.
+- Prices come from `src/services/shopCatalogService.js`. `services.offers` in `src/telegram/shop.js` can still list supplier packs and is tested, but the live bot supplies none.
 
 ## Artwork
 

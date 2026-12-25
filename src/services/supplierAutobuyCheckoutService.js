@@ -32,7 +32,7 @@ function checkedProvider(supplied, record) {
   return saved ?? supplied;
 }
 
-function privatePaymentMetadata(order, provider) {
+export function privatePaymentMetadata(order, provider) {
   if (!validAmount(order.total_amount)) deny('INVALID_AMOUNT');
   let checkoutUrl = null;
   try {
