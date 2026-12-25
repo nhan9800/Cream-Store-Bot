@@ -1,5 +1,5 @@
 import { createEmojiResolver } from '../utils/emojiHelper.js';
-import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
+import { aiProductSubscriptionDuration, typedProductDays } from '../utils/aiProductFacts.js';
 import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { emitStaffLog } from '../services/staffLogService.js';
@@ -75,9 +75,9 @@ export async function execute(interaction) {
         : 0;
     const linkedDurationMonths = selectedDurationCount === 0 && catalogProduct
       ? Number(catalogProduct.duration_months || 0) : durationMonths;
-    // A name typed by hand may not match the catalogue, but "7 ngày" in it still counts.
+    // A name typed by hand may not match the catalogue, but "7 ngày" or "cc7d" in it still counts.
     const linkedDurationDays = selectedDurationCount === 0
-      ? aiProductSubscriptionDuration(catalogProduct ?? { name: productName }).days : durationDays;
+      ? (catalogProduct ? aiProductSubscriptionDuration(catalogProduct).days : typedProductDays({ name: productName })) : durationDays;
     const ticketChannel = interaction.options.getChannel('ticket') ?? interaction.channel;
 
     const ticket = getTicketByChannelId(ticketChannel.id);

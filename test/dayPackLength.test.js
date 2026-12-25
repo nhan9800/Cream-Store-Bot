@@ -16,6 +16,7 @@ import * as oder from '../src/commands/oder.js';
 import * as renew from '../src/commands/renew.js';
 import { markOrderCompleted } from '../src/services/orderService.js';
 import { createTicket } from '../src/services/ticketService.js';
+import { typedProductDays } from '../src/utils/aiProductFacts.js';
 import { STORE_ONE_GUILD_ID } from '../src/utils/locale.js';
 
 const WEEK = 'CapCut Pro 7 Ngày (2 Thiết Bị - Cấp Acc)', customer = { id: '1555555555555555555' };
@@ -52,6 +53,14 @@ describe.each([['/order', order], ['/oder', oder]])('%s', (_, command) => {
     const long = db.prepare("SELECT name,duration_months AS months FROM product_catalog WHERE guild_id='WEB' AND is_active=1 AND name LIKE 'CapCut%12 Tháng%'").get();
     expect(await run(command, { san_pham: long.name, so_luong: 1 })).toMatchObject({ duration_months: 12, duration_days: null });
   });
+  it('reads the short names staff type', async () => {
+    const row = await run(command, { san_pham: '<:capcut:1481152550521536615> x1 cc7d', so_luong: 1 });
+    expect(row).toMatchObject({ duration_months: 0, duration_days: 7 });
+    expect(days(markOrderCompleted(row.order_code, '1'))).toBeCloseTo(7, 3);
+    expect(await run(command, { san_pham: 'capcut7ngay', so_luong: 1 })).toMatchObject({ duration_months: 0, duration_days: 7 });
+    expect(await run(command, { san_pham: 'cc7d', so_luong: 1, so_thang: 1 })).toMatchObject({ duration_months: 1, duration_days: null });
+    expect(await run(command, { san_pham: 'cc1m', so_luong: 1 })).toMatchObject({ duration_months: 1, duration_days: null });
+  });
   it('reads a name typed by hand, but not a delivery or mail note in it', async () => {
     expect(await run(command, { san_pham: 'capcut pro 7 ngày', so_luong: 1 })).toMatchObject({ duration_months: 0, duration_days: 7 });
     for (const san_pham of ['Nitro 1 tháng (giữ mail 7 ngày)', 'Bot riêng, giao trong 3 ngày', 'Netflix']) {
@@ -60,10 +69,20 @@ describe.each([['/order', order], ['/oder', oder]])('%s', (_, command) => {
   });
 });
 
+it('reads short day names and leaves look-alikes alone', () => {
+  const read = name => typedProductDays({ name });
+  for (const name of ['cc7d', 'CC7D', 'cc 7d', 'capcut 7d', 'capcut-7d', 'capcut7ngay', 'capcut7ngày', 'cc7 ngày', 'cc7day', 'cc7days x2', '2 cc7d', 'cc7d bh3d', 'capcut 7 ngày']) expect(read(name), name).toBe(7);
+  expect([read('netflix 30d'), read('vpn3ngay'), read('yt1d')]).toEqual([30, 3, 1]);
+  for (const name of ['cc1m', 'cc6m', 'Spline 3D', 'Live2D', 'cinema4d', 'capcut 50.000đ', 'capcut 50.000d', 'capcut 55đ', 'cc1m bh7d', 'cc1m 7d', 'netflix 1 tháng giữ mail 7d',
+    'nitro bh 7d', 'giao 3-7d', 'capcut 3-7d', 'capcut 3 đến 7ngày', 'cc7d 14d', 'cc0d', 'cc7d vĩnh viễn', '<:cc_7d:1481152550521536615> capcut', 'capcut', '', 'support 24/7d']) expect(read(name), name).toBe(null);
+});
+
 it('/renew reads the real length of a day pack that an older order stored as one month', async () => {
   const old = await run(order, { san_pham: WEEK, so_luong: 1, so_thang: 1 });
   expect(old).toMatchObject({ duration_months: 1, duration_days: null });
   expect(await run(renew, { ma_don_cu: old.order_code })).toMatchObject({ duration_months: 0, duration_days: 7 });
   expect(await run(renew, { ma_don_cu: old.order_code, so_thang: 3 })).toMatchObject({ duration_months: 3, duration_days: null });
   expect(db.prepare('SELECT * FROM orders WHERE order_code=?').get(old.order_code)).toEqual(old);
+  const short = await run(order, { san_pham: 'cc7d', so_luong: 1, so_thang: 1 });
+  expect(await run(renew, { ma_don_cu: short.order_code })).toMatchObject({ duration_months: 0, duration_days: 7 });
 });
