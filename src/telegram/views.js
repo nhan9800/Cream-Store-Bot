@@ -1,4 +1,5 @@
 import { supplierPreparationText } from '../services/supplierAutobuyDeliveryGuide.js';
+import { plainOrderName } from '../utils/formatters.js';
 
 export const esc = value => String(value ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
   .replace(/\s+/g, ' ').trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -94,7 +95,8 @@ const PERSONAL = /@|https?:|www\.|\.(?:com|net|vn|gg)\b|\d(?:[\s.-]?\d){7,}|[:|]
 export const shopButtons = (ui, { shopUrl, websiteUrl }) => [[...(shopUrl ? [ui.button('cart', 'Mua trên Telegram', { url: shopUrl }, 'success')] : []), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])]];
 /** Public post: never the buyer, the order code or the amount. */
 export function noticeView(ui, order, { shopUrl, websiteUrl }) {
-  const [icon, source] = SOURCE[order.source], name = order.listed || !PERSONAL.test(order.productName) ? order.productName : 'Dịch vụ tại Cenar Store';
+  const [icon, source] = SOURCE[order.source], plain = plainOrderName(order.productName);
+  const name = plain && (order.listed || !PERSONAL.test(plain)) ? plain : 'Dịch vụ tại Cenar Store';
   return { media: 'order', caption: lines(`${ui.e('cart')} <b>Shop vừa có đơn mới</b>`,
     box(`${ui.e('package')} <b>${clip(name, 110)}</b> × ${order.quantity}`, `${ui.e(icon)} ${source}`, `${ui.e('clock')} ${when(order.paidAt)}`)),
   keyboard: shopButtons(ui, { shopUrl, websiteUrl }) };

@@ -626,7 +626,10 @@ async function grantCtv(guild, application, reviewerId) {
   return member.roles.add(roleId, `CTV application #${application.id} approved by ${reviewerId}`).then(() => true).catch(() => false);
 }
 
-function approvedCard(guildId, decision, roleGranted, reviewer) {
+/** The reviewer has to pass it on when the bot could not, for example while private messages are paused. */
+const untoldLine = (E, told) => (told ? null : `${E('cenar_cooldown')} **Chưa báo được cho ứng viên:** bot không nhắn riêng được, shop nhắn họ giúp nhé.`);
+
+function approvedCard(guildId, decision, { roleGranted, told }, reviewer) {
   const E = createEmojiResolver(guildId), { application, snapshot } = decision;
   return cardPayload(guildId, {
     tone: 'success',
@@ -640,12 +643,13 @@ function approvedCard(guildId, decision, roleGranted, reviewer) {
         : snapshot.active && !snapshot.isClosed
           ? `${snapshot.isFull ? E('status_cross') : E('cenar_price')} **Slot còn lại:** ${snapshot.remaining}/${snapshot.capacity}`
           : null,
+      untoldLine(E, told),
       roleGranted ? `${E('cenar_price')} Giá CTV đã được kích hoạt trong catalog và luồng mua hàng.` : null,
     ],
   });
 }
 
-function rejectedCard(guildId, application, reviewer) {
+function rejectedCard(guildId, application, told, reviewer) {
   const E = createEmojiResolver(guildId);
   return cardPayload(guildId, {
     tone: 'danger',
@@ -654,6 +658,7 @@ function rejectedCard(guildId, application, reviewer) {
       `${E('cenar_ctv')} **Ứng viên:** <@${application.applicant_id}>`,
       `${E('cenar_admin')} **Người xử lý:** ${reviewer}`,
       `${E('cenar_support')} Hồ sơ bị từ chối **không làm thay đổi số slot tuyển dụng**.`,
+      untoldLine(E, told),
     ],
   });
 }
@@ -666,8 +671,7 @@ async function closeReviewCard(guild, applicationId, payload) {
   await card?.edit(payload).catch(() => null);
 }
 
-async function afterCtvApproval(guild, decision) {
-  const E = createEmojiResolver(guild.id), settings = getCtvSettings(guild.id), { id, applicant_id: applicantId } = decision.application;
+async function refreshRecruitment(guild, decision) {
   await publishCtvRecruitmentPanel(guild).catch((error) => {
     console.error('[CTV-RECRUITMENT-PANEL]', error);
   });
@@ -676,8 +680,21 @@ async function afterCtvApproval(guild, decision) {
       console.error('[CTV-RECRUITMENT-FULL]', error);
     });
   }
-  const applicant = await guild.client.users.fetch(applicantId).catch(() => null);
-  await applicant?.send(cardPayload(guild.id, {
+}
+
+const TELL_WITHIN = 6_000;
+
+/** False when Discord did not deliver the message in time, so the reviewer is asked to pass it on. */
+async function tellApplicant(guild, applicantId, payload) {
+  let timer;
+  const sent = guild.client.users.fetch(applicantId).then((user) => user.send(payload)).then(Boolean, () => false);
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, TELL_WITHIN, false); });
+  return Promise.race([sent, late]).finally(() => clearTimeout(timer));
+}
+
+function tellApproved(guild, { id, applicant_id: applicantId }) {
+  const E = createEmojiResolver(guild.id), settings = getCtvSettings(guild.id);
+  return tellApplicant(guild, applicantId, cardPayload(guild.id, {
     tone: 'success',
     title: 'Chúc mừng, bạn đã trở thành Cenar CTV',
     lines: [
@@ -687,20 +704,19 @@ async function afterCtvApproval(guild, decision) {
       settings.order_log_channel_id ? `${E('cenar_announce')} Log đơn CTV: <#${settings.order_log_channel_id}>` : null,
       `${E('cenar_wallet')} Khách mua qua link của bạn thì hoa hồng tự cộng. Đơn bạn tự mua qua bot thì tự áp dụng giá CTV.`,
     ],
-  })).catch(() => null);
+  }));
 }
 
-async function afterCtvRejection(guild, application) {
+function tellRejected(guild, application) {
   const E = createEmojiResolver(guild.id);
-  const applicant = await guild.client.users.fetch(application.applicant_id).catch(() => null);
-  await applicant?.send(cardPayload(guild.id, {
+  return tellApplicant(guild, application.applicant_id, cardPayload(guild.id, {
     tone: 'danger',
     title: 'Hồ sơ CTV chưa được chấp thuận',
     lines: [
       `${E('cenar_support')} Hồ sơ \`#${application.id}\` chưa phù hợp với chương trình tại thời điểm này.`,
-      `${E('cenar_partner_ok')} Bạn có thể hoàn thiện nguồn khách và kế hoạch chăm sóc rồi đăng ký lại sau.`,
+      `${E('cenar_partner_ok')} Bạn kiểm tra lại họ tên, số điện thoại, Zalo và nơi bán hàng rồi gửi hồ sơ mới khi shop còn mở tuyển nhé.`,
     ],
-  })).catch(() => null);
+  }));
 }
 
 export async function handleCtvApplicationApprove(interaction, applicationId) {
@@ -729,8 +745,9 @@ export async function handleCtvApplicationApprove(interaction, applicationId) {
 
   await interaction.deferUpdate();
   const roleGranted = await grantCtv(interaction.guild, decision.application, interaction.user.id);
-  await interaction.editReply(approvedCard(interaction.guildId, decision, roleGranted, `<@${interaction.user.id}>`));
-  await afterCtvApproval(interaction.guild, decision);
+  const told = await tellApproved(interaction.guild, decision.application);
+  await interaction.editReply(approvedCard(interaction.guildId, decision, { roleGranted, told }, `<@${interaction.user.id}>`));
+  await refreshRecruitment(interaction.guild, decision);
 }
 
 export async function handleCtvApplicationReject(interaction, applicationId) {
@@ -749,8 +766,8 @@ export async function handleCtvApplicationReject(interaction, applicationId) {
   }
 
   await interaction.deferUpdate();
-  await interaction.editReply(rejectedCard(interaction.guildId, decision.application, `<@${interaction.user.id}>`));
-  await afterCtvRejection(interaction.guild, decision.application);
+  const told = await tellRejected(interaction.guild, decision.application);
+  await interaction.editReply(rejectedCard(interaction.guildId, decision.application, told, `<@${interaction.user.id}>`));
 }
 
 /** The same decision from the admin page. The review card on Discord is closed too, so nobody answers it twice. */
@@ -758,13 +775,13 @@ export async function decideCtvApplication(guild, applicationId, { approve, revi
   const decision = (approve ? approveCtvApplication : rejectCtvApplication)(guild.id, applicationId, reviewerId);
   if (!(approve ? decision.approved : decision.rejected)) return { done: false, reason: decision.reason };
   const roleGranted = approve ? await grantCtv(guild, decision.application, reviewerId) : null;
+  const told = await (approve ? tellApproved : tellRejected)(guild, decision.application);
   await closeReviewCard(guild, applicationId, approve
-    ? approvedCard(guild.id, decision, roleGranted, 'Trên website')
-    : rejectedCard(guild.id, decision.application, 'Trên website'));
-  // The post and the private message may take a while; the admin does not have to wait for them.
-  void (approve ? afterCtvApproval(guild, decision) : afterCtvRejection(guild, decision.application))
-    .catch(error => console.warn('[CTV] Chưa báo xong kết quả hồ sơ:', error.code || error.name));
-  return { done: true, roleGranted };
+    ? approvedCard(guild.id, decision, { roleGranted, told }, 'Trên website')
+    : rejectedCard(guild.id, decision.application, told, 'Trên website'));
+  // Updating the post may take a while; the admin does not have to wait for it.
+  if (approve) void refreshRecruitment(guild, decision);
+  return { done: true, roleGranted, told };
 }
 
 export async function handleCtvApprove(interaction, applicantId) {

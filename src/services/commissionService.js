@@ -1,5 +1,6 @@
 import { db, nowIso } from '../database/db.js';
 import { encrypt, decrypt, isEncrypted } from '../utils/crypto.js';
+import { plainOrderName } from '../utils/formatters.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { createTelegramLinks } from './telegramLinkService.js';
 import { isTelegramCustomer, telegramIdFrom } from '../utils/telegramCustomer.js';
@@ -150,7 +151,7 @@ export function commissionOf(row, holdDays, now = Date.now()) {
 
 /** Staff type some names by hand, so one that may identify the buyer is hidden. */
 function productLabel(name) {
-  const text = String(name ?? '').replace(/<a?:\w+:\d+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = plainOrderName(name);
   return !text || /@|https?:|www\.|\d(?:[\s.-]?\d){7,}/i.test(text) ? 'Dịch vụ tại Cenar Store' : text.slice(0, 120);
 }
 const publicOrder = (row, value) => ({ orderCode: row.order_code, productName: productLabel(row.product_name), orderAmount: row.total_amount, percent: row.rate_bp / 100, source: row.source,

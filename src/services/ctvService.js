@@ -215,6 +215,10 @@ export function getCtvApplicationById(applicationId) {
   return db.prepare('SELECT * FROM ctv_applications WHERE id = ?').get(applicationId);
 }
 
+/** Someone has at most one open application, and it is always their newest one. */
+export const getLatestCtvApplication = (guildId, applicantId) => db.prepare(`SELECT * FROM ctv_applications
+  WHERE guild_id=? AND applicant_id=? ORDER BY id DESC LIMIT 1`).get(guildId, String(applicantId));
+
 export function getPendingCtvApplication(guildId, applicantId) {
   return db.prepare(`
     SELECT * FROM ctv_applications

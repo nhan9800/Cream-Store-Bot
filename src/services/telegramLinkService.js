@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { plainOrderName } from '../utils/formatters.js';
 
 const TOKEN_MS = 10 * 60_000;
 const TOKEN = /^[A-Za-z0-9_-]{32}$/;
@@ -36,6 +37,6 @@ export function createTelegramLinks(db, { now = Date.now } = {}) {
     }).immediate(),
     orders: (discordId, guildId, limit, offset) => db.prepare(`SELECT order_code AS orderCode,product_name AS productName,quantity,total_amount AS totalAmount,status,
         payment_status AS paymentStatus,created_at AS createdAt FROM orders WHERE customer_id=? AND guild_id=? ORDER BY id DESC LIMIT ? OFFSET ?`)
-      .all(String(discordId), guildId, limit, offset),
+      .all(String(discordId), guildId, limit, offset).map(row => ({ ...row, productName: plainOrderName(row.productName) || 'Dịch vụ tại Cenar Store' })),
   };
 }

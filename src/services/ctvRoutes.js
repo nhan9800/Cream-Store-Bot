@@ -6,7 +6,7 @@ import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { accentFor } from '../utils/uiKit.js';
 import { CommissionError, commissionAdmin, commissionSettings, ctvPage, decidePayout, payoutTransfer, requestPayout, saveCommissionSettings, saveOrderRate, saveProductRate } from './commissionService.js';
-import { closeCtvRecruitment, getCtvRecruitmentSnapshot, getCtvSettings, getPendingCtvApplication, hasLiveCtvRole, openCtvRecruitment, startCtvRecruitmentCampaign } from './ctvService.js';
+import { closeCtvRecruitment, getCtvRecruitmentSnapshot, getCtvSettings, getLatestCtvApplication, hasLiveCtvRole, openCtvRecruitment, startCtvRecruitmentCampaign } from './ctvService.js';
 import { publishCtvRecruitmentPanel, removeCtvRecruitmentFullNotice } from './ctvRecruitmentPanelService.js';
 import { decideCtvApplication, submitCtvApplication } from './partnerAndCtvHandlers.js';
 import { insertStaffLogRaw } from './v11DbHelpers.js';
@@ -56,9 +56,10 @@ export function registerCtvRoutes(app, { self }) {
   app.get('/api/bot/ctv/me', own(async (id, req) => {
     const page = ctvPage(config.guildId, id, { hasRole: await hasLiveCtvRole(config.guildId, id, req.app.locals.discordClient) });
     if (page.isCtv) return { ...page, telegram: getTelegramShopUsername() };
-    const { active, isFull, isClosed, remaining, capacity } = getCtvRecruitmentSnapshot(config.guildId), pending = getPendingCtvApplication(config.guildId, id);
+    const { active, isFull, isClosed, remaining, capacity } = getCtvRecruitmentSnapshot(config.guildId), latest = getLatestCtvApplication(config.guildId, id);
     const settings = commissionSettings(config.guildId);
-    return { isCtv: false, recruitment: { active, isFull, isClosed, remaining, capacity }, pending: pending ? { id: pending.id, createdAt: pending.created_at } : null,
+    return { isCtv: false, recruitment: { active, isFull, isClosed, remaining, capacity }, pending: latest?.status === 'PENDING' ? { id: latest.id, createdAt: latest.created_at } : null,
+      refused: latest?.status === 'REJECTED' ? { id: latest.id, decidedAt: latest.reviewed_at } : null,
       percent: settings.rate_bp / 100, holdDays: settings.hold_days, minPayout: settings.min_payout };
   }));
 
@@ -122,7 +123,7 @@ export function registerCtvAdminRoutes(app, requireAdmin) {
     if (!guild) return res.status(503).json({ ok: false, error: 'Bot Discord đang khởi động. Vui lòng thử lại sau ít phút.' });
     const result = await decideCtvApplication(guild, Number(req.params.id), { approve, reviewerId: actor(req) });
     if (!result.done) throw new CommissionError(result.reason, { FULL: 'Đợt tuyển đã đủ người. Mở thêm chỗ rồi duyệt lại.', PROCESSED: 'Hồ sơ này đã được xử lý trước đó.' }[result.reason] ?? 'Không tìm thấy hồ sơ này.');
-    return { roleGranted: result.roleGranted };
+    return { roleGranted: result.roleGranted, told: result.told };
   }));
   app.put('/api/bot/admin/ctv/products/:id', requireAdmin, handle(req => { saveProductRate(config.guildId, Number(req.params.id), req.body?.percent ?? null, actor(req)); }));
   app.put('/api/bot/admin/ctv/orders/:code', requireAdmin, handle(req => { saveOrderRate(config.guildId, req.params.code, req.body?.percent, actor(req)); }));
