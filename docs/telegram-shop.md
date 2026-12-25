@@ -8,7 +8,8 @@ A Telegram storefront for AutoBuy that runs inside the Store 1 bot process. It s
 2. In the VibeHost environment of Store 1, set `TELEGRAM_SHOP_BOT_TOKEN` and restart. Never reuse `TELEGRAM_BACKUP_TOKEN`.
 3. Open the new bot, press Start, send `/id`, then set `TELEGRAM_SHOP_OWNER_ID` to that number and restart. The bot publishes the emoji pack itself. Until this is set, buyers can browse but cannot order, because nobody would be told to deliver.
 4. Create a Telegram **channel** (not a group), give it a public name, add the bot as an administrator with the right to post, then set `TELEGRAM_SHOP_CHANNEL` to `@name` and restart. See "Announcement channel".
-5. Optional: `TELEGRAM_SHOP_SUPPORT_URL`. When empty, the support button opens the owner's `@username`.
+5. Optional: `TELEGRAM_SHOP_GROUP`, the group where customers talk to each other (`@name`, a t.me link or an invite link). The home and support screens then show a "Nhóm chat" button. The bot does not need to be in the group and never reads it.
+6. Optional: `TELEGRAM_SHOP_SUPPORT_URL`. When empty, the support button opens the owner's `@username`.
 
 Check `telegramShop` in the bot health response: `status` should be `READY` and `customEmoji` should be `ACTIVE`. `OWNER_NEEDS_PREMIUM` means Telegram removed the animated emoji. `ANOTHER_INSTANCE` means a second process is polling with the same token. `handOver` is `OWNER_MUST_OPEN_BOT` when the owner has not pressed Start or has blocked the bot; paid orders still appear on Discord.
 

@@ -9,7 +9,7 @@ import { cancelSupplierCheckout, confirmSupplierCheckoutWithTicket, createSuppli
 import { closeTicketIfOpen } from '../services/ticketService.js';
 import { probeTelegramTransport } from '../services/backupTelegramTransport.js';
 import { createTelegramApi } from './api.js';
-import { channelTarget } from './channel.js';
+import { channelTarget, groupLink } from './channel.js';
 import { createTelegramShop } from './shop.js';
 
 let shop = null, state = 'OFF';
@@ -45,8 +45,11 @@ export function startTelegramShop(client, env = process.env) {
     const owner = env.TELEGRAM_SHOP_OWNER_ID?.trim(), channel = env.TELEGRAM_SHOP_CHANNEL?.trim(), channelId = channelTarget(channel);
     // A typo must not quietly open the price list to everyone.
     if (channel && !channelId) throw Object.assign(new Error('INVALID_CHANNEL'), { code: 'INVALID_CHANNEL' });
+    const group = env.TELEGRAM_SHOP_GROUP?.trim(), groupUrl = groupLink(group);
+    // Only a button depends on the group, so a typo there must not close the shop.
+    if (group && !groupUrl) console.warn('[TELEGRAM-SHOP] INVALID_GROUP');
     shop = createTelegramShop({ db, call: createTelegramApi(token), services: telegramShopServices(client, config.guildId), probe: probeTelegramTransport,
-      ownerId: /^[1-9]\d{0,15}$/.test(owner || '') ? Number(owner) : null, channelId,
+      ownerId: /^[1-9]\d{0,15}$/.test(owner || '') ? Number(owner) : null, channelId, groupUrl,
       supportUrl: httpsUrl(env.TELEGRAM_SHOP_SUPPORT_URL), websiteUrl: httpsUrl(config.storeWebsiteUrl) });
     shop.start();
     client.once?.('invalidated', () => shop?.stop());

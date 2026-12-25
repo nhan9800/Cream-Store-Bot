@@ -29,8 +29,8 @@ import { buildOrderLogV2Update } from '../src/utils/embeds.js';
 import { STORE_ONE_GUILD_ID } from '../src/utils/locale.js';
 import { isTelegramCustomer, telegramCustomerId, telegramIdFrom } from '../src/utils/telegramCustomer.js';
 import { createTelegramApi, TelegramError } from '../src/telegram/api.js';
-import { channelTarget } from '../src/telegram/channel.js';
-import { createEmojiPack, EMOJI } from '../src/telegram/emoji.js';
+import { channelTarget, groupLink } from '../src/telegram/channel.js';
+import { createEmojiPack, createUi, EMOJI } from '../src/telegram/emoji.js';
 import { createTelegramShop, renderQr } from '../src/telegram/shop.js';
 import * as views from '../src/telegram/views.js';
 
@@ -45,7 +45,7 @@ let sequence = 0;
 const json = data => new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });
 const visible = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
-function fixture({ telegram = () => undefined, ownerId = 777, channelId = null } = {}) {
+function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, groupUrl = null } = {}) {
   const n = ++sequence, userId = 5000 + n, customerId = telegramCustomerId(userId);
   let clock = NOW, messageId = 100;
   const posts = [];
@@ -96,7 +96,7 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null }
     if (/^editMessage/.test(method)) return { message_id: params.message_id, caption_entities: entities, ...(params.media?.type === 'animation' ? { animation: { file_id: 'cached-file' } } : {}) };
     return true;
   });
-  const shop = createTelegramShop({ db, call, services, ownerId, channelId, websiteUrl: 'https://cenarstore.xyz', supportUrl: 'https://t.me/shop_owner', now: () => clock, log: { log() {}, warn() {} } });
+  const shop = createTelegramShop({ db, call, services, ownerId, channelId, groupUrl, websiteUrl: 'https://cenarstore.xyz', supportUrl: 'https://t.me/shop_owner', now: () => clock, log: { log() {}, warn() {} } });
   const from = { id: userId, first_name: 'Bình <An>', username: 'binh_an', is_bot: false }, chat = { id: userId, type: 'private' };
   const lastTo = id => calls.findLast(entry => /^(send(Photo|Animation|Document|Message)|editMessage)/.test(entry.method) && String(entry.params.chat_id) === String(id));
   const last = () => lastTo(userId);
@@ -468,6 +468,20 @@ describe('announcement channel', () => {
     for (const value of ['', undefined, 'https://t.me/+secret', '-123', 'a b']) expect(channelTarget(value)).toBeNull();
   });
 
+  it('links the customers’ chat group from the home and support screens only when it is set', async () => {
+    for (const value of ['@CenarChat', 'CenarChat', 't.me/CenarChat', 'https://t.me/CenarChat']) expect(groupLink(value)).toBe('https://t.me/CenarChat');
+    expect(groupLink('https://t.me/+AbCdEfGh1234_-x')).toBe('https://t.me/+AbCdEfGh1234_-x');
+    for (const value of ['', undefined, '-1001234567890', 'https://evil.example/CenarChat', 'a b']) expect(groupLink(value)).toBeNull();
+    const ui = createUi(null, false), urls = view => view.keyboard.flat().map(button => button.url).filter(Boolean), groupUrl = 'https://t.me/CenarChat';
+    for (const view of [views.homeView, views.helpView]) {
+      expect(urls(view(ui, { groupUrl }))).toEqual([groupUrl]);
+      expect(urls(view(ui, {}))).toEqual([]);
+    }
+    const t = fixture({ groupUrl });
+    await t.say('/start');
+    expect(JSON.stringify(t.calls)).toContain(groupUrl);
+  });
+
   it('shows prices only to members, then continues where the buyer stopped', async () => {
     const { t, news } = open();
     await t.say('/start');
@@ -673,7 +687,7 @@ describe('Telegram message limits', () => {
     const offer = { ref: 'a'.repeat(12), name: long, unitPriceVnd: 99999999, stock: 999, category: 'AI', termLabel: long, warrantyLabel: long, accountForm: long, comparisonDisclosure: long };
     const order = { orderCode: 'CN_12345678901234567890', productName: long, quantity: 10, totalAmount: 99999999, termLabel: long, warrantyLabel: long, status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID' };
     const groups = views.groupOffers(Array.from({ length: 30 }, (_, i) => ({ ...offer, name: `ChatGPT ${i} ${long}` })));
-    const all = [views.homeView(ui, { firstName: long, waiting: 999, channel: 'BOT_NOT_ADMIN' }), views.joinView(ui, { url: 'https://t.me/CenarNews' }),
+    const all = [views.homeView(ui, { firstName: long, waiting: 999, channel: 'BOT_NOT_ADMIN', groupUrl: 'https://t.me/CenarChat', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/CenarNews' }),
       views.noticeView(ui, { productName: long, listed: 1, quantity: 10, source: 'web', paidAt: new Date(NOW).toISOString() }, { shopUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.groupsView(ui, groups), views.listView(ui, groups[0], 1), views.searchView(ui, long, groups[0].offers, 2), views.itemView(ui, offer, 5),
       views.quoteView(ui, { ...offer, quoteId: 'a'.repeat(36), productName: long, totalPriceVnd: 1, quantity: 10 }, offer), views.cancelView(ui, order), views.helpView(ui, {}),
       ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, { ...order, hasDelivery: true }, state)),

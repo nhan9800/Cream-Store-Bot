@@ -48,7 +48,7 @@ const itemRef = offer => createHash('sha256').update(offer.productKey).digest('h
  * prices, orders, payments and goods; this module only talks to people. It is
  * automatic up to payment, then the owner hands the goods over (owner.js).
  */
-export function createTelegramShop({ db, call, services, ownerId = null, channelId = null, supportUrl = null, websiteUrl = null,
+export function createTelegramShop({ db, call, services, ownerId = null, channelId = null, groupUrl = null, supportUrl = null, websiteUrl = null,
   now = Date.now, log = console, sleep = ms => new Promise(resolve => { setTimeout(resolve, ms); }), qrImage = renderQr, probe = async () => {} }) {
   const store = createTelegramStore(db, { now });
   const pack = createEmojiPack({ call, ownerId, now, log });
@@ -312,7 +312,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
   }
 
   // ── Routing ─────────────────────────────────────────────────────────────
-  const home = ctx => screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl, waiting: desk.is(ctx.userId) ? store.waitingCount() : null, channel: channel.status() }));
+  const home = ctx => screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl, groupUrl, waiting: desk.is(ctx.userId) ? store.waitingCount() : null, channel: channel.status() }));
   const shop = async ctx => { const groups = views.groupOffers(await offers()); return screen(ctx, ui => views.groupsView(ui, groups)); };
   /** Runs `open` for channel members. Anyone else is asked to join, then continues where they stopped. */
   async function membersOnly(ctx, open, fresh = false) {
@@ -332,7 +332,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     await open(ctx);
     return null;
   }
-  const help = ctx => screen(ctx, ui => views.helpView(ui, { supportUrl, websiteUrl }));
+  const help = ctx => screen(ctx, ui => views.helpView(ui, { supportUrl, websiteUrl, groupUrl }));
   async function orders(ctx, page = 0) {
     const rows = await services.orders({ ...scope(ctx), limit: 6, offset: page * 5 });
     return screen(ctx, ui => views.ordersView(ui, rows.slice(0, 5), page, rows.length > 5));
