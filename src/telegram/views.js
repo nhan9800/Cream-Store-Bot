@@ -64,9 +64,9 @@ export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting =
   return { media: 'home', caption: lines(
     ui.name(), '', `<b>Chào ${clip(firstName, 40) || 'bạn'}, mua hàng chỉ 3 bước</b>`,
     box(`${ui.e('cart')} Chọn gói bạn cần`,
-      `${ui.e('qr')} Quét QR, tiền vào là máy tự xác nhận`,
-      `${ui.e('gift')} Shop gửi hàng vào chat này`),
-    `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 1 năm</code>`,
+      `${ui.e('globe')} Bấm “Mua trên website” để đặt và thanh toán`,
+      `${ui.e('gift')} Nhận hàng và theo dõi đơn trên website`),
+    `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 12 tháng</code>`,
     waiting !== null && CHANNEL_NOTE[channel] && `\n${ui.e('alert')} <i>${CHANNEL_NOTE[channel]}</i>`),
   keyboard: [
     ...(waiting === null ? [] : [[ui.button('gift', `Đơn chờ bạn giao · ${waiting}`, go('dlist'), 'primary')], [ui.button('rocket', 'Đăng thông báo', go('news'))]]),
@@ -89,7 +89,7 @@ const SOURCE = { web: ['globe', 'Mua trên website'], discord: ['discord', 'Mua 
 // Staff type some product names by hand, so anything that may identify a buyer hides the whole name.
 const PERSONAL = /@|https?:|www\.|\.(?:com|net|vn|gg)\b|\d(?:[\s.-]?\d){7,}|[:|]/i;
 /** Under everything the bot posts in public. */
-export const shopButtons = (ui, { shopUrl, websiteUrl }) => [[...(shopUrl ? [ui.button('cart', 'Mua trên Telegram', { url: shopUrl }, 'success')] : []), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])]];
+export const shopButtons = (ui, { shopUrl, websiteUrl }) => [[...(shopUrl ? [ui.button('cart', 'Xem bảng giá', { url: shopUrl }, 'success')] : []), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])]];
 /** Public post: never the buyer, the order code or the amount. */
 export function noticeView(ui, order, { shopUrl, websiteUrl }) {
   const [icon, source] = SOURCE[order.source], name = order.listed || !PERSONAL.test(order.productName) ? order.productName : 'Dịch vụ tại Cenar Store';
@@ -139,7 +139,7 @@ export function searchView(ui, term, offers, page = 0) {
 }
 
 export const findView = ui => ({ media: 'home', caption: lines(`${ui.e('search')} <b>Bạn cần gói nào?</b>`, '',
-  'Gõ tên rồi gửi vào đây. Ví dụ:', '<code>chatgpt 1 tháng</code>', '<code>capcut 1 năm</code>', '<code>vpn 7 ngày</code>'),
+  'Gõ tên rồi gửi vào đây. Ví dụ:', '<code>chatgpt 1 tháng</code>', '<code>capcut 12 tháng</code>', '<code>youtube</code>'),
 keyboard: [[ui.button('cart', 'Xem tất cả gói', go('shop'), 'success')], homeRow(ui)] });
 
 const maxQuantity = offer => (offer.unlimited ? 10 : Math.max(1, Math.min(10, offer.stock)));
@@ -254,7 +254,7 @@ export const cancelView = (ui, order) => ({ media: 'home', caption: lines(`${ui.
 keyboard: [[ui.button('cross', 'Hủy đơn', go(`stopok:${order.orderCode}`), 'danger'), ui.button('check', 'Giữ đơn', go(`pay:${order.orderCode}`), 'success')]] });
 
 export function ordersView(ui, orders, page, hasMore) {
-  if (!orders.length) return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Bạn chưa có đơn nào${page ? ' ở trang này' : ''}</b>`, '', 'Đơn mua trên Telegram sẽ hiện ở đây.'),
+  if (!orders.length) return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Bạn chưa có đơn nào${page ? ' ở trang này' : ''}</b>`, '', 'Đơn đặt trên website thì xem tại website nhé.'),
     keyboard: [[ui.button('cart', 'Mua hàng', go('shop'), 'success')], homeRow(ui)] };
   return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Đơn của bạn</b>`, '',
     ...orders.map(order => {

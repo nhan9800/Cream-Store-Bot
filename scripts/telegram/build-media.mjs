@@ -98,9 +98,9 @@ const dust = (t, count) => Array.from({ length: count }, (_, i) => {
 const VIDEOS = {
   home: { seconds: 10, back: t => `${backdrop(t, '#1FA883', '#EF5B45')}${dust(t, 24)}${pool(702, 470, 240, 0.6)}`,
     front: () => `<g ${FONT}><rect x="56" y="98" width="196" height="42" rx="21" fill="#7BE7C6" fill-opacity=".14" stroke="#7BE7C6" stroke-opacity=".55"/>
-      <text x="155" y="126" font-size="20" font-weight="700" fill="#A6F3DB" text-anchor="middle" letter-spacing="3">AUTO BUY</text>
+      <text x="155" y="126" font-size="20" font-weight="700" fill="#A6F3DB" text-anchor="middle" letter-spacing="3">BẢNG GIÁ</text>
       <text x="54" y="220" font-size="80" font-weight="800" fill="#FFF7EA">Cenar</text><text x="54" y="302" font-size="80" font-weight="800" fill="#FF8A75">Store</text>
-      <text x="57" y="356" font-size="25" font-weight="600" fill="#DCEBE4">Chọn gói, quét QR</text><text x="57" y="392" font-size="25" font-weight="600" fill="#DCEBE4">Nhận hàng trong chat</text></g>` },
+      <text x="57" y="356" font-size="25" font-weight="600" fill="#DCEBE4">Xem gói và giá mới nhất</text><text x="57" y="392" font-size="25" font-weight="600" fill="#DCEBE4">Đặt hàng trên website</text></g>` },
   work: { seconds: 4.8, back: t => {
     const run = 220 + 260 * ((t * 2) % 1), u = (t * 2) % 1;
     return `${backdrop(t, '#2B7DEB', '#EF5B45')}${dust(t, 14)}<line x1="220" y1="258" x2="740" y2="258" stroke="#fff" stroke-opacity=".14" stroke-width="8" stroke-linecap="round"/>
