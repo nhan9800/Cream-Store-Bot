@@ -41,6 +41,6 @@ Only a channel is accepted, because there only administrators can post. `channel
 
 ## Artwork
 
-`assets/telegram/` holds Cenar's own 3D set: 39 icons, the ten letters of CENAR STORE and five banners, all modelled in `scripts/telegram/studio.js`. Nothing comes from a ready-made emoji pack. Brand marks are extruded from the SVGs in `assets/telegram/brands/`.
+`assets/telegram/` holds Cenar's own 3D set: 39 icons, the ten letters of CENAR STORE and five banners, all modelled in `scripts/telegram/studio.js`. Nothing comes from a ready-made emoji pack. Brand marks are extruded from the SVGs in `assets/telegram/brands/`. The shop logo is `brands/cenar-logo.png`, the original pink artwork: the owner keeps it everywhere, so it is printed as it is on the medal, the profile picture and the QR card, never redrawn. The file is a copy of the master used by the Discord server and the website.
 
 `node scripts/telegram/build-media.mjs --modules <node_modules> [slot…]` rebuilds everything, or only the named parts: an icon such as `cart`, a banner such as `video:home`, `qr-frame`, or `sheet` for contact sheets. `<node_modules>` must contain `three` (with `examples/`) and `playwright-core`; the website checkout has both, so they are not bot dependencies. It also needs Chrome and a GPU. New artwork produces a new emoji pack name at the next start. A pack holds at most 50 emoji, each with its own ordinary emoji in `emoji.json`, because the bot finds them by that emoji. Emoji must stay 100×100 VP9 WEBM, at most 3 seconds and 256 KB.

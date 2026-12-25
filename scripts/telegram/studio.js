@@ -1,5 +1,4 @@
-// Cenar 3D studio: every shop emoji is modelled here as a gold-rimmed enamel pin
-// in the logo's mint and coral. Runs in a browser page opened by build-media.mjs.
+// Cenar 3D studio: every shop emoji is modelled here as a gold-rimmed enamel pin. Runs in a browser page opened by build-media.mjs.
 import * as THREE from 'three';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
 import { FontLoader } from 'three/addons/loaders/FontLoader.js';
@@ -97,19 +96,21 @@ const spin = (t, from = 0.08, width = 0.5) => TAU * ease(clamp((t - from) / widt
 const sway = (g, t, turn = 0.62, tilt = 0.13) => { g.rotation.y = turn * sin(TAU * t); g.rotation.x = tilt * cos(TAU * t) + 0.08; };
 const hop = (g, t, height = 0.24) => { const up = bump(t, 0.1, 0.36), land = bump(t, 0.46, 0.16); g.position.y = height * up - 0.07 - 0.03 * land; g.scale.set(1 + 0.08 * land - 0.03 * up, 1 - 0.11 * land + 0.04 * up, 1 + 0.08 * land); };
 
-// ── The Cenar mark, traced from assets/telegram/brands/cenar-mark.png ────────
-const MARK = [
-  ['M430 160A202 202 0 1 0 316 436L362 377L326 377L392 313L330 313A105 105 0 1 1 346 207Z', MINT],
-  ['M407 313L458 313A202 202 0 0 1 322 436L376 369L340 369Z', CORAL]];
-const markPiece = ([d, color], options) => pin(S(d, 252, 250, 216), color, { rim: 0.05, depth: 0.2, ...options });
+// ── The shop logo, printed on a gold-rimmed badge ───────────────────────────
+// Circles on the picture as [centre x, centre y, radius], in parts of its width.
+const WHOLE = [0.5, 0.485, 0.485], LETTER = [0.522, 0.292, 0.222];
+function badge(g, [x, y, r]) {
+  const map = sources.logo.clone(); map.offset.set(x - r, 1 - y - r); map.repeat.set(2 * r, 2 * r); map.needsUpdate = true;
+  const print = new THREE.MeshBasicMaterial({ map, toneMapped: false }), face = new THREE.CircleGeometry(0.88, 96), back = new THREE.Mesh(face, print), front = new THREE.Mesh(face, print);
+  front.position.z = 0.121; back.position.z = -0.121; back.rotation.y = PI;
+  g.add(disc(0.94, 0.24, gold), at(ring(0.91, 0.055, gold), 0, 0, 0.1), at(ring(0.91, 0.055, gold), 0, 0, -0.1), front, back);
+  const glow = glint(g, 0.62, 0.6, 0.26, 0.05), low = glint(g, -0.66, -0.52, 0.18, 0.55);
+  return t => { sway(g, t, 0.55); glow(t); low(t); };
+}
 
 // ── Icons: each returns its update(t) for one loop. ──────────────────────────
 const ICONS = {
-  logo(g) {
-    const body = markPiece(MARK[0]), bolt = markPiece(MARK[1]); g.add(body, bolt);
-    const glow = glint(g, 0.62, 0.7, 0.24, 0.05), low = glint(g, -0.72, -0.55, 0.16, 0.55);
-    return t => { sway(g, t, 0.7); const k = bump(t, 0.3, 0.2) + 0.6 * bump(t, 0.52, 0.14); bolt.position.set(0.09 * k, -0.07 * k, 0.12 * k); glow(t); low(t); };
-  },
+  logo: g => badge(g, LETTER),
   spark(g) {
     const items = [[0.12, -0.06, 0.8, MINT, 0], [-0.68, 0.62, 0.3, CORAL, 0.2], [-0.62, -0.68, 0.25, SUN, 0.45]].map(([x, y, size, color, late]) => { const s = at(pin(twinkle(size), color, { rim: 0.05, depth: 0.12 }), x, y); g.add(s); return { s, late }; });
     return t => items.forEach(({ s, late }, i) => { s.rotation.y = spin((t + 1 - late) % 1, 0.05, 0.55); s.scale.setScalar(1 + 0.14 * sin(TAU * (t + late)) * (i ? 1.4 : 0.6)); });
@@ -294,13 +295,10 @@ for (const [slot, [file, face, ink]] of Object.entries(BRANDS)) {
 [...'CENARSTORE'].forEach((letter, i) => {
   ICONS[`name_${i + 1}`] = g => {
     const color = i < 5 ? MINT : CORAL;
-    if (letter === 'C') MARK.forEach(piece => g.add(markPiece(piece, { rim: 0.06 })));
-    else {
-      const shapes = sources.font.generateShapes(letter, 1.9), box = new THREE.Box2();
-      shapes.forEach(shape => shape.getPoints(8).forEach(p => box.expandByPoint(p)));
-      const c = box.getCenter(new THREE.Vector2()), k = min(1.7 / (box.max.y - box.min.y), 1.72 / (box.max.x - box.min.x));
-      g.add(pin(shapes.map(shape => remap(shape, p => new THREE.Vector2((p.x - c.x) * k, (p.y - c.y) * k), 14)), color, { depth: 0.24, rim: 0.085 }));
-    }
+    const shapes = sources.font.generateShapes(letter, 1.9), box = new THREE.Box2();
+    shapes.forEach(shape => shape.getPoints(8).forEach(p => box.expandByPoint(p)));
+    const c = box.getCenter(new THREE.Vector2()), k = min(1.7 / (box.max.y - box.min.y), 1.72 / (box.max.x - box.min.x));
+    g.add(pin(shapes.map(shape => remap(shape, p => new THREE.Vector2((p.x - c.x) * k, (p.y - c.y) * k), 14)), color, { depth: 0.24, rim: 0.085 }));
     // Each letter flips a little later than the one before it, so a wave runs along the name.
     return t => { const u = (t + 1 - i * 0.055) % 1, up = bump(u, 0.04, 0.3); g.position.y = 0.17 * up - 0.04; g.rotation.y = 0.34 * sin(TAU * t) + spin(u, 0.04, 0.34); g.rotation.x = 0.08; g.scale.setScalar(0.93); };
   };
@@ -314,8 +312,9 @@ function studioLight() {
   panel('#ffffff', 9, 7, 3.5, 0, 7, 3); panel('#ffffff', 5, 2, 6, -7, 1.5, 4); panel('#ffe2c8', 6, 1.6, 6, 7, 1, 3); panel('#b8ffe8', 3, 8, 1.2, 0, -5, 5); panel('#0a1512', 1, 12, 5, 0, -7, -2); panel('#ffffff', 5, 1.1, 5, 4.2, 2.2, 8); panel('#ffffff', 3.4, 9, 2.6, 0, 6.5, 8);
   return new THREE.PMREMGenerator(renderer).fromScene(room, 0.03).texture;
 }
-function init(input) {
-  sources = { brands: input.brands, font: new FontLoader().parse(input.font) };
+async function init(input) {
+  const logo = await new THREE.TextureLoader().loadAsync(input.logo); logo.colorSpace = THREE.SRGBColorSpace; logo.anisotropy = 8;
+  sources = { brands: input.brands, logo, font: new FontLoader().parse(input.font) };
   renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: true });
   renderer.setClearColor(0, 0); renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.12; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.append(renderer.domElement); environment = studioLight();
@@ -336,7 +335,8 @@ function openIcon(slot, px) { stage(px, px, 1.12); const g = new THREE.Group(); 
 const SCENES = {
   home() {
     stage(1920, 1080, 2.7, 4.6); const put = (slot, scale) => { const g = new THREE.Group(), move = ICONS[slot](g), holder = group(g); holder.scale.setScalar(scale); scene.add(holder); return { holder, move }; };
-    const mark = put('logo', 1.3), around = ['chatgpt', 'capcut', 'vpn', 'grok', 'star', 'adobe', 'book', 'perplexity'].map(slot => put(slot, 0.42)), low = ['cart', 'qr', 'gift'].map((slot, i) => { const o = put(slot, 0.33); o.holder.position.set(-3.9 + i * 0.84, -2.02, 0); return o; });
+    const medal = new THREE.Group(), mark = { holder: group(medal), move: badge(medal, WHOLE) }; mark.holder.scale.setScalar(1.42); scene.add(mark.holder);
+    const around = ['chatgpt', 'capcut', 'vpn', 'grok', 'star', 'adobe', 'book', 'perplexity'].map(slot => put(slot, 0.42)), low = ['cart', 'qr', 'gift'].map((slot, i) => { const o = put(slot, 0.33); o.holder.position.set(-3.9 + i * 0.84, -2.02, 0); return o; });
     return t => { mark.holder.position.set(2.25, 0.05 + 0.06 * sin(TAU * t * 3), 0); mark.move((t * 4) % 1); around.forEach((o, i) => { const a = TAU * (i / 8 + t); o.holder.position.set(2.25 + 2.05 * cos(a), 0.05 - 0.92 * sin(a) + 0.06 * sin(TAU * (t * 3 + i / 8)), 1.5 * sin(a)); o.holder.scale.setScalar(0.4 + 0.07 * sin(a)); o.move((t * 4 + i / 8) % 1); }); low.forEach(o => o.move((t * 4) % 1)); };
   },
   work() {
@@ -352,7 +352,6 @@ const SCENES = {
     const cart = put('cart', 1.25, 2.05, 0.1), around = [put('price', 0.42, 0.55, 0.95, -0.4), put('gift', 0.46, 3.75, -0.55, 0.6), put('star', 0.36, 3.7, 1.2, -0.4)];
     return t => { cart.m(t); around.forEach((o, i) => { o.m((t + i / 3) % 1); o.h.position.y = o.y + 0.09 * sin(TAU * (t + i / 3)); }); };
   },
-  avatar() { stage(1280, 1280, 1.75, 2.4); const g = new THREE.Group(), move = ICONS.logo(g); scene.add(g); return t => { move(t); g.position.y = 0.05 * sin(TAU * t); }; },
 };
 function openScene(name) { update = SCENES[name](); }
 function frame(t) { update(t); return shot(); }
