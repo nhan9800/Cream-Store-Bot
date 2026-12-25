@@ -60,7 +60,7 @@ const CHANNEL_NOTE = {
   BOT_NOT_ADMIN: 'Bot chưa là quản trị viên có quyền đăng tin trong kênh, nên khách chưa xem được giá.',
 };
 
-export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, channel = null, noelFrom = null } = {}) {
+export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, channel = null, noelFrom = null, ctv = false } = {}) {
   return { media: 'home', caption: lines(
     ui.name(), '', `<b>Chào ${clip(firstName, 40) || 'bạn'}, mua hàng chỉ 3 bước</b>`,
     box(`${ui.e('cart')} Chọn gói bạn cần`,
@@ -74,6 +74,7 @@ export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting =
     ...(noelFrom ? [[ui.button('gift', `Giá Noel · từ ${money(noelFrom)}`, go('noel'), 'danger')]] : []),
     [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ui.button('search', 'Tìm gói', go('find'))],
     [ui.button('support', 'Hỗ trợ', go('help')), ...groupButton(ui, groupUrl)],
+    [ui.button('price', ctv ? 'Hoa hồng CTV' : 'Làm CTV', go('ctv'))],
     ...(websiteUrl ? [[ui.button('globe', 'Website', { url: websiteUrl })]] : []),
   ] };
 }
@@ -286,6 +287,29 @@ export function linkedOrdersView(ui, link, orders, page, hasMore, { websiteUrl }
     ...(websiteUrl ? [[ui.button('globe', 'Mở đơn trên website', { url: new URL('/orders', websiteUrl).href }, 'primary')]] : []),
     [ui.button('cross', 'Ngắt nối', go('unweb')), ui.button('back', 'Đơn của tôi', go('orders:0'))], homeRow(ui)] };
 }
+
+const CTV_STATE = { LOST: () => 'đã hủy hoặc hoàn tiền', WAITING: row => `${money(row.amount)}, chờ hoàn thành`, HOLDING: row => `${money(row.amount)}, rút được từ ${when(row.readyAt)}`, READY: row => `${money(row.amount)}, đã được tính` };
+const CTV_PAGE = 5, PAYOUT_STATE = { PENDING: 'chờ shop duyệt', PAID: 'đã chuyển', REJECTED: 'bị từ chối' };
+/** A collaborator's own numbers. Withdrawing needs a bank account, which is only ever typed on the website. */
+export function ctvView(ui, page, { index = 0, websiteUrl, shopUrl }) {
+  const site = path => (websiteUrl ? new URL(path, websiteUrl).href : null);
+  const last = Math.max(0, Math.ceil(page.orders.length / CTV_PAGE) - 1), at = Math.min(index, last), payout = page.payouts[0];
+  return { media: 'home', caption: lines(`${ui.e('price')} <b>Hoa hồng CTV</b>`,
+    box(`Rút được: <b>${money(Math.max(0, page.available))}</b>`, `Đang chờ: ${money(page.waiting)}`, `Đã nhận: ${money(page.paid)}`,
+      page.requested > 0 && `Chờ shop duyệt: ${money(page.requested)}`, page.available < 0 && `Trừ vào kỳ sau: ${money(-page.available)}`),
+    at === 0 && lines('Link của bạn, bấm để chép:', shopUrl && `<code>${esc(shopUrl)}</code>`, site('/') && `<code>${esc(site(`/products?ctv=${page.code}`))}</code>`, ''),
+    ...(page.orders.length ? page.orders.slice(at * CTV_PAGE, (at + 1) * CTV_PAGE).map(row => `<code>${esc(row.orderCode)}</code> ${clip(row.productName, 40)}\n${CTV_STATE[row.state](row)}`)
+      : ['Chưa có đơn nào từ link của bạn.']),
+    at === 0 && payout && `\nLần rút gần nhất: ${money(payout.amount)}, ${PAYOUT_STATE[payout.status]}${payout.reason ? ` (${clip(payout.reason, 80)})` : ''}`),
+  keyboard: [...(last ? [[...(at > 0 ? [ui.button('back', 'Mới hơn', go(`ctv:${at - 1}`))] : []), ...(at < last ? [ui.button('next', 'Cũ hơn', go(`ctv:${at + 1}`))] : [])]] : []),
+    ...(site('/') ? [[ui.button('globe', 'Rút tiền trên website', { url: site('/account/ctv') }, 'primary')]] : []), homeRow(ui)] };
+}
+/** For everyone without the CTV role: how to get in. */
+export const ctvJoinView = (ui, { linked, websiteUrl }) => ({ media: 'home', caption: lines(`${ui.e('price')} <b>Trang này dành cho CTV của shop</b>`,
+  box(`${ui.e('receipt')} Chưa là CTV: điền form đăng ký trên website, cần họ tên, số điện thoại và Zalo`,
+    linked ? `${ui.e('clock')} Đã gửi form: shop duyệt xong, trang hoa hồng sẽ mở tại đây`
+      : `${ui.e('discord')} Đã là CTV: vào server Discord của shop, gõ <code>/telegram</code> để nối tài khoản`)),
+keyboard: [...(websiteUrl ? [[ui.button('globe', 'Đăng ký làm CTV', { url: new URL('/ctv', websiteUrl).href }, 'success')]] : []), homeRow(ui)] });
 
 /** Support is a chat with the bot in between: whatever the buyer writes after opening this goes to the shop. */
 export const helpView = (ui, { canTalk, websiteUrl, groupUrl = null }) => ({ media: 'home', caption: lines(`${ui.e('support')} <b>${canTalk ? 'Shop nghe đây, bạn nhắn ngay tại chat này' : 'Cần shop giúp?'}</b>`,

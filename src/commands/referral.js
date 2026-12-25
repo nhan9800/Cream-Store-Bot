@@ -1,7 +1,12 @@
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { buildLegacyFeatureCard } from '../utils/featureCard.js';
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
-import { getOrCreateReferralCode, getReferralStats, getReferralLeaderboard } from '../services/referralService.js';
+import { FRIEND_MIN_ORDER, getOrCreateReferralCode, getReferralStats, getReferralLeaderboard, REFERRAL_REWARD_AMOUNT } from '../services/referralService.js';
+import { bindReferral, commissionSettings } from '../services/commissionService.js';
+import { isCustomerCtv } from '../services/ctvService.js';
+import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
+
+const vnd = value => `${value.toLocaleString('vi-VN')}đ`;
 
 export const data = new SlashCommandBuilder()
   .setName('referral')
@@ -9,6 +14,11 @@ export const data = new SlashCommandBuilder()
   .addSubcommand(sub =>
     sub.setName('code')
       .setDescription('Xem/tạo mã giới thiệu cá nhân của bạn')
+  )
+  .addSubcommand(sub =>
+    sub.setName('use')
+      .setDescription('Nhập mã của người giới thiệu bạn')
+      .addStringOption(option => option.setName('ma').setDescription('Ví dụ REF_1A2B3C').setRequired(true).setMaxLength(20))
   )
   .addSubcommand(sub =>
     sub.setName('stats')
@@ -23,6 +33,20 @@ export async function execute(interaction) {
   const E = createEmojiResolver(interaction?.guildId);
   const sub = interaction.options.getSubcommand();
 
+  if (interaction.guildId !== STORE_ONE_GUILD_ID) {
+    return interaction.reply({ content: 'Chương trình giới thiệu chỉ có ở server Cenar Store.', ephemeral: true });
+  }
+  const { hold_days: holdDays } = commissionSettings(interaction.guildId);
+
+  if (sub === 'use') {
+    const result = bindReferral({ guildId: interaction.guildId, customerId: interaction.user.id, code: interaction.options.getString('ma', true), source: 'DISCORD' });
+    const until = result.expiresAt ? `<t:${Math.floor(Date.parse(result.expiresAt) / 1000)}:d>` : '';
+    return interaction.reply({ ephemeral: true, content: result.ok
+      ? `${E('status_check')} Đã ghi nhận mã, dùng cho các đơn đến ${until}. Giá bạn mua không đổi.`
+      : `${E('status_warn')} ${{ SELF: 'Bạn không dùng được mã của chính mình.', BUYER_CTV: 'Bạn đang là CTV nên không dùng mã của người khác.',
+        ALREADY_BOUND: `Bạn đang dùng một mã khác đến ${until}. Hết hạn mới đổi được.` }[result.reason] ?? 'Mã này không đúng. Bạn kiểm tra lại nhé.'}` });
+  }
+
   if (sub === 'code') {
     const ref = getOrCreateReferralCode(interaction.guildId, interaction.user.id);
 
@@ -33,7 +57,10 @@ export async function execute(interaction) {
         `\`${ref.code}\``,
         '',
         `${E('icon_announce')} Chia sẻ mã này với bạn bè!`,
-        'Khi họ mua hàng lần đầu, bạn nhận **10,000đ** vào ví.',
+        ...(isCustomerCtv(interaction.guildId, interaction.user.id)
+          ? ['Bạn là CTV, nên mã này tính hoa hồng cho mọi đơn của khách. Xem link và số tiền bằng lệnh `/ctv`.']
+          : [`Bạn bè gõ \`/referral use ma:${ref.code}\` trước khi mua.`,
+            `Khi họ mua đơn đầu tiên từ **${vnd(FRIEND_MIN_ORDER)}**, bạn nhận **${vnd(REFERRAL_REWARD_AMOUNT)}** vào ví, ${holdDays} ngày sau khi đơn hoàn thành.`]),
       ].join('\n'))
       .setThumbnail(interaction.user.displayAvatarURL())
       .setTimestamp();

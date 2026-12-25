@@ -56,6 +56,7 @@ import {
   handleCtvApplicationApprove,
   handleCtvApplicationReject,
   handleCtvApplyModal,
+  handleCtvContact,
   handleCtvApplyStart,
   handleCtvApprove,
   handleCtvReject,
@@ -1823,6 +1824,11 @@ export function registerInteractionHandler(client, commandSource) {
 
       if (interaction.customId === 'ctv:apply:start') {
         await handleCtvApplyStart(interaction);
+        return;
+      }
+
+      if (interaction.customId.startsWith('ctv:contact:')) {
+        await handleCtvContact(interaction, interaction.customId.split(':')[2]);
         return;
       }
 

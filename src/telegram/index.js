@@ -11,6 +11,7 @@ import { noelPack } from '../services/noelOffers.js';
 import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, saveDelivery, saveOrderLogMessage } from '../services/orderService.js';
 import { createOrLoadPayOSLink, syncPaymentStatusFromPayOS, verifyUnpaidPayOSCancellation } from '../services/paymentService.js';
 import { getCustomerFlag, getTicketMuteStatus } from '../services/blacklistService.js';
+import { attachReferral } from '../services/commissionService.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { updateOrderLogMessage } from '../services/notificationService.js';
 import { decrypt, encrypt } from '../utils/crypto.js';
@@ -33,7 +34,7 @@ const refreshOrder = async (client, order) => updateOrderLogMessage(await client
 /** The shop's own packs and Noel prices, on the live order book. Tests replace only the outside calls. */
 export const createPackOrders = ({ products, now, ...outside }) => createTelegramPackOrders({ db, createOrder, readOrder: getOrderByCode, markOrderCompleted, saveDelivery, cancelOrder, createTicket,
   payosLink: createOrLoadPayOSLink, syncPayos: syncPaymentStatusFromPayOS, verifyCancellation: verifyUnpaidPayOSCancellation, paymentMetadata: privatePaymentMetadata,
-  encrypt, decrypt, guildConfig: getGuildConfig, customerFlag: getCustomerFlag, ticketMute: getTicketMuteStatus, publishOrder, refreshOrder, ...(now ? { now } : {}), ...outside,
+  encrypt, decrypt, guildConfig: getGuildConfig, customerFlag: getCustomerFlag, ticketMute: getTicketMuteStatus, attachReferral, publishOrder, refreshOrder, ...(now ? { now } : {}), ...outside,
   findPack: key => (key.startsWith('noel:') ? noelPack(key, now?.()) : products().find(pack => pack.productKey === key && pack.buyInChat)) });
 
 /** Every Telegram order is in one order book, but supplier packs (sold here before 2026-12-25) keep their own engine. */

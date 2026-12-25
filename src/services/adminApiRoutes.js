@@ -93,6 +93,7 @@ import {
   getActiveRefund, getDailyNetRevenue, getRefundHistory, getRefundSummary, getRevenueSummary, listRefunds,
   REFUND_REASONS, MAX_REFUND_FEE_PERCENT, RefundLedgerError,
 } from './refundLedgerService.js';
+import { registerCtvAdminRoutes } from './ctvRoutes.js';
 import { listOpenRefundCases, pendingRefundReview } from './refundCaseService.js';
 import { getRefundCase } from './geminiRefundService.js';
 import { buildRefundPayoutData } from './refundPresentation.js';
@@ -1086,6 +1087,8 @@ export function registerAdminRoutes(app) {
   });
 
   // ==== 7. COUPONS/VOUCHERS ====
+  registerCtvAdminRoutes(app, requireAdminRole);
+
   app.get('/api/bot/admin/coupons', requireAdminRole, (req, res) => {
     try {
       const coupons = listCoupons('WEB', true); // get all, including inactive

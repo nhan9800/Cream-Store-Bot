@@ -32,6 +32,9 @@ import { buildOrderLogV2Update } from '../src/utils/embeds.js';
 import { STORE_ONE_GUILD_ID } from '../src/utils/locale.js';
 import { finalizePaidOrder } from '../src/services/paymentService.js';
 import { createTelegramLinks } from '../src/services/telegramLinkService.js';
+import { attachReferral } from '../src/services/commissionService.js';
+import { setCustomerCtvStatus } from '../src/services/ctvService.js';
+import { getOrCreateReferralCode } from '../src/services/referralService.js';
 import { noelSale } from '../src/services/noelOffers.js';
 import { linkedOrdersView } from '../src/telegram/views.js';
 import { saleItemView, saleProductView, saleView } from '../src/telegram/noel.js';
@@ -884,6 +887,45 @@ describe('Discord and website orders in Telegram', () => {
     expect(store.of(2)).toMatchObject({ discordId: '1138315103821889503' });
     store.redeem(store.issue('1138315103821889504', 'b'), 2);
     expect(store.of(2)).toMatchObject({ discordId: '1138315103821889504' });
+  });
+});
+
+describe('collaborators in Telegram', () => {
+  const CTV = '1138315103821889601';
+  const linkCtv = async t => { await t.say(`/start l_${createTelegramLinks(db, { now: () => NOW }).issue(CTV, 'ctv.lan')}`); };
+  it('shows the CTV page only to a linked account with the role, page by page', async () => {
+    const t = fixture();
+    await t.say('/ctv');
+    expect(t.shown()).toContain('dành cho CTV'); expect(t.shown()).toContain('/telegram');
+    expect(t.buttons().find(button => button.url).url).toBe('https://cenarstore.xyz/ctv');
+    await linkCtv(t); await t.say('/ctv');
+    expect(t.shown()).toContain('dành cho CTV');
+    setCustomerCtvStatus(STORE_ONE_GUILD_ID, CTV, true);
+    const { code } = getOrCreateReferralCode(STORE_ONE_GUILD_ID, CTV);
+    for (let i = 0; i < 6; i += 1) {
+      const buyer = `11383151038218897${String(i).padStart(2, '0')}`, channelId = `ctv-tele-${i}`;
+      const order = createOrder({ guildId: STORE_ONE_GUILD_ID, ticketId: createTicket({ guildId: STORE_ONE_GUILD_ID, channelId, customerId: buyer, openedById: buyer }).id, ticketChannelId: channelId, customerId: buyer, productName: `Gói <số> ${i}`, quantity: 1, totalAmount: 100000, orderLogChannelId: '1', createdById: buyer });
+      expect(attachReferral(order, { code })).toMatchObject({ ok: true, kind: 'CTV' });
+    }
+    await t.say('/start'); await t.press('Hoa hồng CTV');
+    expect(t.shown()).toContain(code); expect(t.shown()).toContain('Đang chờ: 30.000đ'); expect(t.shown()).toContain('Gói &lt;số&gt;');
+    expect(t.buttons().find(button => button.text.includes('Rút tiền')).url).toBe('https://cenarstore.xyz/account/ctv');
+    await t.press('Cũ hơn'); await t.press('Mới hơn');
+    setCustomerCtvStatus(STORE_ONE_GUILD_ID, CTV, false);
+    await t.tap('ctv:0');
+    expect(t.shown()).not.toContain(code);
+  });
+  it('remembers the link a buyer came from and records it on their order', async () => {
+    setCustomerCtvStatus(STORE_ONE_GUILD_ID, CTV, true);
+    const { code } = getOrCreateReferralCode(STORE_ONE_GUILD_ID, CTV), t = fixture({ products: () => listShopProducts({ websiteUrl: 'https://cenarstore.xyz' }), supplierPacks: false });
+    await t.say('/start ctv_REF_ZZZZZZ');
+    expect(t.shown()).toContain('không đúng');
+    await t.say(`/start ctv_${code}`);
+    expect(db.prepare('SELECT referrer_id AS id,source FROM referral_bindings WHERE customer_id=?').get(t.customerId)).toEqual({ id: CTV, source: 'TELEGRAM' });
+    t.advance(11_000); await t.say('netflix');
+    await t.tap(t.buttons().find(button => button.callback_data?.startsWith('item:')).callback_data);
+    await t.press('Mua ngay'); await t.press('Đồng ý');
+    expect(db.prepare('SELECT referrer_id AS id,kind,rate_bp AS bp,source FROM order_referrals WHERE order_code=?').get(t.code())).toEqual({ id: CTV, kind: 'CTV', bp: 500, source: 'TELEGRAM' });
   });
 });
 

@@ -45,9 +45,9 @@ export function assertCapcutPurchaseQuote(productId, expectedPrice, isCtv = fals
   return unitPrice;
 }
 
-export function getCapcutWebCheckoutPrice(productId, expectedPrice) {
+export function getCapcutWebCheckoutPrice(productId, expectedPrice, isCtv = false) {
   const product = getCapcutPriceProduct(productId);
-  const price = parseCapcutPrice(product.price);
+  const price = isCtv && Number(product.ctv_price) > 0 ? Number(product.ctv_price) : parseCapcutPrice(product.price);
   if (typeof expectedPrice !== 'number' || !Number.isSafeInteger(expectedPrice) || expectedPrice !== price) {
     const error = new Error('Giá CapCut đã cập nhật. Vui lòng kiểm tra giá mới và xác nhận lại; chưa tạo đơn hoặc trừ ví.');
     error.code = 'CAPCUT_PRICE_CHANGED';

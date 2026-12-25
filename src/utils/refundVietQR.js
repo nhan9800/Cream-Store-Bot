@@ -11,12 +11,13 @@ export function crc16(value) {
   }
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
-export function buildRefundVietQR({ bankBin, account, amount, orderCode }) {
+/** `purpose` replaces the refund text for transfers that do not belong to an order. */
+export function buildRefundVietQR({ bankBin, account, amount, orderCode, purpose = null }) {
   if (!/^\d{6}$/.test(bankBin) || !/^[A-Za-z0-9]{1,19}$/.test(account)
-    || !Number.isSafeInteger(amount) || amount <= 0 || !/^(CN|CR)_\d{6}$/.test(orderCode)) throw new Error('Invalid refund QR');
+    || !Number.isSafeInteger(amount) || amount <= 0 || !(purpose === null ? /^(CN|CR)_\d{6}$/.test(orderCode) : /^[A-Z0-9][A-Z0-9 ]{0,24}$/.test(purpose))) throw new Error('Invalid refund QR');
   const merchant = tlv('00', 'A000000727') + tlv('01', tlv('00', bankBin) + tlv('01', account)) + tlv('02', 'QRIBFTTA');
   const payload = tlv('00', '01') + tlv('01', '12') + tlv('38', merchant) + tlv('53', '704')
-    + tlv('54', String(amount)) + tlv('58', 'VN') + tlv('62', tlv('08', `HOAN ${orderCode.replace('_', '')}`)) + '6304';
+    + tlv('54', String(amount)) + tlv('58', 'VN') + tlv('62', tlv('08', purpose ?? `HOAN ${orderCode.replace('_', '')}`)) + '6304';
   return payload + crc16(payload);
 }
 

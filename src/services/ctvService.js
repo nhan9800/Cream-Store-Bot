@@ -1,4 +1,5 @@
 import { db, nowIso } from '../database/db.js';
+import { decrypt, encrypt, isEncrypted } from '../utils/crypto.js';
 
 export const CTV_RECRUITMENT_DEFAULT_OPENINGS = 3;
 
@@ -134,7 +135,36 @@ export function setCtvRecruitmentFullNotice(guildId, messageId) {
   return getCtvSettings(guildId);
 }
 
-export function addCtvApplication(guildId, applicantId, source, reason) {
+/** Digits people type as 0912 345 678 or +84 912 345 678; other countries keep their + number. */
+function phoneNumber(value) {
+  const text = String(value ?? '').replace(/[\s().-]/g, '');
+  const local = /^(?:\+?84|0)([35789]\d{8})$/.exec(text);
+  return local ? `0${local[1]}` : /^\+(?!84)[1-9]\d{7,14}$/.test(text) ? text : null;
+}
+
+/** Name, phone and Zalo are required for every application. `error` is ready to show. */
+export function parseCtvContact({ name, phone, zalo }) {
+  const fullName = String(name ?? '').replace(/\s+/g, ' ').trim();
+  if (!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{1,59}$/u.test(fullName)) return { error: 'Họ tên chưa đúng. Hãy ghi tên thật để shop dễ liên hệ.' };
+  const cleanPhone = phoneNumber(phone), cleanZalo = phoneNumber(zalo);
+  if (!cleanPhone) return { error: 'Số điện thoại chưa đúng. Ví dụ: 0912 345 678.' };
+  if (!cleanZalo) return { error: 'Số Zalo chưa đúng. Ví dụ: 0912 345 678.' };
+  return { contact: { name: fullName, phone: cleanPhone, zalo: cleanZalo } };
+}
+
+/** Phone numbers are encrypted at rest and only opened for reviewers. */
+export function readContact(row) {
+  try { return isEncrypted(row?.contact_encrypted) ? JSON.parse(decrypt(row.contact_encrypted)) : null; } catch { return null; }
+}
+export const ctvContact = (guildId, customerId) => readContact(db.prepare(`SELECT contact_encrypted FROM ctv_applications
+  WHERE guild_id=? AND applicant_id=? AND status='APPROVED' AND contact_encrypted IS NOT NULL ORDER BY id DESC LIMIT 1`).get(guildId, String(customerId)));
+
+/** A submission nobody could be told about is removed, so the applicant can send it again. */
+export const discardCtvApplication = id => db.prepare("DELETE FROM ctv_applications WHERE id=? AND status='PENDING'").run(id).changes === 1;
+
+export function addCtvApplication(guildId, applicantId, source, reason, contact = null) {
+  const sealed = contact ? encrypt(JSON.stringify(contact)) : null;
+  if (contact && !isEncrypted(sealed)) throw new Error('Chưa thể lưu số liên hệ an toàn. Vui lòng thử lại sau.');
   return db.transaction(() => {
     const snapshot = getCtvRecruitmentSnapshot(guildId);
     if (snapshot.isFull) return { created: false, reason: 'FULL', snapshot, application: null };
@@ -147,9 +177,9 @@ export function addCtvApplication(guildId, applicantId, source, reason) {
     if (existing) return { created: false, reason: 'PENDING', snapshot, application: existing };
 
     const result = db.prepare(`
-      INSERT INTO ctv_applications (guild_id, applicant_id, source, reason)
-      VALUES (?, ?, ?, ?)
-    `).run(guildId, applicantId, source, reason);
+      INSERT INTO ctv_applications (guild_id, applicant_id, source, reason, contact_encrypted)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(guildId, applicantId, source, reason, sealed);
     return {
       created: true,
       reason: null,
@@ -238,7 +268,7 @@ export function rejectCtvApplication(guildId, applicationId, reviewerId) {
     }
     db.prepare(`
       UPDATE ctv_applications
-      SET status = 'REJECTED', reviewed_by = ?, reviewed_at = ?
+      SET status = 'REJECTED', reviewed_by = ?, reviewed_at = ?, contact_encrypted = NULL
       WHERE id = ? AND status = 'PENDING'
     `).run(reviewerId, nowIso(), applicationId);
     return { rejected: true, reason: null, application: getCtvApplicationById(applicationId) };
@@ -282,6 +312,25 @@ export async function resolveCustomerCtvStatus(guildId, customerId, client = glo
     member = await guild.members.fetch(String(customerId)).catch(() => null);
   }
   return isCustomerCtv(guildId, customerId, member);
+}
+
+/**
+ * Who may open the CTV page: the Discord role decides. The stored flag is used only
+ * when no role is set up or Discord cannot answer, so an outage locks nobody out.
+ */
+export async function hasLiveCtvRole(guildId, customerId, client = global.discordClient) {
+  const roleId = getCtvSettings(guildId)?.ctv_role_id, stored = () => db.prepare('SELECT is_ctv FROM customer_profiles WHERE guild_id=? AND customer_id=?').get(guildId, String(customerId))?.is_ctv === 1;
+  const guild = client?.guilds?.cache?.get(String(guildId)) ?? null;
+  if (!roleId || !guild) return stored();
+  let member = guild.members?.cache?.get(String(customerId)) ?? null;
+  if (!member) {
+    try { member = await guild.members.fetch(String(customerId)); }
+    // 10007 and 10013: not in the server, or no such account.
+    catch (error) { return [10007, 10013].includes(error?.code) ? false : stored(); }
+  }
+  if (!memberHasCtvRole(member, roleId)) return false;
+  if (!stored()) setCustomerCtvStatus(guildId, String(customerId), true);
+  return true;
 }
 
 export function setCustomerCtvStatus(guildId, customerId, isCtv) {

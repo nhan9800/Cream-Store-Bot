@@ -1,4 +1,5 @@
 import { createEmojiResolver } from '../utils/emojiHelper.js';
+import { attachReferral } from '../services/commissionService.js';
 import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
@@ -26,6 +27,7 @@ export const data = new SlashCommandBuilder()
   .addStringOption((option) => option.setName('gia_tien').setDescription('Số tiền cần thanh toán, ví dụ 55000 hoặc 55k').setRequired(false))
   .addIntegerOption((option) => option.setName('so_thang').setDescription('Thời hạn theo tháng (không nhập nếu dùng số ngày)').setRequired(false).setMinValue(1).setMaxValue(36))
   .addIntegerOption((option) => option.setName('so_ngay').setDescription('Thời hạn theo ngày, ví dụ 7 ngày').setRequired(false).setMinValue(1).setMaxValue(3650))
+  .addStringOption((option) => option.setName('ma_ctv').setDescription('Mã CTV hoặc mã giới thiệu của người dẫn khách, ví dụ REF_1A2B3C').setRequired(false).setMaxLength(20))
   .addStringOption((option) => option
     .setName('thoi_han')
     .setDescription('Chọn Vĩnh viễn nếu đơn không có ngày hết hạn')
@@ -118,6 +120,13 @@ export async function execute(interaction) {
     // Tới đây đơn ĐÃ nằm trong DB. Mọi bước dưới chỉ là phụ trợ (best-effort) —
     // dù lỗi gì cũng KHÔNG được giấu mã đơn, để staff luôn /hoanthanh được.
     const warnings = [];
+
+    const ctvCode = interaction.options.getString('ma_ctv');
+    const referral = attachReferral(order, { code: ctvCode, source: 'STAFF' });
+    if (ctvCode && !referral.ok) {
+      warnings.push(({ UNKNOWN_CODE: 'mã CTV không đúng', SELF: 'khách không dùng được mã của chính mình', BUYER_CTV: 'khách đã là CTV nên không tính hoa hồng',
+        RATE_OFF: 'gói này không có hoa hồng', NOT_FIRST_ORDER: 'mã này chỉ thưởng cho đơn đầu tiên từ 100.000đ', NOT_ELIGIBLE: 'đơn 0đ không tính hoa hồng' })[referral.reason] ?? 'chưa ghi được mã CTV');
+    }
 
     let queue = null;
     try {
