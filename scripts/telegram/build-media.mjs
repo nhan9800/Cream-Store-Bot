@@ -53,17 +53,28 @@ function encode(options, frames, file) {
 }
 const rawInput = (format, width, height) => ['-f', 'rawvideo', '-pix_fmt', format, '-s', `${width}x${height}`, '-r', String(FPS), '-i', '-'];
 
+/** Telegram refuses the whole pack when one animated emoji is larger, although video stickers may be 256 KB. */
+export const EMOJI_BYTES = 64 * 1024;
+
 async function buildEmoji(studio, slot) {
-  const count = Math.round(LOOP * FPS), file = path.join(OUT, 'emoji', `${slot}.webm`);
+  const count = Math.round(LOOP * FPS), file = path.join(OUT, 'emoji', `${slot}.webm`), frames = [];
   await studio.icon(slot, 384);
-  async function* frames() {
-    let next = studio.frame(0);
-    for (let i = 0; i < count; i++) { const png = await next; if (i + 1 < count) next = studio.frame((i + 1) / count); yield emojiPixels(png); }
+  let next = studio.frame(0);
+  for (let i = 0; i < count; i++) { const png = await next; if (i + 1 < count) next = studio.frame((i + 1) / count); frames.push(await emojiPixels(png)); }
+  // The lowest CRF, so the best picture, that still fits.
+  let low = 20, high = 63, best = null;
+  const size = async crf => {
+    await encode([...rawInput('rgba', 100, 100), '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', String(crf), '-deadline', 'best', '-cpu-used', '0', '-g', String(count), '-an', '-auto-alt-ref', '0'], frames, file);
+    return fs.statSync(file).size;
+  };
+  while (low <= high) {
+    const crf = Math.floor((low + high) / 2), bytes = await size(crf);
+    if (bytes <= EMOJI_BYTES) { best = { crf, bytes }; high = crf - 1; } else low = crf + 1;
   }
-  await encode([...rawInput('rgba', 100, 100), '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '24', '-an', '-row-mt', '1', '-auto-alt-ref', '0'], frames(), file);
-  const size = fs.statSync(file).size;
-  if (size > 256 * 1024) throw new Error(`${slot} is larger than Telegram allows`);
-  return size;
+  if (!best) throw new Error(`${slot} is larger than Telegram allows`);
+  await size(best.crf);
+  console.log(slot, `crf=${best.crf}`, `bytes=${best.bytes}`);
+  return best.bytes;
 }
 
 // ── Banners: background, 3D layer, lettering ─────────────────────────────────
