@@ -142,6 +142,9 @@ export function sanitizeChannelName(input) {
     .slice(0, 70);
 }
 
+/** An order name as people read it: without Discord's emoji codes ("<:cenar_ai:123>") and markdown escapes ("\[AutoBuy\]"). */
+export const plainOrderName = (name) => String(name ?? '').replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, '$1').replace(/<a?:\w+:\d+>/g, ' ').replace(/\s+/g, ' ').trim();
+
 export function normalizeQueueGroup(productName) {
   return String(productName ?? '')
     .replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, ' ')

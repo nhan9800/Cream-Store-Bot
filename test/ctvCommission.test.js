@@ -308,7 +308,7 @@ describe('applying to become a collaborator', () => {
     expect((await call('/ctv/program')).body.data.recruitment.isClosed).toBe(true);
     const late = interaction(FRIEND, { fields: { getTextInputValue: key => FORM[key] } }); await handleCtvApplyModal(late);
     expect(textOf(late.editReply)).toContain('tạm đóng tuyển CTV');
-    expect((await call(`/admin/ctv/applications/${id}/decision`, { method: 'POST', body: { approve: true } })).body.data).toEqual({ roleGranted: true });
+    expect((await call(`/admin/ctv/applications/${id}/decision`, { method: 'POST', body: { approve: true } })).body.data).toEqual({ roleGranted: true, told: false });
     expect(commissionAdmin(GUILD).recruitment.isClosed).toBe(true);
 
     expect((await set({ open: true })).body.data.recruitment).toMatchObject({ active: false, isFull: false, isClosed: false });
@@ -326,17 +326,24 @@ describe('applying to become a collaborator', () => {
     const fetchRecent = vi.spyOn(channel.messages, 'fetch').mockResolvedValue(cards);
     try {
       expect((await decide(first, {})).status).toBe(409);
-      expect((await decide(first, { approve: true })).body.data).toEqual({ roleGranted: true });
+      const dm = vi.fn().mockResolvedValue({ id: 'dm' }), user = vi.spyOn(client.users, 'fetch').mockResolvedValue({ send: dm });
+      expect((await decide(first, { approve: true })).body.data).toEqual({ roleGranted: true, told: true });
+      expect(textOf(dm)).toContain('bạn đã trở thành Cenar CTV'); expect(textOf(cards[1].edit)).not.toContain('Chưa báo được'); user.mockRestore();
       expect(roles.get(BUYER).has(ROLE)).toBe(true);
       expect(cards.map(card => card.edit.mock.calls.length)).toEqual([0, 1, 0]);
       expect(textOf(cards[1].edit)).toContain('Trên website');
       expect((await decide(first, { approve: false })).body.code).toBe('PROCESSED');
-      expect((await decide(second, { approve: false })).body.data).toEqual({ roleGranted: null });
+      expect((await call('/ctv/me', { id: FRIEND })).body.data).toMatchObject({ pending: { id: second }, refused: null });
+      // Private messages are paused on this server, so Discord refuses the bot's message.
+      const paused = vi.spyOn(client.users, 'fetch').mockResolvedValue({ send: vi.fn().mockRejectedValue(Object.assign(new Error('paused'), { code: 20026 })) });
+      expect((await decide(second, { approve: false })).body.data).toEqual({ roleGranted: null, told: false }); paused.mockRestore();
+      expect(textOf(cards[2].edit)).toContain('Chưa báo được cho ứng viên');
+      expect((await call('/ctv/me', { id: FRIEND })).body.data).toMatchObject({ pending: null, refused: { id: second, decidedAt: expect.any(String) } });
       expect(db.prepare('SELECT status,contact_encrypted AS sealed FROM ctv_applications WHERE id=?').get(second)).toEqual({ status: 'REJECTED', sealed: null });
       expect(roles.get(FRIEND).size).toBe(0);
       expect((await decide(999_999, { approve: true })).status).toBe(409);
       roles.get(FRIEND).clear(); const third = await apply(FRIEND); roles.delete(FRIEND);
-      expect((await decide(third, { approve: true })).body.data).toEqual({ roleGranted: false });
+      expect((await decide(third, { approve: true })).body.data).toEqual({ roleGranted: false, told: false });
     } finally { fetchRecent.mockRestore(); }
   });
   it('lets the applicant send again when the shop could not be told', async () => {

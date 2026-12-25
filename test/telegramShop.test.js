@@ -847,7 +847,7 @@ describe('Discord and website orders in Telegram', () => {
   const discordOrder = (customerId, productName) => createOrder({ guildId: STORE_ONE_GUILD_ID, ticketId: createTicket({ guildId: STORE_ONE_GUILD_ID, channelId: `12345678901234567${customerId.slice(-1)}`, customerId, openedById: customerId }).id, ticketChannelId: '123456789012345678', customerId, productName, quantity: 1, totalAmount: 45000, orderLogChannelId: '1', createdById: customerId });
 
   it('opens after the one-time button from Discord, and closes from either side', async () => {
-    const discord = '1138315103821889501', mine = discordOrder(discord, 'Gói của tôi'), other = discordOrder('1138315103821889502', 'Gói người khác');
+    const discord = '1138315103821889501', mine = discordOrder(discord, '<:cenar_ai:1535690659954958446> Gói của tôi \\(BHF\\)'), other = discordOrder('1138315103821889502', 'Gói người khác');
     const t = fixture(), stranger = fixture(), store = links(() => NOW);
     saveDelivery(mine.order_code, 'staff', 'mail@example.invalid', 'secret-pass', null, null, null, null, null, null);
     await t.say('/donhang'); await t.press('Đơn Discord, website');
@@ -856,6 +856,8 @@ describe('Discord and website orders in Telegram', () => {
     expect(JSON.stringify(db.prepare('SELECT * FROM telegram_link_codes').all())).not.toContain(token);
     await t.say(`/start l_${token}`);
     expect(t.shown()).toContain(mine.order_code);
+    expect(t.shown()).toContain('Gói của tôi (BHF)');
+    expect(t.shown()).not.toContain('cenar_ai');
     expect(t.shown()).toContain('binh.an');
     expect(t.shown()).toContain('Chờ thanh toán');
     expect(t.shown()).not.toContain(other.order_code);
@@ -1077,7 +1079,7 @@ describe('announcement channel', () => {
     await t.shop.tick(); await t.shop.tick();
     expect(posts(t)).toHaveLength(0);
 
-    const web = paid('WEBSITE_ORDER', 'Gói <web> 1 năm'), discord = paid('DISCORD_ORDER', 'Spotify cho khach@example.com'), unpaid = paid('DISCORD_ORDER', 'Chưa trả tiền');
+    const web = paid('WEBSITE_ORDER', '<:cenar_ai:1535690659954958446> Gói <web> 1 năm'), discord = paid('DISCORD_ORDER', 'Spotify cho khach@example.com'), unpaid = paid('DISCORD_ORDER', 'Chưa trả tiền');
     settle(web);
     await t.shop.tick(); await t.shop.tick();
     settle(discord);
@@ -1088,7 +1090,7 @@ describe('announcement channel', () => {
     const [first, second, third, ...rest] = posts(t);
     expect(rest).toHaveLength(0);
     expect(first).toMatchObject({ disable_notification: true, height: 420, caption: expect.stringContaining('Mua trên website') });
-    expect(first.caption).toContain('Gói &lt;web&gt; 1 năm');
+    expect(first.caption).toContain('Gói &lt;web&gt; 1 năm'); expect(first.caption).not.toContain('cenar_ai');
     expect(first.reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/CenarStoreBot?start=shop');
     expect(second.caption).toContain('Mua trên Discord');
     expect(second.caption).toContain('Dịch vụ tại Cenar Store');
