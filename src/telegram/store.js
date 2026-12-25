@@ -18,7 +18,9 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
       name TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, file_id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_orders (
       order_code TEXT PRIMARY KEY, message_id INTEGER, shown_state TEXT, goods_message_id INTEGER, owner_message_id INTEGER,
-      attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, finished INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);`);
+      attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, finished INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_channel (chat_id TEXT PRIMARY KEY, since TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_notices (order_code TEXT PRIMARY KEY, message_id INTEGER, created_at TEXT NOT NULL);`);
   const track = code => db.prepare('INSERT INTO telegram_shop_orders(order_code,updated_at) VALUES(?,?) ON CONFLICT(order_code) DO NOTHING').run(code, stamp());
   return {
     touchUser(user) {
@@ -79,6 +81,21 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
       track(code);
       db.prepare('UPDATE telegram_shop_orders SET finished=1,retry_at=NULL,updated_at=? WHERE order_code=?').run(stamp(), code);
     },
+    /** Orders paid before the channel was connected are never announced. */
+    channelSince(chatId) {
+      db.prepare('INSERT INTO telegram_shop_channel VALUES(?,?) ON CONFLICT(chat_id) DO NOTHING').run(chatId, stamp());
+      return db.prepare('SELECT since FROM telegram_shop_channel WHERE chat_id=?').get(chatId).since;
+    },
+    /** The next paid order from any storefront. `listed` names come from our catalogue; others were typed by staff. */
+    nextNotice: since => db.prepare(`SELECT o.order_code AS code,COALESCE(p.name,o.product_name) AS productName,o.quantity AS quantity,o.paid_at AS paidAt,
+        (p.id IS NOT NULL OR o.fulfillment_mode='SUPPLIER') AS listed,
+        CASE WHEN ${telegramCustomerSql('o.customer_id')} THEN 'telegram' WHEN k.support_source LIKE 'WEBSITE%' THEN 'web' ELSE 'discord' END AS source
+      FROM orders o LEFT JOIN tickets k ON k.id=o.ticket_id LEFT JOIN product_catalog p ON p.id=o.product_id
+      WHERE o.payment_status='PAID' AND o.total_amount>0 AND o.status IN ('PROCESSING','COMPLETED') AND o.paid_at>=?
+        AND NOT EXISTS (SELECT 1 FROM telegram_shop_notices n WHERE n.order_code=o.order_code) ORDER BY o.paid_at,o.id LIMIT 1`).get(since),
+    saveNotice: (code, messageId) => db.prepare(`INSERT INTO telegram_shop_notices VALUES(?,?,?)
+      ON CONFLICT(order_code) DO UPDATE SET message_id=excluded.message_id`).run(code, messageId, stamp()),
+    forgetNotice: code => db.prepare('DELETE FROM telegram_shop_notices WHERE order_code=?').run(code),
     health: () => db.prepare(`SELECT COUNT(*) AS tracked,COALESCE(SUM(finished=0),0) AS active,
       COALESCE(SUM(finished=0 AND last_error IS NOT NULL),0) AS retrying FROM telegram_shop_orders`).get(),
   };

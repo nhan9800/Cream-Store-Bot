@@ -9,6 +9,7 @@ import { cancelSupplierCheckout, confirmSupplierCheckoutWithTicket, createSuppli
 import { closeTicketIfOpen } from '../services/ticketService.js';
 import { probeTelegramTransport } from '../services/backupTelegramTransport.js';
 import { createTelegramApi } from './api.js';
+import { channelTarget } from './channel.js';
 import { createTelegramShop } from './shop.js';
 
 let shop = null, state = 'OFF';
@@ -41,9 +42,11 @@ export function startTelegramShop(client, env = process.env) {
   if (!token) return false;
   if (token === env.TELEGRAM_BACKUP_TOKEN?.trim()) { state = 'NEEDS_OWN_TOKEN'; console.warn('[TELEGRAM-SHOP] NEEDS_OWN_TOKEN'); return false; }
   try {
-    const owner = env.TELEGRAM_SHOP_OWNER_ID?.trim();
+    const owner = env.TELEGRAM_SHOP_OWNER_ID?.trim(), channel = env.TELEGRAM_SHOP_CHANNEL?.trim(), channelId = channelTarget(channel);
+    // A typo must not quietly open the price list to everyone.
+    if (channel && !channelId) throw Object.assign(new Error('INVALID_CHANNEL'), { code: 'INVALID_CHANNEL' });
     shop = createTelegramShop({ db, call: createTelegramApi(token), services: telegramShopServices(client, config.guildId), probe: probeTelegramTransport,
-      ownerId: /^[1-9]\d{0,15}$/.test(owner || '') ? Number(owner) : null,
+      ownerId: /^[1-9]\d{0,15}$/.test(owner || '') ? Number(owner) : null, channelId,
       supportUrl: httpsUrl(env.TELEGRAM_SHOP_SUPPORT_URL), websiteUrl: httpsUrl(config.storeWebsiteUrl) });
     shop.start();
     client.once?.('invalidated', () => shop?.stop());

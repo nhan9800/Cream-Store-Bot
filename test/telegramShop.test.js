@@ -15,7 +15,7 @@ vi.mock('../src/services/adminOrderCenterService.js', () => ({
 
 import { db, initDatabase } from '../src/database/db.js';
 import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, recordOrderPayment, saveDelivery, savePaymentLinkData } from '../src/services/orderService.js';
-import { closeTicketIfOpen, getTicketById } from '../src/services/ticketService.js';
+import { closeTicketIfOpen, createTicket, getTicketById } from '../src/services/ticketService.js';
 import { encrypt, decrypt } from '../src/utils/crypto.js';
 import { createSupplierAutobuyCatalog } from '../src/services/supplierAutobuyCatalogService.js';
 import { createSupplierAutobuyOrderService } from '../src/services/supplierAutobuyOrderService.js';
@@ -29,6 +29,7 @@ import { buildOrderLogV2Update } from '../src/utils/embeds.js';
 import { STORE_ONE_GUILD_ID } from '../src/utils/locale.js';
 import { isTelegramCustomer, telegramCustomerId, telegramIdFrom } from '../src/utils/telegramCustomer.js';
 import { createTelegramApi, TelegramError } from '../src/telegram/api.js';
+import { channelTarget } from '../src/telegram/channel.js';
 import { createEmojiPack, EMOJI } from '../src/telegram/emoji.js';
 import { createTelegramShop, renderQr } from '../src/telegram/shop.js';
 import * as views from '../src/telegram/views.js';
@@ -44,7 +45,7 @@ let sequence = 0;
 const json = data => new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });
 const visible = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
-function fixture({ telegram = () => undefined, ownerId = 777 } = {}) {
+function fixture({ telegram = () => undefined, ownerId = 777, channelId = null } = {}) {
   const n = ++sequence, userId = 5000 + n, customerId = telegramCustomerId(userId);
   let clock = NOW, messageId = 100;
   const posts = [];
@@ -95,7 +96,7 @@ function fixture({ telegram = () => undefined, ownerId = 777 } = {}) {
     if (/^editMessage/.test(method)) return { message_id: params.message_id, caption_entities: entities, ...(params.media?.type === 'animation' ? { animation: { file_id: 'cached-file' } } : {}) };
     return true;
   });
-  const shop = createTelegramShop({ db, call, services, ownerId, websiteUrl: 'https://cenarstore.xyz', supportUrl: 'https://t.me/shop_owner', now: () => clock, log: { log() {}, warn() {} } });
+  const shop = createTelegramShop({ db, call, services, ownerId, channelId, websiteUrl: 'https://cenarstore.xyz', supportUrl: 'https://t.me/shop_owner', now: () => clock, log: { log() {}, warn() {} } });
   const from = { id: userId, first_name: 'Bình <An>', username: 'binh_an', is_bot: false }, chat = { id: userId, type: 'private' };
   const lastTo = id => calls.findLast(entry => /^(send(Photo|Animation|Document|Message)|editMessage)/.test(entry.method) && String(entry.params.chat_id) === String(id));
   const last = () => lastTo(userId);
@@ -444,6 +445,158 @@ describe('Telegram shop with the real order engine', () => {
   });
 });
 
+describe('announcement channel', () => {
+  const CHANNEL = -1001234567890;
+  function newsroom() {
+    const state = { type: 'channel', admin: true, members: new Set(), fail: null, post: null };
+    return { ...state, telegram(method, params) {
+      if (method === 'getMe') return { id: 42, username: 'CenarStoreBot' };
+      if (method === 'getChat') return { id: CHANNEL, type: this.type, username: 'CenarNews' };
+      if (method === 'getChatMember' && params.user_id === 42) return this.admin ? { status: 'administrator', can_post_messages: true } : { status: 'left' };
+      if (method === 'getChatMember') return this.fail ?? (this.admin ? { status: this.members.has(params.user_id) ? 'member' : 'left' } : new TelegramError(400, { description: 'Bad Request: member list is inaccessible' }));
+      if (method === 'sendAnimation' && params.chat_id === CHANNEL && this.post) return this.post();
+      return undefined;
+    } };
+  }
+  const open = () => { const news = newsroom(); return { news, t: fixture({ channelId: '@CenarNews', telegram: (...args) => news.telegram(...args) }) }; };
+  const answer = t => t.calls.findLast(entry => entry.method === 'answerCallbackQuery').params;
+  const posts = t => t.calls.filter(entry => entry.method === 'sendAnimation' && entry.params.chat_id === CHANNEL).map(entry => entry.params);
+
+  it('reads the channel name in every usual form', () => {
+    for (const value of ['@CenarNews', 'CenarNews', 't.me/CenarNews', 'https://t.me/CenarNews']) expect(channelTarget(value)).toBe('@CenarNews');
+    expect(channelTarget('-1001234567890')).toBe('-1001234567890');
+    for (const value of ['', undefined, 'https://t.me/+secret', '-123', 'a b']) expect(channelTarget(value)).toBeNull();
+  });
+
+  it('shows prices only to members, then continues where the buyer stopped', async () => {
+    const { t, news } = open();
+    await t.say('/start');
+    expect(t.shown()).not.toContain('kênh thông báo');
+    await t.say('capcut');
+    expect(t.shown()).toContain('Vào kênh Cenar để xem bảng giá');
+    expect(JSON.stringify(t.last().params)).not.toContain(NAME);
+    expect(t.buttons().slice(0, 2)).toMatchObject([{ text: expect.stringContaining('Tham gia kênh'), url: 'https://t.me/CenarNews' }, { text: expect.stringContaining('Tôi đã tham gia'), callback_data: 'joined' }]);
+    // The button is checked with Telegram, not trusted.
+    await t.press('Tôi đã tham gia');
+    expect(answer(t)).toMatchObject({ show_alert: true, text: expect.stringContaining('chưa vào kênh') });
+    expect(t.shown()).toContain('Vào kênh Cenar');
+    news.members.add(t.userId);
+    await t.press('Tôi đã tham gia');
+    expect(t.shown()).toContain('1 gói khớp “capcut”');
+    await t.press(NAME); await t.press('Mua ngay');
+    // Leaving before the order is created is noticed even though the last check is recent.
+    news.members.clear();
+    await t.press('Đồng ý');
+    expect(t.shown()).toContain('Vào kênh Cenar');
+    expect(t.code()).toBeUndefined();
+    news.members.add(t.userId);
+    await t.press('Tôi đã tham gia');
+    expect(t.code()).toMatch(/^CN_/);
+    // A buyer who left can still reach an existing order.
+    news.members.clear(); t.advance(11 * 60_000);
+    await t.tap(`view:${t.code()}`);
+    expect(t.shown()).toContain(t.code());
+    await t.tap('shop');
+    expect(t.shown()).toContain('Vào kênh Cenar');
+  });
+
+  it('refuses a group, and tells only the owner what to fix', async () => {
+    const { t, news } = open();
+    news.type = 'supergroup';
+    await t.say('/muahang');
+    expect(t.shown()).toContain('chưa kiểm tra được kênh');
+    await t.owner.say('/start');
+    const ownerHome = () => t.calls.findLast(entry => entry.params.chat_id === 777 && entry.params.caption).params.caption;
+    expect(ownerHome()).toContain('đang là nhóm');
+    news.type = 'channel'; news.admin = false;
+    await t.owner.say('/start');
+    expect(ownerHome()).toContain('chưa là quản trị viên');
+    expect(t.shop.health().channel).toBe('BOT_NOT_ADMIN');
+    await t.say('/start');
+    expect(t.shown()).not.toContain('quản trị viên');
+    news.admin = true; news.members.add(t.userId); t.advance(31_000);
+    await t.say('/muahang');
+    expect(t.shown()).toContain('Bạn muốn mua gì?');
+    // Losing the admin right later closes the price list again, and it recovers by itself.
+    news.admin = false; t.advance(6 * 60_000);
+    await t.say('/muahang');
+    expect(t.shown()).toContain('chưa kiểm tra được kênh');
+    news.admin = true; t.advance(31_000);
+    await t.shop.tick();
+    expect(t.shop.health().channel).toBe('READY');
+  });
+
+  it('keeps a known member in during a network failure, but nobody new', async () => {
+    const { t, news } = open();
+    news.members.add(t.userId);
+    await t.say('/muahang');
+    news.fail = new TelegramError('NETWORK'); t.advance(6 * 60_000);
+    await t.say('/muahang');
+    expect(t.shown()).toContain('Bạn muốn mua gì?');
+    const other = open();
+    other.news.fail = new TelegramError('NETWORK');
+    await other.t.say('/muahang');
+    expect(other.t.shown()).toContain('chưa kiểm tra được kênh');
+  });
+
+  it('announces paid orders from the website, Discord and Telegram without naming anyone', async () => {
+    const { t, news } = open();
+    news.members.add(t.userId);
+    const paid = (source, productName, customerId = '900000000000000001') => {
+      const channelId = `${source}-${++sequence}-${Date.now()}`;
+      const ticket = createTicket({ guildId: STORE_ONE_GUILD_ID, channelId, customerId, openedById: customerId, ticketType: 'ORDER', supportSource: source });
+      const order = createOrder({ guildId: STORE_ONE_GUILD_ID, ticketId: ticket.id, ticketChannelId: channelId, customerId, productName, quantity: 1, totalAmount: 73000, orderLogChannelId: '1514607026247045121', createdById: customerId });
+      return order.order_code;
+    };
+    const settle = code => recordOrderPayment({ orderCode: code, provider: 'PAYOS', amount: 73000, transactionId: `tx-${code}`, paymentLinkId: null });
+    const old = paid('WEBSITE_ORDER', 'Đơn cũ');
+    settle(old);
+    db.prepare("INSERT OR IGNORE INTO telegram_shop_notices SELECT order_code,NULL,'2026-01-01' FROM orders WHERE order_code<>?").run(old);
+    db.prepare("UPDATE orders SET paid_at='2026-11-01T00:00:00.000Z' WHERE order_code=?").run(old);
+    await t.shop.tick(); await t.shop.tick();
+    expect(posts(t)).toHaveLength(0);
+
+    const web = paid('WEBSITE_ORDER', 'Gói <web> 1 năm'), discord = paid('DISCORD_ORDER', 'Spotify cho khach@example.com'), unpaid = paid('DISCORD_ORDER', 'Chưa trả tiền');
+    settle(web);
+    await t.shop.tick(); await t.shop.tick();
+    settle(discord);
+    await t.shop.tick(); await t.shop.tick();
+    const telegram = await buyToQr(t);
+    pay(telegram);
+    await t.shop.tick(); await t.shop.tick();
+    const [first, second, third, ...rest] = posts(t);
+    expect(rest).toHaveLength(0);
+    expect(first).toMatchObject({ disable_notification: true, height: 420, caption: expect.stringContaining('Mua trên website') });
+    expect(first.caption).toContain('Gói &lt;web&gt; 1 năm');
+    expect(first.reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/CenarStoreBot?start=shop');
+    expect(second.caption).toContain('Mua trên Discord');
+    expect(second.caption).toContain('Dịch vụ tại Cenar Store');
+    expect(third.caption).toContain('Mua trên Telegram');
+    expect(third.caption).toContain('Capcut Pro 30 Ngày');
+    for (const post of [first, second, third]) {
+      expect(post.caption).not.toMatch(/tg-emoji|@|73\.000|9000000|Bình|binh_an/);
+      for (const code of [web, discord, telegram, unpaid]) expect(JSON.stringify(post)).not.toContain(code);
+    }
+  });
+
+  it('retries a refused notice, and never repeats one whose reply was lost', async () => {
+    const { t, news } = open();
+    news.members.add(t.userId);
+    const code = await buyToQr(t);
+    pay(code);
+    db.prepare("INSERT OR IGNORE INTO telegram_shop_notices SELECT order_code,NULL,'2026-01-01' FROM orders WHERE order_code<>?").run(code);
+    news.post = () => new TelegramError(429, { retryAfter: 90 });
+    await t.shop.tick(); await t.shop.tick();
+    expect(posts(t)).toHaveLength(1);
+    news.post = () => new TelegramError('NETWORK'); t.advance(91_000);
+    await t.shop.tick();
+    expect(posts(t)).toHaveLength(2);
+    news.post = null; t.advance(10 * 60_000);
+    await t.shop.tick();
+    expect(posts(t)).toHaveLength(2);
+  });
+});
+
 describe('animated emoji and media', () => {
   const stickers = () => Object.values(EMOJI).map((item, i) => ({ emoji: item.emoji, custom_emoji_id: String(9000 + i) }));
   it('ships artwork that meets Telegram limits', () => {
@@ -520,7 +673,8 @@ describe('Telegram message limits', () => {
     const offer = { ref: 'a'.repeat(12), name: long, unitPriceVnd: 99999999, stock: 999, category: 'AI', termLabel: long, warrantyLabel: long, accountForm: long, comparisonDisclosure: long };
     const order = { orderCode: 'CN_12345678901234567890', productName: long, quantity: 10, totalAmount: 99999999, termLabel: long, warrantyLabel: long, status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID' };
     const groups = views.groupOffers(Array.from({ length: 30 }, (_, i) => ({ ...offer, name: `ChatGPT ${i} ${long}` })));
-    const all = [views.homeView(ui, { firstName: long, waiting: 999 }), views.groupsView(ui, groups), views.listView(ui, groups[0], 1), views.searchView(ui, long, groups[0].offers, 2), views.itemView(ui, offer, 5),
+    const all = [views.homeView(ui, { firstName: long, waiting: 999, channel: 'BOT_NOT_ADMIN' }), views.joinView(ui, { url: 'https://t.me/CenarNews' }),
+      views.noticeView(ui, { productName: long, listed: 1, quantity: 10, source: 'web', paidAt: new Date(NOW).toISOString() }, { shopUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.groupsView(ui, groups), views.listView(ui, groups[0], 1), views.searchView(ui, long, groups[0].offers, 2), views.itemView(ui, offer, 5),
       views.quoteView(ui, { ...offer, quoteId: 'a'.repeat(36), productName: long, totalPriceVnd: 1, quantity: 10 }, offer), views.cancelView(ui, order), views.helpView(ui, {}),
       ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, { ...order, hasDelivery: true }, state)),
       views.paymentView(ui, order, { orderCode: order.orderCode, totalAmount: 1, expiresAt: new Date(NOW).toISOString() }), views.ordersView(ui, Array(5).fill(order), 1, true),

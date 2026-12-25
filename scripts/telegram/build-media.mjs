@@ -100,6 +100,12 @@ const VIDEOS = {
     return `<rect x="${x - 6}" y="${y - 4}" width="14" height="9" rx="2.5" fill="${['#7BE7C6', '#FF8A75', '#FFD98A', '#B9A5FF', '#FFB0D6'][i % 5]}" opacity="${Math.max(0, 1 - p ** 3)}" transform="rotate(${(i * 40 + 500 * t) % 360} ${x} ${y})"/>`; }).join('')}${pool(480, 330, 170)}`,
   front: () => `<g ${FONT} text-anchor="middle"><text x="480" y="412" font-size="56" font-weight="800" fill="#FFF7EA">Đã giao hàng</text>
       <text x="480" y="460" font-size="25" font-weight="600" fill="#BFE9DA">Cảm ơn bạn đã chọn Cenar Store</text></g>` },
+  order: { seconds: LOOP, height: 420, back: t => `${backdrop(t, '#1FA883', '#EF5B45')}${dust(t, 18)}${pool(700, 372, 190, 0.6)}`,
+    front: () => `<g ${FONT}><rect x="56" y="82" width="214" height="42" rx="21" fill="#7BE7C6" fill-opacity=".14" stroke="#7BE7C6" stroke-opacity=".55"/>
+      <text x="164" y="110" font-size="20" font-weight="700" fill="#A6F3DB" text-anchor="middle" letter-spacing="2">CENAR STORE</text>
+      <text x="54" y="218" font-size="80" font-weight="800" fill="#FFF7EA">Đơn mới</text>
+      <text x="57" y="278" font-size="27" font-weight="600" fill="#DCEBE4">Website, Discord, Telegram</text>
+      <text x="57" y="318" font-size="27" font-weight="600" fill="#DCEBE4">Cảm ơn bạn đã chọn shop!</text></g>` },
   avatar: { seconds: LOOP, width: 640, height: 640, back: t => `<g transform="scale(1.19)">${backdrop(t, '#1FA883', '#EF5B45')}</g>
       <circle cx="320" cy="320" r="${234 + 8 * Math.sin(TAU * t)}" fill="none" stroke="#FFD27A" stroke-opacity=".4" stroke-width="4" stroke-dasharray="14 18" stroke-dashoffset="${-64 * t}"/>${pool(320, 540, 150)}`, front: () => '' },
 };

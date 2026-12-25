@@ -48,19 +48,48 @@ export function groupOffers(offers) {
 const homeRow = ui => [ui.button('home', 'Trang chủ', go('home'))];
 export const PAGE = 8;
 
-export function homeView(ui, { firstName, websiteUrl, waiting = null } = {}) {
+// Only the owner sees these, on their own home screen.
+const CHANNEL_NOTE = {
+  NOT_SET: 'Chưa nối kênh thông báo, nên ai cũng xem được giá.',
+  NOT_FOUND: 'Không tìm thấy kênh thông báo. Kiểm tra lại tên kênh trong VibeHost.',
+  NOT_A_CHANNEL: 'Địa chỉ kênh thông báo đang là nhóm. Cần một kênh để chỉ quản trị viên được đăng.',
+  NO_LINK: 'Kênh thông báo chưa có link mời. Đặt tên công khai cho kênh.',
+  BOT_NOT_ADMIN: 'Bot chưa là quản trị viên có quyền đăng tin trong kênh, nên khách chưa xem được giá.',
+};
+
+export function homeView(ui, { firstName, websiteUrl, waiting = null, channel = null } = {}) {
   return { media: 'home', caption: lines(
     ui.name(), '', `<b>Chào ${clip(firstName, 40) || 'bạn'}, mua hàng chỉ 3 bước</b>`,
     box(`${ui.e('cart')} Chọn gói bạn cần`,
       `${ui.e('qr')} Quét QR, tiền vào là máy tự xác nhận`,
       `${ui.e('gift')} Shop gửi hàng vào chat này`),
-    `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 1 năm</code>`),
+    `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 1 năm</code>`,
+    waiting !== null && CHANNEL_NOTE[channel] && `\n${ui.e('alert')} <i>${CHANNEL_NOTE[channel]}</i>`),
   keyboard: [
     ...(waiting === null ? [] : [[ui.button('gift', `Đơn chờ bạn giao · ${waiting}`, go('dlist'), 'primary')]]),
     [ui.button('cart', 'Mua hàng', go('shop'), 'success')],
     [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ui.button('search', 'Tìm gói', go('find'))],
     [ui.button('support', 'Hỗ trợ', go('help')), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])],
   ] };
+}
+
+/** Prices and buying open once the buyer is in the channel. */
+export const joinView = (ui, { url }) => ({ media: 'home', caption: lines(ui.name(), '', `${ui.e('vpn')} <b>Vào kênh Cenar để xem bảng giá</b>`,
+  box(`${ui.e('rocket')} Bấm “Tham gia kênh”, rồi chọn Tham gia trong kênh`,
+    `${ui.e('check')} Quay lại đây, bấm “Tôi đã tham gia”`),
+  'Kênh chỉ có shop đăng tin: đơn mới và thông báo của shop.'),
+keyboard: [[ui.button('rocket', 'Tham gia kênh', { url }, 'primary')], [ui.button('check', 'Tôi đã tham gia', go('joined'), 'success')],
+  [ui.button('receipt', 'Đơn của tôi', go('orders:0')), ...homeRow(ui)]] });
+
+const SOURCE = { web: ['globe', 'Mua trên website'], discord: ['discord', 'Mua trên Discord'], telegram: ['rocket', 'Mua trên Telegram'] };
+// Staff type some product names by hand, so anything that may identify a buyer hides the whole name.
+const PERSONAL = /@|https?:|www\.|\.(?:com|net|vn|gg)\b|\d(?:[\s.-]?\d){7,}|[:|]/i;
+/** Public post: never the buyer, the order code or the amount. */
+export function noticeView(ui, order, { shopUrl, websiteUrl }) {
+  const [icon, source] = SOURCE[order.source], name = order.listed || !PERSONAL.test(order.productName) ? order.productName : 'Dịch vụ tại Cenar Store';
+  return { media: 'order', caption: lines(`${ui.e('cart')} <b>Shop vừa có đơn mới</b>`,
+    box(`${ui.e('package')} <b>${clip(name, 110)}</b> × ${order.quantity}`, `${ui.e(icon)} ${source}`, `${ui.e('clock')} ${when(order.paidAt)}`)),
+  keyboard: [[...(shopUrl ? [ui.button('cart', 'Mua trên Telegram', { url: shopUrl }, 'success')] : []), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])]] };
 }
 
 export function groupsView(ui, groups) {

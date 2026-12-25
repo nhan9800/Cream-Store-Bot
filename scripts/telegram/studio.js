@@ -347,6 +347,11 @@ const SCENES = {
     stage(1920, 1080, 2.7, 4.6); const put = (slot, scale, x, y, turn = 0) => { const g = new THREE.Group(), m = ICONS[slot](g), h = group(g); h.scale.setScalar(scale); h.position.set(x, y, 0); h.rotation.y = turn; scene.add(h); return m; };
     const moves = [put('check', 1.12, 0, 0.72), put('party', 0.95, -2.9, 0.35), put('party', 0.95, 2.9, 0.35, PI)]; return t => moves.forEach(m => m(t));
   },
+  order() {
+    stage(1920, 840, 2.1, 4.6); const put = (slot, scale, x, y, z = 0) => { const g = new THREE.Group(), m = ICONS[slot](g), h = group(g); h.scale.setScalar(scale); h.position.set(x, y, z); scene.add(h); return { h, m, y }; };
+    const cart = put('cart', 1.25, 2.05, 0.1), around = [put('price', 0.42, 0.55, 0.95, -0.4), put('gift', 0.46, 3.75, -0.55, 0.6), put('star', 0.36, 3.7, 1.2, -0.4)];
+    return t => { cart.m(t); around.forEach((o, i) => { o.m((t + i / 3) % 1); o.h.position.y = o.y + 0.09 * sin(TAU * (t + i / 3)); }); };
+  },
   avatar() { stage(1280, 1280, 1.75, 2.4); const g = new THREE.Group(), move = ICONS.logo(g); scene.add(g); return t => { move(t); g.position.y = 0.05 * sin(TAU * t); }; },
 };
 function openScene(name) { update = SCENES[name](); }

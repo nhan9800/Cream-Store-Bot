@@ -3,18 +3,21 @@ import QRCode from 'qrcode';
 import sharp from 'sharp';
 import { filterSupplierOffers, parseSupplierSearch } from '../utils/supplierAutobuyFinder.js';
 import { telegramCustomerId } from '../utils/telegramCustomer.js';
+import { createShopChannel } from './channel.js';
 import { createEmojiPack, createUi, mediaFile } from './emoji.js';
 import { createOwnerDesk } from './owner.js';
 import { createTelegramStore } from './store.js';
 import * as views from './views.js';
 
 const PARTY_EFFECT = '5046509860389126442';
-const ANIMATIONS = { home: { duration: 10 }, work: { duration: 4 }, done: { duration: 3 } };
+const ANIMATIONS = { home: { duration: 10 }, work: { duration: 4 }, done: { duration: 3 }, order: { duration: 3, height: 420 } };
 const MAX_UNPAID = 2;
 const TICK_MS = 4000;
 const PROBE_MS = 90 * 60_000;
 const ORDER_CODE = /^CN_\d{6,20}$/;
 const QUOTE_ID = /^[a-f0-9-]{36}$/i;
+/** Screens with prices, and everything that leads to a new order. Existing orders stay open to everyone. */
+const MEMBERS_ONLY = new Set(['shop', 'list', 'found', 'item', 'buy', 'ok']);
 const COMMANDS = [['start', 'Mở shop'], ['muahang', 'Chọn gói'], ['donhang', 'Đơn của tôi'], ['hotro', 'Nhắn với shop']]
   .map(([command, description]) => ({ command, description }));
 const OWNER_COMMANDS = [...COMMANDS, { command: 'don', description: 'Đơn chờ bạn giao' }];
@@ -45,12 +48,13 @@ const itemRef = offer => createHash('sha256').update(offer.productKey).digest('h
  * prices, orders, payments and goods; this module only talks to people. It is
  * automatic up to payment, then the owner hands the goods over (owner.js).
  */
-export function createTelegramShop({ db, call, services, ownerId = null, supportUrl = null, websiteUrl = null,
+export function createTelegramShop({ db, call, services, ownerId = null, channelId = null, supportUrl = null, websiteUrl = null,
   now = Date.now, log = console, sleep = ms => new Promise(resolve => { setTimeout(resolve, ms); }), qrImage = renderQr, probe = async () => {} }) {
   const store = createTelegramStore(db, { now });
   const pack = createEmojiPack({ call, ownerId, now, log });
   const desk = createOwnerDesk({ ownerId, store, services, call, now, log, present: (...args) => present(...args), settle: async () => { await ticking; await tick(); } });
-  const turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), media = new Map();
+  const channel = createShopChannel({ target: channelId, call, store, now, log, publish: (...args) => publishNotice(...args) });
+  const wanted = new Map(), turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), media = new Map();
   let running = false, username = null, status = 'STOPPED', animatedFrom = 0, animatedState = 'UNKNOWN', ticking = null, timer = null;
 
   // ── Sending ─────────────────────────────────────────────────────────────
@@ -103,7 +107,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
       return upload();
     }
   }
-  const size = name => ({ width: 960, height: 540, duration: ANIMATIONS[name].duration });
+  const size = name => ({ width: 960, height: 540, ...ANIMATIONS[name] });
   async function sendNew(chatId, build, { qr, effect } = {}) {
     return present(build, view => {
       const common = { chat_id: chatId, caption: view.caption, parse_mode: 'HTML', reply_markup: markup(view), ...(effect ? { message_effect_id: effect } : {}) };
@@ -121,6 +125,12 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
       return withAnimation(view.media, (animation, files) => call('editMessageMedia',
         { ...target, media: { type: 'animation', media: animation, ...text, ...size(view.media) } }, { files }));
     });
+  }
+  /** Telegram does not allow a bot's animated emoji in channels, so the banner carries the motion there. */
+  function publishNotice(chatId, order, botName) {
+    const view = views.noticeView(createUi(null, false), order, { shopUrl: botName ? `https://t.me/${botName}?start=shop` : null, websiteUrl });
+    return withAnimation(view.media, (animation, files) => call('sendAnimation', { chat_id: chatId, animation, caption: view.caption, parse_mode: 'HTML',
+      reply_markup: markup(view), disable_notification: true, ...size(view.media) }, { files }));
   }
   const remove = (chatId, messageId) => call('deleteMessage', { chat_id: chatId, message_id: messageId }).catch(() => {});
 
@@ -296,20 +306,39 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
           log.warn('[TELEGRAM-SHOP] ORDER_UPDATE_PENDING', error.code || error.name);
         }
       }
+      await channel.announce();
     })().finally(() => { ticking = null; });
     return ticking;
   }
 
   // ── Routing ─────────────────────────────────────────────────────────────
-  const home = ctx => screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl, waiting: desk.is(ctx.userId) ? store.waitingCount() : null }));
+  const home = ctx => screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl, waiting: desk.is(ctx.userId) ? store.waitingCount() : null, channel: channel.status() }));
   const shop = async ctx => { const groups = views.groupOffers(await offers()); return screen(ctx, ui => views.groupsView(ui, groups)); };
+  /** Runs `open` for channel members. Anyone else is asked to join, then continues where they stopped. */
+  async function membersOnly(ctx, open, fresh = false) {
+    const state = await channel.check(ctx.userId, { fresh });
+    if (state === 'IN') return open(ctx);
+    if (wanted.size > 2000) wanted.clear();
+    wanted.set(ctx.userId, open);
+    return screen(ctx, ui => (state === 'OUT' ? views.joinView(ui, { url: channel.url() })
+      : views.messageView(ui, 'tools', 'Shop chưa kiểm tra được kênh thông báo', 'Bạn thử lại sau ít phút nhé. Đơn đã mua vẫn xem được trong Đơn của tôi.', { icon: 'refresh', text: 'Thử lại', data: 'joined' })));
+  }
+  async function joined(ctx) {
+    const state = await channel.check(ctx.userId, { fresh: true });
+    if (state === 'OUT') return 'Bạn chưa vào kênh. Bấm “Tham gia kênh”, chọn Tham gia, rồi quay lại bấm nút này.';
+    if (state === 'UNKNOWN') return 'Bot chưa kiểm tra được kênh. Bạn thử lại sau ít phút nhé.';
+    const open = wanted.get(ctx.userId) ?? shop;
+    wanted.delete(ctx.userId);
+    await open(ctx);
+    return null;
+  }
   const help = ctx => screen(ctx, ui => views.helpView(ui, { supportUrl, websiteUrl }));
   async function orders(ctx, page = 0) {
     const rows = await services.orders({ ...scope(ctx), limit: 6, offset: page * 5 });
     return screen(ctx, ui => views.ordersView(ui, rows.slice(0, 5), page, rows.length > 5));
   }
   const ACTIONS = {
-    home, shop, help, find: ctx => screen(ctx, views.findView),
+    home, shop, help, joined, find: ctx => screen(ctx, views.findView),
     list: async (ctx, id, page) => {
       const group = views.groupOffers(await offers()).find(item => item.id === id);
       return group ? screen(ctx, ui => views.listView(ui, group, Number(page) || 0)) : shop(ctx);
@@ -361,30 +390,31 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     if (command === 'id') return call('sendMessage', { chat_id: ctx.chatId, text: `ID Telegram của bạn: <code>${ctx.userId}</code>`, parse_mode: 'HTML' });
     if (command === 'start' || command === 'menu') {
       store.retryNow(ctx.customerId);
-      if (desk.is(ctx.userId)) { void pack.prepare(username, { force: true }); void ownerCommands(); }
-      return home(ctx);
+      if (desk.is(ctx.userId)) { void pack.prepare(username, { force: true }); void ownerCommands(); await channel.connect({ force: true }); }
+      return /^\/start(?:@\w+)?\s+shop\s*$/i.test(text) ? membersOnly(ctx, shop) : home(ctx);
     }
-    if (command === 'muahang') return shop(ctx);
+    if (command === 'muahang') return membersOnly(ctx, shop);
     if (command === 'donhang') return orders(ctx);
     if (command === 'hotro') return help(ctx);
     if (command === 'don' && desk.is(ctx.userId)) return desk.list();
     if (command || !text.trim()) return home(ctx);
     const code = /^\s*(CN_\d{6,20})\s*$/i.exec(text)?.[1]?.toUpperCase();
     if (code && desk.is(ctx.userId) && store.handOver(code)?.customerId !== ctx.customerId) return desk.act(ctx, 'dopen', [code]);
-    return code ? showOrder(ctx, code) : search(ctx, text.trim().slice(0, 48));
+    return code ? showOrder(ctx, code) : membersOnly(ctx, next => search(next, text.trim().slice(0, 48)));
   }
   async function onButton(ctx, query) {
     const answer = (text, alert = false) => call('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text, show_alert: alert } : {}) }).catch(() => {});
     const [action, ...args] = String(query.data || '').split(':');
     const owner = desk.handles(action) && desk.is(ctx.userId);
     if (action === 'noop' || !(owner || Object.hasOwn(ACTIONS, action)) || !valid(action, args)) return answer();
-    if (action === 'paid') {
-      const note = await guarded(ctx, () => checkPaid(ctx, args[0]));
+    if (['paid', 'joined'].includes(action)) {
+      const note = await guarded(ctx, () => ACTIONS[action](ctx, ...args));
       return answer(typeof note === 'string' ? note : undefined, true);
     }
     void answer(TOASTS[action]);
     if (owner) return guarded(ctx, () => desk.act(ctx, action, args));
-    return guarded(ctx, () => ACTIONS[action](ctx, ...args));
+    const open = next => ACTIONS[action](next, ...args);
+    return guarded(ctx, () => (MEMBERS_ONLY.has(action) ? membersOnly(ctx, open, action === 'ok') : open(ctx)));
   }
   /** Identity always comes from Telegram's signed-in sender, never from button data. */
   function handleUpdate(update) {
@@ -432,6 +462,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
           }
           void profile().catch(error => log.warn('[TELEGRAM-SHOP] PROFILE_PENDING', error.code));
           void ownerCommands();
+          void channel.connect({ force: true });
           log.log('[TELEGRAM-SHOP] READY');
         }
         void pack.prepare(username);
@@ -457,6 +488,6 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     },
     stop() { running = false; status = 'STOPPED'; clearInterval(timer); },
     handleUpdate, tick, preparePack: name => { username = name; return pack.prepare(name, { force: true }); },
-    health: () => ({ status, customEmoji: animatedState, emojiPack: pack.status(), handOver: desk.status(), waitingHandOver: store.waitingCount(), ...store.health() }),
+    health: () => ({ status, customEmoji: animatedState, emojiPack: pack.status(), handOver: desk.status(), waitingHandOver: store.waitingCount(), channel: channel.status(), ...store.health() }),
   };
 }
