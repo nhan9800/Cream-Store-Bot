@@ -32,6 +32,7 @@ import { isTelegramCustomer, telegramCustomerId, telegramIdFrom } from '../src/u
 import { createTelegramApi, TelegramError } from '../src/telegram/api.js';
 import { channelTarget, groupLink } from '../src/telegram/channel.js';
 import { createEmojiPack, createUi, EMOJI } from '../src/telegram/emoji.js';
+import { telegramShopServices } from '../src/telegram/index.js';
 import { createTelegramShop, renderQr } from '../src/telegram/shop.js';
 import * as views from '../src/telegram/views.js';
 
@@ -46,7 +47,7 @@ let sequence = 0;
 const json = data => new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });
 const visible = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
-function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, groupUrl = null, products = () => [] } = {}) {
+function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, groupUrl = null, products = () => [], supplierPacks = true } = {}) {
   const n = ++sequence, userId = 5000 + n, customerId = telegramCustomerId(userId);
   let clock = NOW, messageId = 100;
   const posts = [];
@@ -77,7 +78,7 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, 
     guildConfig: () => ({ order_log_channel_id: '1514607026247045121' }), customerFlag: () => ({}), ticketMute: () => ({}), publishOrder: async () => null });
   const at = args => ({ client, guildId: STORE_ONE_GUILD_ID, ...args });
   const services = {
-    products, offers: async () => (await catalog.getOffers()).offers, quote: args => engine.prepareSupplierCheckout(at(args)), confirm: args => checkout.confirm(at(args)),
+    products, offers: supplierPacks ? async () => (await catalog.getOffers()).offers : undefined, quote: args => engine.prepareSupplierCheckout(at(args)), confirm: args => checkout.confirm(at(args)),
     pay: args => checkout.payment(at({ ...args, method: 'PAYOS' })), status: args => checkout.status(at(args)), order: async args => engine.getSupplierOrderForCustomer(at(args)),
     orders: async args => engine.listSupplierOrdersForCustomer(at(args)), goods: async args => engine.getSupplierDeliveryForCustomer(at(args)),
     delivered: vi.fn(async args => engine.acknowledgeSupplierDeliveryRetrieval(at(args))),
@@ -462,6 +463,21 @@ describe('Telegram shop with the real order engine', () => {
       await t.tap(`item:${ref}:1`);
       expect(t.shown()).toContain('vừa hết hàng');
     } finally { db.prepare('UPDATE product_catalog SET price=?,is_active=1 WHERE id=?').run(saved, id); }
+  });
+
+  it('lists only the shop\'s own packs in the live bot, never a supplier pack', async () => {
+    expect(telegramShopServices({ user: { id: '1' } }, '1').offers).toBeUndefined();
+    const t = fixture({ products: () => listShopProducts({ websiteUrl: 'https://cenarstore.xyz' }), supplierPacks: false });
+    await t.say('/start'); await t.press('Mua hàng');
+    expect(visible(t.shown())).toContain(`${listShopProducts().length} gói đang bán`);
+    expect(t.buttons().map(button => button.text).join()).not.toMatch(/VPN|Grok|Perplexity/);
+    // The examples on the search screen lead somewhere.
+    for (const words of ['chatgpt 1 tháng', 'capcut 12 tháng', 'youtube']) {
+      await t.say(words);
+      expect(t.buttons().filter(button => button.callback_data?.startsWith('item:')).length, words).toBeGreaterThan(0);
+    }
+    await t.say(NAME);
+    expect(t.buttons().some(button => button.text.includes(NAME))).toBe(false);
   });
 
   it('finds packs from typed text and escapes customer text', async () => {

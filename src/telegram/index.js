@@ -1,9 +1,7 @@
 import { db } from '../database/db.js';
 import { config } from '../config.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
-import { SUPPLIER_PROVIDERS } from '../utils/supplierProvider.js';
 import { listShopProducts } from '../services/shopCatalogService.js';
-import { getSupplierOffers, supplierSalesConfigured } from '../services/supplierAutobuyCatalogService.js';
 import { acknowledgeSupplierDeliveryRetrieval, getSupplierDeliveryForCustomer, getSupplierOrderForCustomer, handOverTelegramOrder,
   listSupplierOrdersForCustomer, prepareSupplierCheckout } from '../services/supplierAutobuyOrderService.js';
 import { cancelSupplierCheckout, confirmSupplierCheckoutWithTicket, createSupplierPayment, getSupplierCheckoutStatus } from '../services/supplierAutobuyCheckoutService.js';
@@ -19,12 +17,9 @@ const httpsUrl = value => { try { return new URL(value).protocol === 'https:' ? 
 export function telegramShopServices(client, guildId) {
   const scoped = operation => args => operation({ client, guildId, ...args });
   return {
+    // The shop's own packs only (owner request 2026-12-25). Supplier AutoBuy packs stay on Discord;
+    // the services below keep serving the Telegram orders that already exist.
     products: () => listShopProducts({ websiteUrl: httpsUrl(config.storeWebsiteUrl) }),
-    async offers() {
-      const sources = SUPPLIER_PROVIDERS.filter(provider => supplierSalesConfigured(process.env, guildId, provider));
-      const results = await Promise.allSettled(sources.map(provider => getSupplierOffers({ provider })));
-      return results.flatMap(result => (result.status === 'fulfilled' ? result.value.offers : []));
-    },
     quote: scoped(prepareSupplierCheckout), confirm: scoped(confirmSupplierCheckoutWithTicket),
     pay: args => createSupplierPayment({ client, guildId, ...args, method: 'PAYOS' }),
     status: scoped(getSupplierCheckoutStatus), order: scoped(getSupplierOrderForCustomer), orders: scoped(listSupplierOrdersForCustomer),

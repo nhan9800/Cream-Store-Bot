@@ -23,7 +23,7 @@ const MEMBERS_ONLY = new Set(['shop', 'list', 'found', 'item', 'buy', 'ok']);
 const COMMANDS = [['start', 'Mở shop'], ['muahang', 'Chọn gói'], ['donhang', 'Đơn của tôi'], ['hotro', 'Nhắn với shop']]
   .map(([command, description]) => ({ command, description }));
 const OWNER_COMMANDS = [...COMMANDS, { command: 'don', description: 'Đơn chờ bạn giao' }, { command: 'thongbao', description: 'Đăng thông báo bằng bot' }];
-const ABOUT = 'Chọn gói AI, thiết kế, VPN và nhiều dịch vụ khác. Quét QR để thanh toán, nhận hàng trong chat.\n\nBấm Bắt đầu để mở shop.';
+const ABOUT = 'Xem gói và giá mới nhất của Cenar Store: Discord, AI, thiết kế, giải trí, game. Đặt hàng và thanh toán trên website, cần giúp thì nhắn ngay trong chat.\n\nBấm Bắt đầu để mở shop.';
 
 export async function renderQr(qrCode) {
   const code = await QRCode.toBuffer(qrCode, { width: 620, margin: 1, errorCorrectionLevel: 'M' });
@@ -165,7 +165,8 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
 
   // ── Catalog ─────────────────────────────────────────────────────────────
   async function offers() {
-    const packs = (await services.offers()).filter(offer => offer.available && offer.deliveryMode !== 'manual' && Number.isSafeInteger(offer.unitPriceVnd));
+    // Packs paid inside the chat are optional; the live shop has none.
+    const packs = (await services.offers?.() ?? []).filter(offer => offer.available && offer.deliveryMode !== 'manual' && Number.isSafeInteger(offer.unitPriceVnd));
     return [...services.products(), ...packs].map(offer => ({ ...offer, ref: itemRef(offer) }));
   }
   const scope = ctx => ({ customerId: ctx.customerId });
@@ -457,7 +458,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     if (store.media('profile', signature)) return;
     await call('setMyCommands', { commands: COMMANDS });
     await call('setMyDescription', { description: ABOUT });
-    await call('setMyShortDescription', { short_description: 'Chọn gói, quét QR, nhận hàng trong chat.' });
+    await call('setMyShortDescription', { short_description: 'Bảng giá và hỗ trợ của Cenar Store.' });
     await call('setMyProfilePhoto', { photo: { type: 'animated', animation: 'attach://avatar' } },
       { files: { avatar: { data: asset('avatar').data, name: 'avatar.mp4', type: 'video/mp4' } } });
     store.saveMedia('profile', signature, 'SET');

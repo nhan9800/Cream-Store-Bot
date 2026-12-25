@@ -1,6 +1,6 @@
 # Telegram shop
 
-A Telegram storefront for AutoBuy that runs inside the Store 1 bot process. It shares the catalogue, prices, orders, PayOS payments and staff order log with Discord. It is automatic up to payment; the owner then hands every order over by hand. It is off until `TELEGRAM_SHOP_BOT_TOKEN` is set.
+A Telegram price list and support desk that runs inside the Store 1 bot process. It lists only the shop's own packs, read live from the catalogue the website and the Discord price board use, and sends the buyer to the website to order and pay. Supplier AutoBuy packs are not listed (owner request 2026-12-25). Telegram orders made before that keep working: automatic up to payment, then handed over by the owner. It is off until `TELEGRAM_SHOP_BOT_TOKEN` is set.
 
 ## Turn it on (owner)
 
@@ -49,7 +49,7 @@ Only a channel is accepted, because there only administrators can post. `channel
 - The supplier engine never buys for a Telegram order (`TELEGRAM_MANUAL`). `handOverTelegramOrder` is the only way forward: with text it stores the goods, and the shop sends the private file, saves the message ID and only then marks the order delivered. A crash between those steps can repeat a message to the same buyer.
 - `src/telegram/owner.js` accepts hand-over actions only from `TELEGRAM_SHOP_OWNER_ID`. Drafts stay in memory for 30 minutes and are never logged.
 - An order waiting over 15 minutes also shows as "Telegram, chờ bạn giao" in the private AutoBuy digest on Discord.
-- Prices and stock come from the supplier catalogue. Packs the supplier itself delivers by hand are not listed. A buyer can hold two unpaid orders at a time. Payment is PayOS only.
+- Prices come from `src/services/shopCatalogService.js`. The in-chat checkout (`services.offers` in `src/telegram/shop.js`) is still there and tested, but the live bot supplies no packs to it. Its rules: two unpaid orders per buyer, PayOS only.
 
 ## Artwork
 
