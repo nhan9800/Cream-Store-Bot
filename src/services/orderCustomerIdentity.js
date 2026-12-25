@@ -1,11 +1,13 @@
 import { escapeMarkdown } from 'discord.js';
 import { db } from '../database/db.js';
+import { isTelegramCustomer } from '../utils/telegramCustomer.js';
 
 export function isDiscordCustomerId(id) {
-  return /^\d{15,22}$/.test(String(id || ''));
+  return /^\d{15,22}$/.test(String(id || '')) && !isTelegramCustomer(id);
 }
 
 export async function resolveOrderCustomer(guild, customerId, knownMember) {
+  if (isTelegramCustomer(customerId)) return { member: null, label: 'Khách Telegram' };
   if (!isDiscordCustomerId(customerId)) return { member: null, label: 'Khách vãng lai (web)' };
 
   const member = knownMember === undefined

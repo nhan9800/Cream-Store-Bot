@@ -1,4 +1,5 @@
 import { db } from '../database/db.js';
+import { telegramCustomerSql } from '../utils/telegramCustomer.js';
 
 // Payment timestamps are stored as UTC ISO strings. The shop reports calendar
 // periods in Vietnam time so a payment near midnight is attributed correctly.
@@ -58,6 +59,8 @@ export function getLeaderboardRows(guildId, period = 'monthly', now = new Date()
     "payment_status = 'PAID'",
     "status NOT IN ('CANCELLED', 'REFUNDED')",
     'amount_paid > 0',
+    // The board mentions Discord members; Telegram buyers have no account here.
+    `NOT ${telegramCustomerSql('customer_id')}`,
   ];
   const params = [guildId];
 

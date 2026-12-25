@@ -1039,6 +1039,12 @@ export function initDatabase() {
       ON CONFLICT(guild_id, customer_id) DO UPDATE SET status = 'PENDING',
         revision = revision + 1, attempts = 0, retry_at = excluded.retry_at, updated_at = excluded.updated_at;
     END;
+    -- Telegram buyers are not guild members, so they never need a role job.
+    CREATE TRIGGER IF NOT EXISTS skip_telegram_customer_roles AFTER INSERT ON customer_role_sync_jobs
+    WHEN length(NEW.customer_id) = 20 AND NEW.customer_id LIKE '99%'
+    BEGIN
+      DELETE FROM customer_role_sync_jobs WHERE guild_id = NEW.guild_id AND customer_id = NEW.customer_id;
+    END;
     CREATE TRIGGER IF NOT EXISTS queue_paid_customer_roles_update
     AFTER UPDATE OF payment_status, status, amount_paid, total_amount ON orders
     WHEN (OLD.payment_status = 'PAID' OR NEW.payment_status = 'PAID')

@@ -12,6 +12,7 @@ import { supplierSalesConfigured } from './supplierAutobuyCatalogService.js';
 import { buildOrderLogV2Update } from '../utils/embeds.js';
 import { registerSupplierTicketOrderOrigin, sendSupplierTicketOrderNotice } from './supplierAutobuyTicketNoticeService.js';
 import { supplierProviderForProductKey } from '../utils/supplierProvider.js';
+import { isTelegramCustomer, telegramTicketChannel } from '../utils/telegramCustomer.js';
 
 export class SupplierCheckoutError extends Error {
   constructor(code) { super('Chưa thể tiếp tục thanh toán. Vui lòng kiểm tra trạng thái đơn hoặc tạo ticket hỗ trợ.'); this.name = 'SupplierCheckoutError'; this.code = code; }
@@ -138,6 +139,18 @@ export function createSupplierAutobuyCheckout({
       && channel.permissionOverwrites?.cache?.get(STORE_ONE_GUILD_ID)?.deny?.has(PermissionFlagsBits.ViewChannel)
       && channel.permissionOverwrites?.cache?.get(customerId)?.allow?.has(PermissionFlagsBits.ViewChannel);
   }
+  // A Telegram chat is the private conversation, so its order needs a ticket
+  // record for the ledger but no Discord channel or server membership.
+  function telegramTicket(client, guildId, customerId, quoteId, contact) {
+    const settings = guildConfig(guildId);
+    if (!settings?.order_log_channel_id) deny('TICKET_NOT_CONFIGURED');
+    if (!snowflake(client?.user?.id)) deny('GUILD_UNAVAILABLE');
+    const channelId = telegramTicketChannel(quoteId);
+    const ticket = database.transaction(() => database.prepare('SELECT * FROM tickets WHERE channel_id=? AND guild_id=? AND customer_id=?')
+      .get(channelId, guildId, customerId) || insertTicket({ guildId, customerId, channelId, openedById: customerId, ticketType: 'ORDER',
+      supportSource: 'TELEGRAM_AUTOBUY', ticketSubject: contact ? String(contact).slice(0, 100) : null, clientRequestId: `autobuy-ticket:${quoteId}` })).immediate();
+    return { ticket, settings, historyAfterMessageId: null };
+  }
   async function ensureTicket(client, guildId, customerId, quoteId) {
     const key = `${guildId}:${customerId}`;
     if (ticketFlights.has(key)) return ticketFlights.get(key);
@@ -191,7 +204,7 @@ export function createSupplierAutobuyCheckout({
     ticketFlights.set(key, task);
     return task;
   }
-  async function confirm({ client, guildId, customerId, quoteId, provider }) {
+  async function confirm({ client, guildId, customerId, quoteId, provider, contact }) {
     guard(guildId, customerId, true, provider);
     const orders = await service();
     const quote = await orders.getSupplierQuoteForCustomer({ guildId, customerId, quoteId, ...providerScope(provider) });
@@ -203,7 +216,8 @@ export function createSupplierAutobuyCheckout({
       await notifyCreated(client, quote.orderCode);
       return status({ guildId, customerId, orderCode: quote.orderCode, provider });
     }
-    const { ticket, settings, historyAfterMessageId } = await ensureTicket(client, guildId, customerId, quoteId);
+    const { ticket, settings, historyAfterMessageId } = isTelegramCustomer(customerId)
+      ? telegramTicket(client, guildId, customerId, quoteId, contact) : await ensureTicket(client, guildId, customerId, quoteId);
     guard(guildId, customerId, true, provider);
     const confirmed = await orders.confirmSupplierCheckout({ guildId, customerId, quoteId, ticketId: ticket.id,
       ticketChannelId: ticket.channel_id, orderLogChannelId: settings.order_log_channel_id, createdById: client.user.id, ...providerScope(provider) });

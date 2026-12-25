@@ -13,6 +13,7 @@ import { formatCurrency } from '../utils/formatters.js';
 import { buildLegacyFeatureCard } from '../utils/featureCard.js';
 import { stripPresentationEmoji, withUniqueCustomEmoji } from '../utils/uniqueCustomEmoji.js';
 import { isDiscordDirectMessagePaused } from './discordSafetyService.js';
+import { isTelegramCustomer, telegramCustomerSql } from '../utils/telegramCustomer.js';
 
 const snowflake = value => typeof value === 'string' && /^\d{17,20}$/.test(value);
 const positive = value => Number.isSafeInteger(value) && value > 0;
@@ -126,6 +127,17 @@ export function createSupplierPaymentNoticeService({ database = db, now = Date.n
     if (result.mismatch) throw changed();
     return result;
   }
+  // The buyer sees the payment update in Telegram. Discord only keeps the staff
+  // record and card; purchase recovery stays with the supplier worker.
+  function recordTelegramPayment(client, { order }) {
+    database.transaction(() => {
+      if (!hasConfirmation(order.order_code)) recordLog({ guildId: order.guild_id, targetId: order.customer_id,
+        action: order.status === 'CANCELLED' ? 'PAYMENT_RECEIVED_AFTER_CANCEL' : 'PAYMENT_CONFIRMED_PENDING_DELIVERY',
+        detail: 'Đã ghi nhận thanh toán AutoBuy từ Telegram.', relatedOrderCode: order.order_code });
+    }).immediate();
+    if (typeof client?.guilds?.fetch === 'function') void Promise.resolve().then(() => client.guilds.fetch(order.guild_id))
+      .then(guild => guild && updateOrderLogMessage(guild, order)).catch(() => {});
+  }
   function launch(flights, key, operation) {
     if (flights.has(key)) return flights.get(key);
     const task = Promise.resolve().then(operation).catch(() => {}).finally(() => { if (flights.get(key) === task) flights.delete(key); });
@@ -238,6 +250,10 @@ export function createSupplierPaymentNoticeService({ database = db, now = Date.n
     // never hold the supplier's already-paid purchase queue or the response.
     launch(sourceFlights, value.order.order_code, () => { const fresh = current(expected);
       if (['PROCESSING', 'COMPLETED'].includes(fresh.order.status)) return fulfill(client, value.order.order_code); });
+    if (isTelegramCustomer(value.order.customer_id)) {
+      try { recordTelegramPayment(client, value); return { status: 'TELEGRAM' }; }
+      catch { return { status: 'NOTICE_ENQUEUE_PENDING' }; }
+    }
     launch(roleFlights, `${value.order.guild_id}:${value.order.customer_id}`, () => { current(expected); return syncRoles(client, value.order.guild_id, value.order.customer_id); });
     try { enqueue(value, freshReceipt); process(client, value.order.order_code); return { status: 'QUEUED' }; }
     catch { return { status: 'NOTICE_ENQUEUE_PENDING' }; }
@@ -253,6 +269,7 @@ export function createSupplierPaymentNoticeService({ database = db, now = Date.n
     const missing = database.prepare(`SELECT o.order_code FROM orders o JOIN supplier_autobuy_intents i ON i.order_code=o.order_code
       AND i.guild_id=o.guild_id AND i.customer_id=o.customer_id LEFT JOIN supplier_autobuy_payment_notices n ON n.order_code=o.order_code
       WHERE o.fulfillment_mode='SUPPLIER' AND o.guild_id=? AND o.payment_status='PAID' AND n.order_code IS NULL
+      AND NOT ${telegramCustomerSql('o.customer_id')}
       AND o.total_amount=i.sale_amount AND o.quantity=i.quantity AND o.amount_paid>=o.total_amount
       AND EXISTS (SELECT 1 FROM payment_events e WHERE e.order_code=o.order_code AND e.provider='PAYOS'
         AND e.transaction_id=o.paid_transaction_id AND e.id>? AND e.amount>=o.total_amount)

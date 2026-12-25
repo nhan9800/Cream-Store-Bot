@@ -174,6 +174,9 @@ export async function buildClient({ serveStartupReads = false, connect = false, 
       // latency. Local paid-notice repair never polls PayOS or buys a product.
       try { startSupplierPaymentNoticeMaintenance(readyClient, { limit: 3 }); repairSupplierPaymentNotices(readyClient, { limit: 3 }); }
       catch { console.warn('[SUPPLIER-PAYMENT-NOTICE] MAINTENANCE_PENDING'); }
+      // Same catalog, orders and payments, shown in Telegram. Off without its own token.
+      void import('./telegram/index.js').then(({ startTelegramShop }) => startTelegramShop(readyClient))
+        .catch(() => console.warn('[TELEGRAM-SHOP] START_FAILED'));
     }
     const activeSupplierProvider = process.env.SUPPLIER_AUTOBUY_PROVIDER || 'daiphuc';
     const supplierProviders = separateSupplierSources ? ['cdkvietnam', 'dopermind'] : [activeSupplierProvider];

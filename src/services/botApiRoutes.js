@@ -98,6 +98,7 @@ import { getSupplierAutobuyOrderHealth } from './supplierAutobuyOrderService.js'
 import { getSupplierTicketOrderNoticeHealth } from './supplierAutobuyTicketNoticeService.js';
 import { getSupplierAutobuyDeliveryHealth } from './supplierAutobuyDeliveryService.js';
 import { getSupplierPaymentNoticeHealth } from './supplierAutobuyPaymentNoticeService.js';
+import { getTelegramShopHealth } from '../telegram/index.js';
 import { getNitroPriceUpdateHealth } from './nitroPriceUpdateService.js';
 import { getVinhDanhHealth } from './vinhDanhService.js';
 import { getCoreEmojiPackStatus } from './coreEmojiPackService.js';
@@ -596,6 +597,7 @@ export function registerBotApiRoutes(app) {
             supplierAutobuyTicketNotices: getSupplierTicketOrderNoticeHealth(),
             supplierAutobuyDelivery: getSupplierAutobuyDeliveryHealth(),
             supplierAutobuyPaymentNotices: getSupplierPaymentNoticeHealth(),
+            telegramShop: getTelegramShopHealth(),
             nitroPriceUpdate: getNitroPriceUpdateHealth(),
             leaderboard: getVinhDanhHealth(req.app.locals.discordClient),
             supplierAutobuySources: supplierAutobuyRuntime.getAllHealth?.(),

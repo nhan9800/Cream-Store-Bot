@@ -1,0 +1,260 @@
+import { supplierPreparationText } from '../services/supplierAutobuyDeliveryGuide.js';
+
+const esc = value => String(value ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+  .replace(/\s+/g, ' ').trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const clip = (value, limit) => {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return esc(text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text);
+};
+const label = (value, limit) => {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
+};
+export const money = value => `${new Intl.NumberFormat('vi-VN').format(value)}đ`;
+const when = value => {
+  const part = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date(value)).map(({ type, value: text }) => [type, text]));
+  return `${part.hour}:${part.minute} ngày ${part.day}/${part.month}`;
+};
+const go = data => ({ callback_data: data });
+const lines = (...rows) => rows.filter(row => row !== null && row !== undefined && row !== false).join('\n');
+
+// First match wins, so a mixed "Grok+Cursor" pack stays with Grok.
+const GROUPS = [
+  { id: 'gpt', icon: 'chatgpt', name: 'ChatGPT', test: offer => /gpt/i.test(offer.name) },
+  { id: 'grok', icon: 'grok', name: 'Grok', test: offer => /grok/i.test(offer.name) },
+  { id: 'cld', icon: 'claude', name: 'Claude', test: offer => /claude/i.test(offer.name) },
+  { id: 'gem', icon: 'gemini', name: 'Gemini', test: offer => /gemini/i.test(offer.name) },
+  { id: 'ppl', icon: 'perplexity', name: 'Perplexity', test: offer => /perplexity/i.test(offer.name) },
+  { id: 'cap', icon: 'capcut', name: 'CapCut', test: offer => /cap\s*cut/i.test(offer.name) },
+  { id: 'ado', icon: 'adobe', name: 'Adobe', test: offer => /adobe/i.test(offer.name) },
+  { id: 'dis', icon: 'discord', name: 'Discord', test: offer => /discord|nitro/i.test(offer.name) },
+  { id: 'vpn', icon: 'vpn', name: 'VPN', test: offer => /vpn/i.test(`${offer.name} ${offer.category}`) },
+  { id: 'wrk', icon: 'book', name: 'Học tập, làm việc', test: offer => /học tập|làm việc/i.test(offer.category || '') },
+  { id: 'art', icon: 'spark', name: 'Sáng tạo', test: offer => /sáng tạo|thiết kế/i.test(offer.category || '') },
+  { id: 'fun', icon: 'star', name: 'Giải trí', test: offer => /giải trí/i.test(offer.category || '') },
+  { id: 'etc', icon: 'brain', name: 'Gói khác', test: () => true },
+];
+export const groupOf = offer => GROUPS.find(group => group.test(offer));
+export function groupOffers(offers) {
+  return GROUPS.map(group => ({ ...group, offers: offers.filter(offer => groupOf(offer) === group)
+    .sort((a, b) => a.unitPriceVnd - b.unitPriceVnd || a.name.localeCompare(b.name, 'vi')) })).filter(group => group.offers.length);
+}
+
+const homeRow = ui => [ui.button('home', 'Trang chủ', go('home'))];
+export const PAGE = 8;
+
+export function homeView(ui, { firstName, websiteUrl } = {}) {
+  return { media: 'home', caption: lines(
+    `${ui.e('logo')} <b>Chào ${clip(firstName, 40) || 'bạn'}, mình là bot Cenar Store</b>`, '',
+    `${ui.e('cart')} Chọn gói bạn cần`,
+    `${ui.e('qr')} Quét QR, tiền vào là máy tự xác nhận`,
+    `${ui.e('gift')} Hàng gửi thẳng vào chat này`, '',
+    `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 1 năm</code>`),
+  keyboard: [
+    [ui.button('cart', 'Mua hàng', go('shop'), 'success')],
+    [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ui.button('search', 'Tìm gói', go('find'))],
+    [ui.button('support', 'Hỗ trợ', go('help')), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])],
+  ] };
+}
+
+export function groupsView(ui, groups) {
+  if (!groups.length) return { media: 'home', caption: lines(`${ui.e('loading')} <b>Kho đang cập nhật</b>`, '', 'Hiện chưa có gói sẵn hàng. Bạn thử lại sau ít phút nhé.'),
+    keyboard: [[ui.button('refresh', 'Tải lại', go('shop'), 'primary')], homeRow(ui)] };
+  const buttons = groups.map(group => ui.button(group.icon, `${group.name} · ${group.offers.length}`, go(`list:${group.id}:0`)));
+  const keyboard = [];
+  for (let i = 0; i < buttons.length; i += 2) keyboard.push(buttons.slice(i, i + 2));
+  const total = groups.reduce((sum, group) => sum + group.offers.length, 0);
+  return { media: 'home', caption: lines(`${ui.e('cart')} <b>Bạn muốn mua gì?</b>`, '',
+    `${ui.e('package')} ${total} gói đang sẵn hàng, giao tự động`,
+    `${ui.e('search')} Gõ tên gói để tìm nhanh hơn`), keyboard: [...keyboard, homeRow(ui)] };
+}
+
+function offerRows(ui, offers, page, callback) {
+  const rows = offers.slice(page * PAGE, (page + 1) * PAGE)
+    .map(offer => [ui.button(groupOf(offer).icon, `${label(offer.name, 38)} · ${money(offer.unitPriceVnd)}`, go(`item:${offer.ref}:1`))]);
+  const last = Math.ceil(offers.length / PAGE) - 1;
+  if (last > 0) rows.push([...(page > 0 ? [ui.button('back', 'Trước', go(callback(page - 1)))] : []),
+    ...(page < last ? [ui.button('next', 'Sau', go(callback(page + 1)))] : [])]);
+  return rows;
+}
+const pageOf = (offers, page) => Math.min(Math.max(0, page), Math.max(0, Math.ceil(offers.length / PAGE) - 1));
+
+export function listView(ui, group, page = 0) {
+  page = pageOf(group.offers, page);
+  return { media: 'home', caption: lines(`${ui.e(group.icon)} <b>${esc(group.name)}</b>`, '',
+    `${ui.e('price')} Giá từ <b>${money(group.offers[0].unitPriceVnd)}</b>`,
+    `${ui.e('info')} BHF là bảo hành đủ thời hạn, KBH là không bảo hành. Bấm vào gói để xem kỹ.`),
+  keyboard: [...offerRows(ui, group.offers, page, p => `list:${group.id}:${p}`),
+    [ui.button('back', 'Nhóm khác', go('shop')), ...homeRow(ui)]] };
+}
+
+export function searchView(ui, term, offers, page = 0) {
+  page = pageOf(offers, page);
+  if (!offers.length) return { media: 'home', caption: lines(`${ui.e('search')} <b>Chưa thấy “${clip(term, 48)}”</b>`, '',
+    'Bạn thử tên ngắn hơn, như <code>gpt</code>, <code>vpn</code> hoặc <code>adobe</code>.'),
+  keyboard: [[ui.button('cart', 'Xem tất cả gói', go('shop'), 'success')], homeRow(ui)] };
+  return { media: 'home', caption: lines(`${ui.e('search')} <b>${offers.length} gói khớp “${clip(term, 48)}”</b>`, '', 'Giá thấp xếp trước. Bấm vào gói để xem kỹ.'),
+    keyboard: [...offerRows(ui, offers, page, p => `found:${p}`), [ui.button('cart', 'Tất cả gói', go('shop')), ...homeRow(ui)]] };
+}
+
+export const findView = ui => ({ media: 'home', caption: lines(`${ui.e('search')} <b>Bạn cần gói nào?</b>`, '',
+  'Gõ tên rồi gửi vào đây. Ví dụ:', '<code>chatgpt 1 tháng</code>', '<code>capcut 1 năm</code>', '<code>vpn 7 ngày</code>'),
+keyboard: [[ui.button('cart', 'Xem tất cả gói', go('shop'), 'success')], homeRow(ui)] });
+
+const maxQuantity = offer => (offer.unlimited ? 10 : Math.max(1, Math.min(10, offer.stock)));
+export const clampQuantity = (offer, quantity) => Math.min(Math.max(1, quantity || 1), maxQuantity(offer));
+
+export function itemView(ui, offer, quantity = 1) {
+  const group = groupOf(offer), max = maxQuantity(offer);
+  quantity = clampQuantity(offer, quantity);
+  return { media: 'home', caption: lines(`${ui.e(group.icon)} <b>${clip(offer.name, 110)}</b>`, '',
+    `${ui.e('price')} <b>${money(offer.unitPriceVnd)}</b> mỗi gói`,
+    offer.termLabel && `${ui.e('clock')} Thời hạn: ${clip(offer.termLabel, 80)}`,
+    offer.warrantyLabel && `${ui.e('shield')} ${clip(offer.warrantyLabel, 170)}`,
+    offer.accountForm && `${ui.e('key')} ${clip(offer.accountForm, 190)}`,
+    `${ui.e('package')} ${offer.unlimited ? 'Luôn sẵn hàng' : `Còn ${offer.stock} gói`}`,
+    offer.comparisonDisclosure && `\n${ui.e('info')} <i>${clip(offer.comparisonDisclosure, 260)}</i>`),
+  keyboard: [
+    ...(max > 1 ? [[...(quantity > 1 ? [ui.button(null, '➖', go(`item:${offer.ref}:${quantity - 1}`))] : []),
+      ui.button(null, `Số lượng: ${quantity}`, go('noop')),
+      ...(quantity < max ? [ui.button(null, '➕', go(`item:${offer.ref}:${quantity + 1}`))] : [])]] : []),
+    [ui.button('cart', `Mua ngay · ${money(offer.unitPriceVnd * quantity)}`, go(`buy:${offer.ref}:${quantity}`), 'success')],
+    [ui.button('back', group.name, go(`list:${group.id}:0`)), ...homeRow(ui)],
+  ] };
+}
+
+export function quoteView(ui, quote, offer) {
+  return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Kiểm tra lại đơn nhé</b>`, '',
+    `${ui.e('package')} <b>${clip(quote.productName, 110)}</b> × ${quote.quantity}`,
+    `${ui.e('price')} Tổng tiền: <b>${money(quote.totalPriceVnd)}</b>`,
+    `${ui.e('clock')} ${clip(quote.termLabel, 80)}`,
+    `${ui.e('shield')} ${clip(quote.warrantyLabel, 150)}`,
+    quote.accountForm && `${ui.e('key')} ${clip(quote.accountForm, 150)}`, '',
+    `${ui.e('alert')} <b>Thanh toán trước:</b> Đơn có thể chờ shop bổ sung nguồn sau khi trả tiền. Hệ thống tự mua và giao khi nguồn sẵn sàng; chỉ tiếp tục nếu bạn đồng ý chờ.`, '',
+    '<i>Giá và tồn kho được kiểm tra lại trước khi tạo đơn.</i>'),
+  keyboard: [[ui.button('check', 'Đồng ý, lấy mã QR', go(`ok:${quote.quoteId}`), 'success')],
+    [ui.button('back', 'Xem lại gói', go(offer ? `item:${offer.ref}:${quote.quantity}` : 'shop')), ...homeRow(ui)]] };
+}
+
+export function orderState(order) {
+  if (order.status === 'PENDING_PAYMENT') return 'unpaid';
+  if (['CANCELLED', 'REFUNDED'].includes(order.status)) return 'closed';
+  if (order.status === 'COMPLETED' || order.deliveryStatus === 'DELIVERED') return 'done';
+  if (['REVIEW', 'BLOCKED'].includes(order.deliveryStatus)) return 'review';
+  if (order.hasGoods) return 'ready';
+  return ['WAITING_STOCK', 'WAITING_SUPPLIER_FUNDS'].includes(order.deliveryStatus) ? 'waiting' : 'working';
+}
+export const STATE_MEDIA = Object.freeze({ unpaid: 'qr', working: 'work', waiting: 'work', ready: 'work', review: 'work', done: 'done', closed: 'home' });
+const STATE_TEXT = {
+  unpaid: ['clock', 'Chờ thanh toán'], working: ['loading', 'Đang lấy hàng'], waiting: ['clock', 'Chờ bổ sung nguồn'],
+  ready: ['rocket', 'Đang giao'], review: ['tools', 'Shop đang kiểm tra'], done: ['check', 'Đã giao'], closed: ['cross', 'Đã đóng'],
+};
+
+/** The buyer never sees supplier names, balances or internal error codes. */
+export function orderView(ui, order, state = orderState(order)) {
+  const head = {
+    unpaid: `${ui.e('clock')} <b>Đơn đang chờ thanh toán</b>`,
+    working: `${ui.e('check')} <b>Shop đã nhận tiền, đang lấy hàng cho bạn</b>`,
+    waiting: `${ui.e('clock')} <b>Shop đã nhận tiền, đang chờ bổ sung nguồn</b>`,
+    ready: `${ui.e('rocket')} <b>Hàng đã sẵn sàng, đang gửi cho bạn</b>`,
+    review: `${ui.e('tools')} <b>Shop đang kiểm tra đơn của bạn</b>`,
+    done: `${ui.e('gift')} <b>Đơn đã giao xong</b>`,
+    closed: `${ui.e('cross')} <b>${order.status === 'REFUNDED' ? 'Đơn đã hoàn tiền' : 'Đơn đã hủy'}</b>`,
+  }[state];
+  const note = {
+    working: 'Hàng sẽ tự gửi vào chat này khi xong.', ready: 'Hàng sẽ tự gửi vào chat này khi xong.',
+    waiting: 'Đơn của bạn vẫn được giữ. Có nguồn là hệ thống tự mua và gửi vào chat này.',
+    review: 'Tiền và đơn của bạn đã được ghi nhận. Cần gấp thì bấm Hỗ trợ và gửi mã đơn.',
+    done: order.hasDelivery ? 'File hàng nằm ngay trong chat. Bạn có thể lấy lại bất cứ lúc nào.' : 'Cần xem lại thông tin thì bấm Hỗ trợ và gửi mã đơn.',
+    closed: order.paymentStatus === 'UNPAID' || order.paymentStatus === 'CANCELLED' ? 'Mã QR cũ không còn dùng được. Vui lòng không chuyển tiền vào mã đó.' : 'Cần đối chiếu thì bấm Hỗ trợ và gửi mã đơn.',
+  }[state];
+  const code = order.orderCode;
+  const actions = {
+    unpaid: [[ui.button('qr', 'Lấy mã QR', go(`pay:${code}`), 'success')], [ui.button('cross', 'Hủy đơn', go(`stop:${code}`), 'danger')]],
+    done: order.hasDelivery ? [[ui.button('gift', 'Nhận lại file', go(`file:${code}`), 'success'), ui.button('key', 'Hiện mã', go(`show:${code}`))]] : [],
+    closed: [[ui.button('cart', 'Mua gói khác', go('shop'), 'success')]],
+  }[state] ?? [[ui.button('refresh', 'Cập nhật', go(`view:${code}`), 'primary')]];
+  return { media: STATE_MEDIA[state] === 'qr' ? 'home' : STATE_MEDIA[state], caption: lines(head, '',
+    `${ui.e('receipt')} Mã đơn: <code>${esc(code)}</code>`,
+    `${ui.e('package')} ${clip(order.productName, 110)} × ${order.quantity}`,
+    `${ui.e('price')} <b>${money(order.totalAmount)}</b>`,
+    order.termLabel && `${ui.e('clock')} ${clip(order.termLabel, 80)}`,
+    order.warrantyLabel && `${ui.e('shield')} ${clip(order.warrantyLabel, 170)}`,
+    note && `\n${note}`),
+  keyboard: [...actions, [ui.button('support', 'Hỗ trợ', go('help')), ...homeRow(ui)]] };
+}
+
+export function paymentView(ui, order, payment) {
+  const code = payment.orderCode;
+  return { media: 'qr', caption: lines(`${ui.e('qr')} <b>Quét mã để thanh toán</b>`, '',
+    `${ui.e('package')} ${clip(order.productName, 110)} × ${order.quantity}`,
+    `${ui.e('price')} Số tiền: <b>${money(payment.totalAmount)}</b>`,
+    `${ui.e('receipt')} Mã đơn: <code>${esc(code)}</code>`,
+    payment.expiresAt && `${ui.e('clock')} Hạn quét: ${when(payment.expiresAt)}`, '',
+    `${ui.e('loading')} Tiền vào là bot tự báo và giao hàng tại đây.`),
+  keyboard: [
+    ...(payment.checkoutUrl ? [[ui.button('card', 'Mở trang thanh toán', { url: payment.checkoutUrl }, 'primary')]] : []),
+    [ui.button('check', 'Tôi đã chuyển', go(`paid:${code}`), 'success'), ui.button('cross', 'Hủy đơn', go(`stop:${code}`), 'danger')],
+    homeRow(ui),
+  ] };
+}
+
+export const cancelView = (ui, order) => ({ media: 'home', caption: lines(`${ui.e('alert')} <b>Hủy đơn này?</b>`, '',
+  `${ui.e('receipt')} <code>${esc(order.orderCode)}</code>`, `${ui.e('package')} ${clip(order.productName, 110)} × ${order.quantity}`, '',
+  'Nếu bạn vừa chuyển tiền, đừng hủy. Bấm “Giữ đơn” rồi chờ bot xác nhận.'),
+keyboard: [[ui.button('cross', 'Hủy đơn', go(`stopok:${order.orderCode}`), 'danger'), ui.button('check', 'Giữ đơn', go(`pay:${order.orderCode}`), 'success')]] });
+
+export function ordersView(ui, orders, page, hasMore) {
+  if (!orders.length) return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Bạn chưa có đơn nào${page ? ' ở trang này' : ''}</b>`, '', 'Đơn mua trên Telegram sẽ hiện ở đây.'),
+    keyboard: [[ui.button('cart', 'Mua hàng', go('shop'), 'success')], homeRow(ui)] };
+  return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Đơn của bạn</b>`, '',
+    ...orders.map(order => {
+      const [icon, text] = STATE_TEXT[orderState({ ...order, hasGoods: order.hasDelivery })];
+      return `${ui.e(icon)} <code>${esc(order.orderCode)}</code> · ${text}\n${clip(order.productName, 60)} · ${money(order.totalAmount)}`;
+    })),
+  keyboard: [...orders.map(order => [ui.button(STATE_TEXT[orderState({ ...order, hasGoods: order.hasDelivery })][0], `${order.orderCode} · ${label(order.productName, 26)}`, go(`view:${order.orderCode}`))]),
+    ...(page || hasMore ? [[...(page ? [ui.button('back', 'Mới hơn', go(`orders:${page - 1}`))] : []), ...(hasMore ? [ui.button('next', 'Cũ hơn', go(`orders:${page + 1}`))] : [])]] : []),
+    homeRow(ui)] };
+}
+
+export const helpView = (ui, { supportUrl, websiteUrl }) => ({ media: 'home', caption: lines(`${ui.e('support')} <b>Cần shop giúp?</b>`, '',
+  `${ui.e('receipt')} Gửi kèm mã đơn, dạng <code>CN_…</code>`,
+  `${ui.e('shield')} Bảo hành theo điều kiện ghi trên từng đơn`,
+  `${ui.e('alert')} Che mã và mật khẩu trước khi gửi ảnh`, '',
+  supportUrl ? 'Bấm nút bên dưới để nhắn với shop.' : 'Mở website để liên hệ shop.'),
+keyboard: [
+  ...(supportUrl ? [[ui.button('support', 'Nhắn với shop', { url: supportUrl }, 'success')]] : []),
+  [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])], homeRow(ui)] });
+
+export const messageView = (ui, icon, title, text, action) => ({ media: 'home', caption: lines(`${ui.e(icon)} <b>${esc(title)}</b>`, '', esc(text)),
+  keyboard: [...(action ? [[ui.button(action.icon, action.text, go(action.data), 'success')]] : []), [ui.button('support', 'Hỗ trợ', go('help')), ...homeRow(ui)]] });
+
+export function goodsView(ui, delivery) {
+  return { caption: lines(`${ui.e('gift')} <b>Hàng của bạn đây!</b>`, '',
+    `${ui.e('receipt')} <code>${esc(delivery.orderCode)}</code>`,
+    `${ui.e('package')} <b>${clip(delivery.productName, 110)}</b>`,
+    delivery.termLabel && `${ui.e('clock')} ${clip(delivery.termLabel, 80)}`,
+    delivery.warrantyLabel && `${ui.e('shield')} ${clip(delivery.warrantyLabel, 150)}`, '',
+    '<b>Bắt đầu sử dụng</b>', '1. Lưu file lại, đừng gửi cho người khác.', `2. ${clip(supplierPreparationText(delivery), 260)}`,
+    '3. Kiểm tra gói và thời hạn trong ứng dụng ngay sau khi nhận.'),
+  keyboard: [[ui.button('key', 'Hiện mã trong chat', go(`show:${delivery.orderCode}`), 'success')], [ui.button('support', 'Cần hỗ trợ', go('help'))]] };
+}
+
+export const goodsFile = delivery => Buffer.from(`\uFEFF${[
+  'CENAR STORE', `Mã đơn: ${delivery.orderCode}`, `Sản phẩm: ${delivery.productName}`, `Thời hạn: ${delivery.termLabel}`, `Bảo hành: ${delivery.warrantyLabel}`, '',
+  ...delivery.items.flatMap((item, i) => [`----- Gói ${i + 1}/${delivery.items.length} -----`, item, '']),
+].join('\r\n')}`, 'utf8');
+
+/** Goods are shown byte for byte; only HTML markup characters are encoded. */
+export function codesView(ui, delivery) {
+  const raw = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const visible = delivery.items.join('').length;
+  if (visible > 3000) return { text: `${ui.e('info')} Nội dung khá dài nên shop gửi trong file để không bị cắt. Bạn mở file đã nhận nhé.`,
+    keyboard: [[ui.button('gift', 'Nhận lại file', go(`file:${delivery.orderCode}`), 'success')]] };
+  // Telegram does not allow <code> inside a spoiler, so copying has its own buttons.
+  const copy = delivery.items.map((item, i) => (item.length <= 256
+    ? [ui.button('key', delivery.items.length > 1 ? `Sao chép gói ${i + 1}` : 'Sao chép', { copy_text: { text: item } }, 'primary')] : null)).filter(Boolean);
+  return { text: lines(`${ui.e('key')} <b>${esc(delivery.orderCode)}</b>`, 'Chạm vào phần che để xem.', '',
+    ...delivery.items.map(item => `<tg-spoiler>${raw(item)}</tg-spoiler>`)), keyboard: copy };
+}

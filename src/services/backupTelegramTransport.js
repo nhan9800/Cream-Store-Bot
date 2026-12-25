@@ -21,7 +21,7 @@ function failure(error) {
   return { code, beforeSend };
 }
 
-async function request(url, options, timeoutMs) {
+export async function telegramRequest(url, options, timeoutMs) {
   const init = () => ({ redirect: 'error', ...options, signal: AbortSignal.timeout(timeoutMs) });
   const sendIPv4 = () => fetchWithAgent(url, { ...init(), dispatcher: ipv4 });
   // Use a successful credential-free probe for the next scheduled upload, never replay
@@ -57,7 +57,7 @@ async function request(url, options, timeoutMs) {
 
 export async function telegramBackupRequest(token, method, headers, body) {
   if (!['sendDocument', 'deleteMessage'].includes(method)) throw new Error('INVALID_METHOD');
-  const response = await request(`https://api.telegram.org/bot${token}/${method}`,
+  const response = await telegramRequest(`https://api.telegram.org/bot${token}/${method}`,
     { method: 'POST', headers, body }, method === 'sendDocument' ? 90_000 : 12_000);
   const data = await response.json().catch(() => null);
   if (response.ok !== false && data?.ok === true) return data;
@@ -78,7 +78,7 @@ export async function telegramBackupRequest(token, method, headers, body) {
 export async function probeTelegramTransport() {
   let res;
   try {
-    res = await request('https://api.telegram.org/', { method: 'HEAD', redirect: 'manual' }, 12_000);
+    res = await telegramRequest('https://api.telegram.org/', { method: 'HEAD', redirect: 'manual' }, 12_000);
   } catch (error) {
     return error.message;
   }
