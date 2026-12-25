@@ -240,6 +240,29 @@ describe('Telegram shop with the real order engine', () => {
     expect(getOrderByCode(second).status).toBe('PENDING_PAYMENT');
   });
 
+  it('delivers a paid order even behind many abandoned unpaid ones', async () => {
+    const t = fixture();
+    const code = await buyToQr(t);
+    const { ticket_id: ticketId, ticket_channel_id: ticketChannelId } = getOrderByCode(code);
+    const intent = db.prepare('SELECT * FROM supplier_autobuy_intents WHERE order_code=?').get(code);
+    const columns = Object.keys(intent), older = db.prepare('UPDATE orders SET id=? WHERE order_code=?');
+    db.pragma('foreign_keys = OFF');
+    for (let i = 0; i < 60; i++) {
+      const stale = createOrder({ guildId: STORE_ONE_GUILD_ID, customerId: telegramCustomerId(900000 + i), ticketId, ticketChannelId, orderLogChannelId: '1514607026247045121',
+        productId: null, productName: 'stale', serviceType: 'other', quantity: 1, totalAmount: 1000, durationMonths: 1, createdById: t.customerId }).order_code;
+      db.prepare("UPDATE orders SET fulfillment_mode='SUPPLIER' WHERE order_code=?").run(stale);
+      older.run(-1000 - i, stale);
+      const row = { ...intent, order_code: stale, quote_id: `stale-${i}`, request_id: `stale-${i}` };
+      db.prepare(`INSERT INTO supplier_autobuy_intents(${columns}) VALUES(${columns.map(() => '?')})`).run(...columns.map(column => row[column]));
+    }
+    pay(code);
+    await t.engine.fulfillSupplierOrder(t.client, code);
+    await t.shop.tick();
+    expect(getOrderByCode(code).status).toBe('COMPLETED');
+    db.prepare("DELETE FROM supplier_autobuy_intents WHERE quote_id LIKE 'stale-%'").run();
+    db.pragma('foreign_keys = ON');
+  });
+
   it('answers "Tôi đã chuyển" truthfully while no money has arrived', async () => {
     const t = fixture();
     const code = await buyToQr(t);

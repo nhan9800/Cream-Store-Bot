@@ -34,12 +34,16 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
       track(code);
       db.prepare('UPDATE telegram_shop_orders SET message_id=?,shown_state=?,updated_at=? WHERE order_code=?').run(messageId, state, stamp(), code);
     },
-    /** Covers orders created just before a restart, before their card was saved. */
+    /**
+     * Paid or closed orders whose card is not final. Unpaid ones are left out so
+     * abandoned QR codes cannot crowd out a paid order; the supplier invoice
+     * reconciler already covers a missed payment webhook.
+     */
     activeOrders(limit = 50) {
       return db.prepare(`SELECT o.order_code AS code,${ORDER_STATES},t.message_id AS messageId,t.shown_state AS shownState,
           t.goods_message_id AS goodsMessageId,COALESCE(t.attempts,0) AS attempts
         FROM orders o JOIN supplier_autobuy_intents i ON i.order_code=o.order_code LEFT JOIN telegram_shop_orders t ON t.order_code=o.order_code
-        WHERE ${telegramCustomerSql('o.customer_id')} AND o.fulfillment_mode='SUPPLIER' AND COALESCE(t.finished,0)=0
+        WHERE ${telegramCustomerSql('o.customer_id')} AND o.fulfillment_mode='SUPPLIER' AND o.status<>'PENDING_PAYMENT' AND COALESCE(t.finished,0)=0
           AND (t.retry_at IS NULL OR t.retry_at<=?) ORDER BY o.id LIMIT ?`).all(stamp(), limit)
         .map(row => ({ ...row, telegramId: telegramIdFrom(row.customerId) }));
     },

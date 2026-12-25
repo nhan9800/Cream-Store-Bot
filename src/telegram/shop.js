@@ -11,7 +11,6 @@ const PARTY_EFFECT = '5046509860389126442';
 const ANIMATIONS = { home: { duration: 10 }, work: { duration: 4 }, done: { duration: 3 } };
 const MAX_UNPAID = 2;
 const TICK_MS = 4000;
-const PAYMENT_CHECK_MS = 60_000;
 const PROBE_MS = 90 * 60_000;
 const ORDER_CODE = /^CN_\d{6,20}$/;
 const QUOTE_ID = /^[a-f0-9-]{36}$/i;
@@ -47,7 +46,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
   now = Date.now, log = console, sleep = ms => new Promise(resolve => { setTimeout(resolve, ms); }), qrImage = renderQr, probe = async () => {} }) {
   const store = createTelegramStore(db, { now });
   const pack = createEmojiPack({ call, ownerId, now, log });
-  const turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), checked = new Map(), media = new Map();
+  const turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), media = new Map();
   let running = false, username = null, status = 'STOPPED', animatedFrom = 0, animatedState = 'UNKNOWN', ticking = null, timer = null;
 
   // ── Sending ─────────────────────────────────────────────────────────────
@@ -237,14 +236,6 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
   async function syncOrder(row) {
     const chatId = row.telegramId, args = { customerId: row.customerId, orderCode: row.code };
     let state = rowState(row);
-    if (state === 'unpaid') {
-      // The webhook normally lands first; this covers a missed one.
-      if (!row.messageId || (checked.get(row.code) ?? 0) > now() - PAYMENT_CHECK_MS) return;
-      checked.set(row.code, now());
-      const latest = await services.status(args).catch(() => null);
-      if (!latest || orderStateFrom(latest) === 'unpaid') return;
-      state = orderStateFrom(latest);
-    }
     if (state === 'ready') {
       let goodsMessageId = row.goodsMessageId;
       if (!goodsMessageId) {
@@ -278,7 +269,6 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
       }
     }
     if (['done', 'closed'].includes(state)) {
-      checked.delete(row.code);
       store.finish(row.code);
       services.closeTicket(row.ticketId);
     }
