@@ -108,6 +108,14 @@ function badge(g, [x, y, r]) {
   return t => { sway(g, t, 0.55); glow(t); low(t); };
 }
 
+/** Quantity buttons: the same medal as the check mark, with a minus or a plus. */
+function step(g, plus = false) {
+  const c = group(pin([remap(new THREE.Shape().absarc(0, 0, 0.8, 0, TAU), p => p.clone(), 48)], plus ? MINT : CORAL));
+  for (const z of [0.24, -0.24]) { c.add(rod([[-0.36, 0], [0.36, 0]], 0.125, enamel(CREAM), z)); if (plus) c.add(rod([[0, -0.36], [0, 0.36]], 0.125, enamel(CREAM), z)); }
+  g.add(c);
+  return t => { c.rotation.set(0.06, 0.42 * sin(TAU * t), plus ? PI / 2 * ease(clamp((t - 0.2) / 0.4)) : 0); c.scale.setScalar(1 + 0.1 * bump(t, 0.2, 0.4)); };
+}
+
 // ── Icons: each returns its update(t) for one loop. ──────────────────────────
 const ICONS = {
   logo: g => badge(g, LETTER),
@@ -195,6 +203,12 @@ const ICONS = {
     // Cream, because Telegram's own danger button is red.
     const c = group(pin([remap(new THREE.Shape().absarc(0, 0, 0.8, 0, TAU), p => p.clone(), 48)], CREAM)); for (const z of [0.24, -0.24]) c.add(rod([[-0.32, -0.32], [0.32, 0.32]], 0.13, enamel('#f0263c'), z), rod([[-0.32, 0.32], [0.32, -0.32]], 0.13, enamel('#f0263c'), z)); g.add(c);
     return t => { const k = sin(PI * clamp(t / 0.6)); c.rotation.set(0.06, 0.5 * sin(TAU * t), 0.24 * sin(TAU * t * 5) * k * (t < 0.6 ? 1 : 0)); };
+  },
+  minus: g => step(g), plus: g => step(g, true),
+  like(g) {
+    const hand = group(pin(S('M8.4 10.4L11.8 2.8C13.9 2.6 15.2 3.9 15.2 5.8V9H19.4C21.1 9 22.3 10.5 22 12.1L20.6 19.2C20.3 20.7 19.2 21.6 17.8 21.6H8.4Z'), MINT, { depth: 0.24 }), pin(S('M2 10.4H5.9V21.6H2Z'), CORAL, { depth: 0.32 })); g.add(hand);
+    const lights = [glint(g, 0.78, 0.7, 0.3, 0.42), glint(g, -0.62, 0.66, 0.2, 0.5)];
+    return t => { const up = bump(t, 0.08, 0.42); hand.rotation.set(0.08, 0.36 * sin(TAU * t), 0.3 * up); hand.position.y = 0.14 * up - 0.04; hand.scale.setScalar(0.94 + 0.1 * up); lights.forEach(f => f(t)); };
   },
   loading(g) {
     const h = new THREE.Group(), cap = y => h.add(at(mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.18, 56), enamel(MINT)), 0, y), at(mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.07, 56), gold), 0, y - Math.sign(y) * 0.1)); cap(0.84); cap(-0.84);

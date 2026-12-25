@@ -123,6 +123,18 @@
     "emoji": "🔐",
     "keywords": "vpn"
   },
+  "minus": {
+    "emoji": "➖",
+    "keywords": "less"
+  },
+  "plus": {
+    "emoji": "➕",
+    "keywords": "more"
+  },
+  "like": {
+    "emoji": "👍",
+    "keywords": "received"
+  },
   "chatgpt": {
     "emoji": "🟢",
     "keywords": "chatgpt"

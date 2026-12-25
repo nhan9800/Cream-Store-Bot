@@ -12,6 +12,12 @@ export function channelTarget(value) {
   return name ? `@${name}` : null;
 }
 
+/** Link of the customers' chat group. Unlike the channel, a private group with an invite link works too. */
+export function groupLink(value) {
+  const text = String(value ?? '').trim(), invite = /^(?:https:\/\/)?t\.me\/(\+[\w-]{10,40})$/.exec(text)?.[1], name = channelTarget(text);
+  return invite ? `https://t.me/${invite}` : name?.startsWith('@') ? `https://t.me/${name.slice(1)}` : null;
+}
+
 /**
  * The shop's announcement channel. Buyers must be in it to see prices, and it
  * hears about paid orders from every storefront. Only a real channel is
@@ -83,5 +89,6 @@ export function createShopChannel({ target, call, store, publish, now = Date.now
       log.warn('[TELEGRAM-SHOP] CHANNEL_NOTICE_PENDING', error.code || error.name);
     }
   }
-  return { connect, check, announce, url: () => url, status: () => status };
+  /** Where the bot may post, or null while it cannot. */
+  return { connect, check, announce, url: () => url, chatId: () => (status === 'READY' ? chatId : null), status: () => status };
 }

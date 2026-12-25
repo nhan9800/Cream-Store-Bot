@@ -8,7 +8,7 @@ A Telegram storefront for AutoBuy that runs inside the Store 1 bot process. It s
 2. In the VibeHost environment of Store 1, set `TELEGRAM_SHOP_BOT_TOKEN` and restart. Never reuse `TELEGRAM_BACKUP_TOKEN`.
 3. Open the new bot, press Start, send `/id`, then set `TELEGRAM_SHOP_OWNER_ID` to that number and restart. The bot publishes the emoji pack itself. Until this is set, buyers can browse but cannot order, because nobody would be told to deliver.
 4. Create a Telegram **channel** (not a group), give it a public name, add the bot as an administrator with the right to post, then set `TELEGRAM_SHOP_CHANNEL` to `@name` and restart. See "Announcement channel".
-5. Optional: `TELEGRAM_SHOP_SUPPORT_URL`. When empty, the support button opens the owner's `@username`.
+5. Optional: `TELEGRAM_SHOP_GROUP`, the group where customers talk to each other (`@name`, a t.me link or an invite link). The home and support screens then show a "Nhóm chat" button. Add the bot to the group as an ordinary member so it can post announcements there; it never reads the group. Announcements need the public `@name`, an invite link only gives the button.
 
 Check `telegramShop` in the bot health response: `status` should be `READY` and `customEmoji` should be `ACTIVE`. `OWNER_NEEDS_PREMIUM` means Telegram removed the animated emoji. `ANOTHER_INSTANCE` means a second process is polling with the same token. `handOver` is `OWNER_MUST_OPEN_BOT` when the owner has not pressed Start or has blocked the bot; paid orders still appear on Discord.
 
@@ -19,6 +19,18 @@ When a payment arrives, the bot sends the owner one card per order. `/don`, or t
 - **Reply to the card** (or press "Giao hàng") with the goods as text. The bot shows a preview; only "Gửi cho khách" sends it. The text is stored encrypted, so the buyer can fetch the file again later.
 - **Photos and files** work the same way. The bot copies them to the buyer but does not store them.
 - **"Đã giao riêng"** closes an order that was delivered outside the bot, after a confirmation.
+
+## The bot is the only voice
+
+Buyers, the channel and the group only ever see the bot, never the owner's Telegram account. Nothing in the shop links to, names or forwards from it, and the owner's own cards have no link that would open a chat from that account.
+
+- **Support.** "Hỗ trợ", `/hotro`, a photo sent at any time, or a reply to an earlier answer reaches the owner as a card from the bot. The buyer keeps writing for 30 minutes, until they press another button or use a command. A 👍 on their message means it arrived. Limit: 15 messages in ten minutes.
+- **Answer** by replying to that card with text, a photo or a file. The bot copies it to the buyer. "Nhắn khách" on an order card starts the conversation from the owner's side.
+- **Announcements.** `/thongbao`, or "Đăng thông báo" on the owner's home screen. The owner sends the post, the bot shows it with its buttons, and only "Đăng kênh và nhóm", "Chỉ kênh" or "Chỉ nhóm" publishes it. When Telegram's reply is lost, that button is not offered again, so a post cannot appear twice.
+
+In the group, the owner should keep "Remain anonymous" on in their administrator settings, so anything they write there by hand appears as the group.
+
+`src/telegram/talk.js` stores only which message belongs to which buyer (`telegram_shop_talk_links`, 90 days), never the text. Announcement drafts stay in memory.
 
 ## Announcement channel
 
@@ -41,6 +53,6 @@ Only a channel is accepted, because there only administrators can post. `channel
 
 ## Artwork
 
-`assets/telegram/` holds Cenar's own 3D set: 39 icons, the ten letters of CENAR STORE and five banners, all modelled in `scripts/telegram/studio.js`. Nothing comes from a ready-made emoji pack. Brand marks are extruded from the SVGs in `assets/telegram/brands/`. The shop logo is `brands/cenar-logo.png`, the original pink artwork: the owner keeps it everywhere, so it is printed as it is on the medal, the profile picture and the QR card, never redrawn. The file is a copy of the master used by the Discord server and the website.
+`assets/telegram/` holds Cenar's own 3D set: 42 icons, the ten letters of CENAR STORE and five banners, all modelled in `scripts/telegram/studio.js`. Nothing comes from a ready-made emoji pack. Brand marks are extruded from the SVGs in `assets/telegram/brands/`. The shop logo is `brands/cenar-logo.png`, the original pink artwork: the owner keeps it everywhere, so it is printed as it is on the medal, the profile picture and the QR card, never redrawn. The file is a copy of the master used by the Discord server and the website.
 
-`node scripts/telegram/build-media.mjs --modules <node_modules> [slot…]` rebuilds everything, or only the named parts: an icon such as `cart`, a banner such as `video:home`, `qr-frame`, or `sheet` for contact sheets. `<node_modules>` must contain `three` (with `examples/`) and `playwright-core`; the website checkout has both, so they are not bot dependencies. It also needs Chrome and a GPU. New artwork produces a new emoji pack name at the next start. A pack holds at most 50 emoji, each with its own ordinary emoji in `emoji.json`, because the bot finds them by that emoji. Emoji must stay 100×100 VP9 WEBM, at most 3 seconds and 256 KB.
+`node scripts/telegram/build-media.mjs --modules <node_modules> [slot…]` rebuilds everything, or only the named parts: an icon such as `cart`, a banner such as `video:home`, `qr-frame`, or `sheet` for contact sheets. `<node_modules>` must contain `three` (with `examples/`) and `playwright-core`; the website checkout has both, so they are not bot dependencies. It also needs Chrome and a GPU. New artwork produces a new emoji pack name at the next start. The bot creates the pack with 50 emoji and adds the rest one by one (Telegram allows 200). Each needs its own ordinary emoji in `emoji.json`, because the bot finds them by that emoji. After a lost connection it tries again within a minute. Emoji must stay 100×100 VP9 WEBM, at most 3 seconds and 256 KB.

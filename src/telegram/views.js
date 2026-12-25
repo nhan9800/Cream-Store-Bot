@@ -45,6 +45,7 @@ export function groupOffers(offers) {
     .sort((a, b) => a.unitPriceVnd - b.unitPriceVnd || a.name.localeCompare(b.name, 'vi')) })).filter(group => group.offers.length);
 }
 
+const groupButton = (ui, url) => (url ? [ui.button('party', 'Nhóm chat', { url })] : []);
 const homeRow = ui => [ui.button('home', 'Trang chủ', go('home'))];
 export const PAGE = 8;
 
@@ -57,7 +58,7 @@ const CHANNEL_NOTE = {
   BOT_NOT_ADMIN: 'Bot chưa là quản trị viên có quyền đăng tin trong kênh, nên khách chưa xem được giá.',
 };
 
-export function homeView(ui, { firstName, websiteUrl, waiting = null, channel = null } = {}) {
+export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, channel = null } = {}) {
   return { media: 'home', caption: lines(
     ui.name(), '', `<b>Chào ${clip(firstName, 40) || 'bạn'}, mua hàng chỉ 3 bước</b>`,
     box(`${ui.e('cart')} Chọn gói bạn cần`,
@@ -66,10 +67,11 @@ export function homeView(ui, { firstName, websiteUrl, waiting = null, channel = 
     `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 1 năm</code>`,
     waiting !== null && CHANNEL_NOTE[channel] && `\n${ui.e('alert')} <i>${CHANNEL_NOTE[channel]}</i>`),
   keyboard: [
-    ...(waiting === null ? [] : [[ui.button('gift', `Đơn chờ bạn giao · ${waiting}`, go('dlist'), 'primary')]]),
+    ...(waiting === null ? [] : [[ui.button('gift', `Đơn chờ bạn giao · ${waiting}`, go('dlist'), 'primary')], [ui.button('rocket', 'Đăng thông báo', go('news'))]]),
     [ui.button('cart', 'Mua hàng', go('shop'), 'success')],
     [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ui.button('search', 'Tìm gói', go('find'))],
-    [ui.button('support', 'Hỗ trợ', go('help')), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])],
+    [ui.button('support', 'Hỗ trợ', go('help')), ...groupButton(ui, groupUrl)],
+    ...(websiteUrl ? [[ui.button('globe', 'Website', { url: websiteUrl })]] : []),
   ] };
 }
 
@@ -84,12 +86,14 @@ keyboard: [[ui.button('rocket', 'Tham gia kênh', { url }, 'primary')], [ui.butt
 const SOURCE = { web: ['globe', 'Mua trên website'], discord: ['discord', 'Mua trên Discord'], telegram: ['rocket', 'Mua trên Telegram'] };
 // Staff type some product names by hand, so anything that may identify a buyer hides the whole name.
 const PERSONAL = /@|https?:|www\.|\.(?:com|net|vn|gg)\b|\d(?:[\s.-]?\d){7,}|[:|]/i;
+/** Under everything the bot posts in public. */
+export const shopButtons = (ui, { shopUrl, websiteUrl }) => [[...(shopUrl ? [ui.button('cart', 'Mua trên Telegram', { url: shopUrl }, 'success')] : []), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])]];
 /** Public post: never the buyer, the order code or the amount. */
 export function noticeView(ui, order, { shopUrl, websiteUrl }) {
   const [icon, source] = SOURCE[order.source], name = order.listed || !PERSONAL.test(order.productName) ? order.productName : 'Dịch vụ tại Cenar Store';
   return { media: 'order', caption: lines(`${ui.e('cart')} <b>Shop vừa có đơn mới</b>`,
     box(`${ui.e('package')} <b>${clip(name, 110)}</b> × ${order.quantity}`, `${ui.e(icon)} ${source}`, `${ui.e('clock')} ${when(order.paidAt)}`)),
-  keyboard: [[...(shopUrl ? [ui.button('cart', 'Mua trên Telegram', { url: shopUrl }, 'success')] : []), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])]] };
+  keyboard: shopButtons(ui, { shopUrl, websiteUrl }) };
 }
 
 export function groupsView(ui, groups) {
@@ -127,7 +131,7 @@ export function searchView(ui, term, offers, page = 0) {
   page = pageOf(offers, page);
   if (!offers.length) return { media: 'home', caption: lines(`${ui.e('search')} <b>Chưa thấy “${clip(term, 48)}”</b>`, '',
     'Bạn thử tên ngắn hơn, như <code>gpt</code>, <code>vpn</code> hoặc <code>adobe</code>.'),
-  keyboard: [[ui.button('cart', 'Xem tất cả gói', go('shop'), 'success')], homeRow(ui)] };
+  keyboard: [[ui.button('cart', 'Xem tất cả gói', go('shop'), 'success')], [ui.button('support', 'Hỏi shop', go('help')), ...homeRow(ui)]] };
   return { media: 'home', caption: lines(`${ui.e('search')} <b>${offers.length} gói khớp “${clip(term, 48)}”</b>`, '', 'Giá thấp xếp trước. Bấm vào gói để xem kỹ.'),
     keyboard: [...offerRows(ui, offers, page, p => `found:${p}`), [ui.button('cart', 'Tất cả gói', go('shop')), ...homeRow(ui)]] };
 }
@@ -150,9 +154,9 @@ export function itemView(ui, offer, quantity = 1) {
       `${ui.e('package')} ${offer.unlimited ? 'Luôn sẵn hàng' : `Còn ${offer.stock} gói`}`),
     offer.comparisonDisclosure && `${ui.e('info')} <i>${clip(offer.comparisonDisclosure, 260)}</i>`),
   keyboard: [
-    ...(max > 1 ? [[...(quantity > 1 ? [ui.button(null, '➖', go(`item:${offer.ref}:${quantity - 1}`))] : []),
+    ...(max > 1 ? [[...(quantity > 1 ? [ui.button('minus', 'Bớt', go(`item:${offer.ref}:${quantity - 1}`))] : []),
       ui.button(null, `Số lượng: ${quantity}`, go('noop')),
-      ...(quantity < max ? [ui.button(null, '➕', go(`item:${offer.ref}:${quantity + 1}`))] : [])]] : []),
+      ...(quantity < max ? [ui.button('plus', 'Thêm', go(`item:${offer.ref}:${quantity + 1}`))] : [])]] : []),
     [ui.button('cart', `Mua ngay · ${money(offer.unitPriceVnd * quantity)}`, go(`buy:${offer.ref}:${quantity}`), 'success')],
     [ui.button('back', group.name, go(`list:${group.id}:0`)), ...homeRow(ui)],
   ] };
@@ -249,14 +253,15 @@ export function ordersView(ui, orders, page, hasMore) {
     homeRow(ui)] };
 }
 
-export const helpView = (ui, { supportUrl, websiteUrl }) => ({ media: 'home', caption: lines(`${ui.e('support')} <b>Cần shop giúp?</b>`, '',
-  `${ui.e('receipt')} Gửi kèm mã đơn, dạng <code>CN_…</code>`,
-  `${ui.e('shield')} Bảo hành theo điều kiện ghi trên từng đơn`,
-  `${ui.e('alert')} Che mã và mật khẩu trước khi gửi ảnh`, '',
-  supportUrl ? 'Bấm nút bên dưới để nhắn với shop.' : 'Mở website để liên hệ shop.'),
+/** Support is a chat with the bot in between: whatever the buyer writes after opening this goes to the shop. */
+export const helpView = (ui, { canTalk, websiteUrl, groupUrl = null }) => ({ media: 'home', caption: lines(`${ui.e('support')} <b>${canTalk ? 'Shop nghe đây, bạn nhắn ngay tại chat này' : 'Cần shop giúp?'}</b>`,
+  box(canTalk && `${ui.e('next')} Gõ câu hỏi, gửi ảnh hoặc file như chat bình thường`,
+    `${ui.e('receipt')} Hỏi về đơn thì kèm mã <code>CN_…</code>`,
+    `${ui.e('shield')} Bảo hành theo điều kiện ghi trên từng đơn`,
+    `${ui.e('alert')} Che mã và mật khẩu trước khi gửi ảnh`),
+  canTalk ? `Bot thả ${ui.e('like')} là shop đã nhận tin. Shop trả lời ngay trong chat này.` : 'Mở website để liên hệ shop.'),
 keyboard: [
-  ...(supportUrl ? [[ui.button('support', 'Nhắn với shop', { url: supportUrl }, 'success')]] : []),
-  [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])], homeRow(ui)] });
+  [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])], [...groupButton(ui, groupUrl), ...homeRow(ui)]] });
 
 export const messageView = (ui, icon, title, text, action) => ({ media: 'home', caption: lines(`${ui.e(icon)} <b>${esc(title)}</b>`, '', esc(text)),
   keyboard: [...(action ? [[ui.button(action.icon, action.text, go(action.data), 'success')]] : []), [ui.button('support', 'Hỗ trợ', go('help')), ...homeRow(ui)]] });

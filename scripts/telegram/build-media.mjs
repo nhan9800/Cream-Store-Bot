@@ -22,6 +22,7 @@ export const EMOJI = {
   clock: ['⏰', 'time'], price: ['💰', 'price'], qr: ['📱', 'qr'], card: ['💳', 'pay'], check: ['✅', 'done'], cross: ['❌', 'cancel'], loading: ['⏳', 'loading'],
   gift: ['🎁', 'gift'], key: ['🔑', 'key'], info: ['💡', 'info'], alert: ['⚠️', 'warning'], rocket: ['🚀', 'fast'], star: ['⭐️', 'star'], party: ['🎉', 'party'],
   globe: ['🌐', 'website'], refresh: ['🔄', 'refresh'], tools: ['⚙️', 'tools'], book: ['🎓', 'learning'], brain: ['🤖', 'ai'], vpn: ['🔐', 'vpn'],
+  minus: ['➖', 'less'], plus: ['➕', 'more'], like: ['👍', 'received'],
   chatgpt: ['🟢', 'chatgpt'], claude: ['🟠', 'claude'], gemini: ['🔷', 'gemini'], capcut: ['🎬', 'capcut'], adobe: ['🎨', 'adobe'], grok: ['⚫️', 'grok'],
   perplexity: ['🔮', 'perplexity'], discord: ['👾', 'discord'],
   // CENAR in mint, STORE in coral. Shown only as a set; otherwise the name is plain text.
