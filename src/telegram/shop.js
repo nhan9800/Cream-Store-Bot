@@ -11,6 +11,7 @@ import { createEmojiPack, createUi, mediaFile } from './emoji.js';
 import { createNews, KINDS } from './news.js';
 import { createNoelDesk, noelLowest, saleItemView, saleProductView, saleView } from './noel.js';
 import { createOwnerDesk } from './owner.js';
+import { createRenewals } from './renewals.js';
 import { createTelegramStore } from './store.js';
 import { createTalk } from './talk.js';
 import * as views from './views.js';
@@ -72,6 +73,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     buttons: (ui = createUi(null, false)) => views.shopButtons(ui, shopLinks(username)) });
   const noelDesk = createNoelDesk({ ownerId, store, services, call, talk, log, maxUnpaid: MAX_UNPAID, present: (...args) => present(...args), showPayment: (...args) => showPayment(...args) });
   const links = createTelegramLinks(db, { now });
+  const renewals = createRenewals({ store, now, log, offers: () => offers(), send: (...args) => sendNew(...args), edit: (...args) => editTo(...args) });
   const wanted = new Map(), turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), media = new Map();
   let running = false, username = null, status = 'STOPPED', animatedFrom = 0, animatedState = 'UNKNOWN', ticking = null, timer = null;
 
@@ -328,6 +330,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
         }
       }
       await desk.remind();
+      await renewals.remind().catch(error => log.warn('[TELEGRAM-SHOP] RENEWALS_PENDING', error.code || error.name));
       await channel.announce();
     })().finally(() => { ticking = null; });
     return ticking;
@@ -405,10 +408,10 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
       return orders(ctx);
     },
     file: async (ctx, code) => sendGoods(ctx.chatId, await services.goods({ ...scope(ctx), orderCode: code }), false),
-    show: showCodes,
+    show: showCodes, quiet: (ctx, code) => renewals.quiet(ctx, code),
   };
   const TOASTS = { nask: 'Đang gửi cho shop…', nok: 'Đang tạo đơn và gửi QR…', buy: 'Đang kiểm tra giá và kho…', ok: 'Đang tạo đơn và mã QR…', dsend: 'Đang gửi cho khách…', npost: 'Đang đăng…', pay: 'Đang lấy mã QR…', stopok: 'Đang hủy đơn…', file: 'Đang gửi lại file…' };
-  const valid = (action, args) => (['view', 'pay', 'paid', 'stop', 'stopok', 'file', 'show', 'dopen', 'dgive', 'dtalk', 'dask', 'ddone', 'dsend', 'ddrop'].includes(action) ? ORDER_CODE.test(args[0])
+  const valid = (action, args) => (['view', 'pay', 'paid', 'stop', 'stopok', 'file', 'show', 'quiet', 'dopen', 'dgive', 'dtalk', 'dask', 'ddone', 'dsend', 'ddrop'].includes(action) ? ORDER_CODE.test(args[0])
     : ['ok', 'nok'].includes(action) ? QUOTE_ID.test(args[0]) : ['item', 'buy'].includes(action) ? /^[a-f0-9]{12}$/.test(args[0]) && /^\d{1,2}$/.test(args[1])
       : /^(?:nprod|nitem|nask)$/.test(action) ? args.length === (action === 'nprod' ? 1 : 2) && args.every(arg => /^\d{1,2}$/.test(arg))
       : args.every(arg => /^[a-z0-9]{1,6}$/.test(arg)));

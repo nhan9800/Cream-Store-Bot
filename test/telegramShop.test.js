@@ -620,6 +620,104 @@ describe('shop packs paid inside the chat', () => {
     expect(t.discordSend).not.toHaveBeenCalled();
   });
 
+  describe('renewal reminders', () => {
+    const START = Date.parse('2026-11-11T05:00:00Z'), DAY = 86400_000; // 12:00 in Vietnam
+    const iso = days => new Date(START + days * DAY).toISOString();
+    /** A delivered pack that began on day `from` and ends on day `to`. */
+    async function delivered(t, from, to, words) {
+      const code = await buy(t, words);
+      pay(code); await t.shop.tick(); await t.owner.give(GOODS);
+      expect(getOrderByCode(code).status).toBe('COMPLETED');
+      db.prepare('UPDATE orders SET created_at=?,completed_at=?,expiry_at=? WHERE order_code=?').run(iso(from), iso(from), iso(to), code);
+      return code;
+    }
+    const reminders = t => t.calls.filter(call => /^send/.test(call.method) && String(call.params.chat_id) === String(t.userId) && /hết hạn/.test(call.params.caption ?? ''));
+
+    it('tells the buyer twice, in the daytime, and leads back to the normal purchase', async () => {
+      const t = make({ start: START }), code = await delivered(t, -26, 3.5);
+      await t.shop.tick();
+      expect(reminders(t)).toHaveLength(0);
+      t.advance(0.5 * DAY); await t.shop.tick(); // Midnight in Vietnam: wait for the morning.
+      expect(reminders(t)).toHaveLength(0);
+      t.advance(0.4 * DAY); await t.shop.tick(); await t.shop.tick(); await t.restart().tick();
+      expect(reminders(t)).toHaveLength(1);
+      expect(reminders(t)[0].params.caption).toContain('sắp hết hạn');
+      expect(reminders(t)[0].params.caption).toContain(code);
+      expect(reminders(t)[0].params.caption).not.toContain(GOODS);
+      t.advance(2 * DAY); await t.shop.tick(); await t.shop.tick();
+      expect(reminders(t)).toHaveLength(2);
+      expect(reminders(t)[1].params.caption).toContain('24 giờ tới');
+
+      await t.press('Mua lại');
+      expect(t.shown()).toContain('Kiểm tra lại đơn nhé');
+      expect(t.code()).toBe(code);
+      await t.press('Đồng ý');
+      const next = t.code();
+      expect(next).not.toBe(code);
+      db.prepare('UPDATE orders SET created_at=? WHERE order_code=?').run(iso(2.9), next);
+      pay(next); await t.shop.tick();
+      // The owner sees which account to extend, and a reply still belongs to the new order.
+      expect(visible(t.owner.shown())).toMatch(new RegExp(`${next}[^]*mua lại gói của đơn ${code}`));
+      await t.owner.give(GOODS);
+      expect(getOrderByCode(next).status).toBe('COMPLETED');
+      t.advance(3 * DAY); await t.shop.tick();
+      expect(reminders(t)).toHaveLength(2);
+    });
+
+    it('stays silent for short, endless, renewed, refunded and muted packs', async () => {
+      const t = make({ start: START });
+      const week = await delivered(t, -4, 2), endless = await delivered(t, -27, 2.1), refunded = await delivered(t, -27, 2.2);
+      db.prepare("UPDATE telegram_pack_orders SET term_text='Trọn gói' WHERE order_code=?").run(endless);
+      db.prepare("UPDATE orders SET status='REFUNDED' WHERE order_code=?").run(refunded);
+      await t.shop.tick();
+      expect(reminders(t)).toHaveLength(0);
+      t.advance(1.1 * DAY); await t.shop.tick();
+      expect(reminders(t).map(call => /CN_\d+/.exec(call.params.caption)[0])).toEqual([week]);
+
+      const u = make({ start: START }), old = await delivered(u, -27, 2);
+      const again = await delivered(u, -1, 29);
+      await u.shop.tick();
+      expect(reminders(u)).toHaveLength(0);
+      db.prepare('DELETE FROM telegram_pack_orders WHERE order_code=?').run(again);
+      await u.shop.tick();
+      expect(reminders(u)).toHaveLength(1);
+      const stranger = make({ start: START });
+      await stranger.tap(`quiet:${old}`);
+      expect(db.prepare('SELECT stage FROM telegram_shop_renewals WHERE order_code=?').get(old).stage).toBe(3);
+      await u.press('Đừng nhắc gói này');
+      expect(u.shown()).toContain('Đã tắt nhắc');
+      u.advance(1.2 * DAY); await u.shop.tick();
+      expect(reminders(u)).toHaveLength(1);
+    });
+
+    it('follows a new end date, and never repeats a message after a lost answer', async () => {
+      let failure = null;
+      const t = make({ start: START, telegram: (method, params) => (failure && /hết hạn/.test(params.caption ?? '') ? failure : undefined) }), code = await delivered(t, -27, 2);
+      failure = new TelegramError(500);
+      await t.shop.tick(); await t.shop.tick();
+      expect(reminders(t)).toHaveLength(1);
+      failure = new TelegramError('NETWORK');
+      t.advance(61_000); await t.shop.tick(); // Definitely refused before, so it is tried again.
+      expect(reminders(t)).toHaveLength(2);
+      failure = null;
+      t.advance(61_000); await t.shop.tick();
+      expect(reminders(t)).toHaveLength(2);
+      db.prepare('UPDATE orders SET expiry_at=? WHERE order_code=?').run(iso(2.5), code);
+      await t.shop.tick();
+      expect(reminders(t)).toHaveLength(3);
+    });
+
+    it('offers other packs when this one is no longer sold, and keeps day packs at their real length', async () => {
+      const t = make({ start: START }), code = await delivered(t, -27, 2);
+      db.prepare("UPDATE telegram_pack_orders SET pack_key='shop:999999' WHERE order_code=?").run(code);
+      await t.shop.tick();
+      expect(t.buttons().map(button => button.text).join()).toMatch(/Xem các gói/);
+      const days = products().filter(product => /ngày$/.test(product.termLabel));
+      expect(days.length).toBeGreaterThan(0);
+      for (const pack of days) expect(pack.durationDays, pack.name).toBe(Number.parseInt(pack.termLabel, 10));
+    });
+  });
+
   it('never gives one buyer another buyer\'s order, quote or goods', async () => {
     const a = make(), b = make(), code = await buy(a);
     await a.say('netflix'); await a.tap(a.buttons().find(button => button.callback_data?.startsWith('item:')).callback_data); await a.press('Mua ngay');

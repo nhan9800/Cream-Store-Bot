@@ -24,13 +24,15 @@ const CATEGORY = { service: 'Dịch vụ', ai: 'AI & công cụ', game: 'Game', 
 export function listShopProducts({ websiteUrl = null } = {}) {
   return readPublishedProducts()
     .filter(product => !isLegacyDecor(product) && !isGeminiSalePaused(product) && Number.isSafeInteger(product.price) && product.price > 0)
-    .map(product => ({
+    .map(product => [product, priceBoardFacts(product)]).map(([product, facts]) => ({
       productKey: `shop:${product.id}`, name: product.name, unitPriceVnd: product.price,
       originalPriceVnd: product.original_price > product.price ? product.original_price : null,
       category: CATEGORY[String(product.service_type || '').toLowerCase()] ?? 'Tiện ích',
-      ...priceBoardFacts(product), description: product.description || null, onWebsite: true,
+      ...facts, description: product.description || null, onWebsite: true,
       buyInChat: !isClaudeProProduct(product) && !isNitroRenewalProduct(product),
-      productId: product.id, serviceType: product.service_type || null, durationMonths: product.duration_months ?? null, durationDays: product.duration_days ?? null,
+      productId: product.id, serviceType: product.service_type || null, durationMonths: product.duration_months ?? null,
+      // The catalogue stores months only, so a seven-day pack would otherwise end after a month.
+      durationDays: Number(/^(\d+) ngày$/.exec(facts.termLabel ?? '')?.[1]) || null,
       url: websiteUrl ? new URL(`/products/${product.id}`, websiteUrl).href : null,
     }));
 }

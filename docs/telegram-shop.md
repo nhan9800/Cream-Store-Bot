@@ -37,6 +37,16 @@ When a payment arrives, the bot sends the owner one card per order. `/don`, or t
 
 An order that is paid but not handed over after 30 minutes gets a reminder, then again every three hours. All late orders share one message with a button each; a new reminder replaces the old one, and it disappears when nothing is late. From 23:00 to 07:00 it arrives without a sound.
 
+## Renewal reminders
+
+A buyer hears from the bot when a pack bought in this chat is about to end: once within three days and once within the last 24 hours, between 08:00 and 22:00. Packs of seven days or less only get the second message, and packs of two days or less get none. "Mua lại" opens the normal quote at today's price; nothing is ordered by itself. "Đừng nhắc gói này" stops it for that order.
+
+- The end date is `orders.expiry_at`, set at hand-over. When staff change it on Discord, the reminders follow the new date.
+- Only packs sold by days, months or years are included. A buyer who paid for the same pack again in its last week is not reminded about the old one.
+- The owner's card for a repeat purchase names the earlier order and its end date, so the same account can be extended.
+- Each message is saved before it is sent, so a lost connection can skip one but never repeats it.
+- Discord and website orders are not included. `src/telegram/renewals.js` holds the messages.
+
 ## The bot is the only voice
 
 Buyers, the channel and the group only ever see the bot, never the owner's Telegram account. Nothing in the shop links to, names or forwards from it, and the owner's own cards have no link that would open a chat from that account.
