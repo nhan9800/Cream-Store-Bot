@@ -7,6 +7,7 @@ import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { accentFor } from '../utils/uiKit.js';
 import { CommissionError, commissionAdmin, commissionSettings, ctvPage, decidePayout, payoutTransfer, requestPayout, saveCommissionSettings, saveOrderRate, saveProductRate } from './commissionService.js';
 import { getCtvRecruitmentSnapshot, getCtvSettings, getPendingCtvApplication, hasLiveCtvRole } from './ctvService.js';
+import { publishCtvRecruitmentPanel } from './ctvRecruitmentPanelService.js';
 import { submitCtvApplication } from './partnerAndCtvHandlers.js';
 import { getTelegramShopUsername } from '../telegram/index.js';
 
@@ -94,7 +95,12 @@ export function registerCtvRoutes(app, { self }) {
 export function registerCtvAdminRoutes(app, requireAdmin) {
   const actor = req => req.header('x-user-id');
   app.get('/api/bot/admin/ctv', requireAdmin, handle(() => commissionAdmin(config.guildId)));
-  app.put('/api/bot/admin/ctv/settings', requireAdmin, handle(req => { saveCommissionSettings(config.guildId, req.body || {}, actor(req)); }));
+  app.put('/api/bot/admin/ctv/settings', requireAdmin, handle(req => {
+    saveCommissionSettings(config.guildId, req.body || {}, actor(req));
+    // The recruitment post states these terms, so it follows them.
+    const guild = req.app.locals.discordClient?.guilds?.cache?.get(config.guildId);
+    if (guild) publishCtvRecruitmentPanel(guild).catch(error => console.warn('[CTV] Chưa cập nhật được bảng tuyển:', error.code || error.name));
+  }));
   app.put('/api/bot/admin/ctv/products/:id', requireAdmin, handle(req => { saveProductRate(config.guildId, Number(req.params.id), req.body?.percent ?? null, actor(req)); }));
   app.put('/api/bot/admin/ctv/orders/:code', requireAdmin, handle(req => { saveOrderRate(config.guildId, req.params.code, req.body?.percent, actor(req)); }));
   app.get('/api/bot/admin/ctv/payouts/:id', requireAdmin, handle(async req => {

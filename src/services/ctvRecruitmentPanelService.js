@@ -8,6 +8,8 @@ import {
   SeparatorSpacingSize,
   TextDisplayBuilder,
 } from 'discord.js';
+import { config } from '../config.js';
+import { commissionSettings } from './commissionService.js';
 import {
   getCtvRecruitmentSnapshot,
   getCtvSettings,
@@ -38,6 +40,9 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
   const blocked = E('status_cross');
   const totalLabel = String(snapshot.capacity || 0).padStart(2, '0');
   const remainingLabel = String(snapshot.remaining ?? 0).padStart(2, '0');
+
+  const terms = commissionSettings(guildId);
+  const percent = (terms.rate_bp / 100).toLocaleString('vi-VN');
 
   const hero = new ContainerBuilder().setAccentColor(accentFor(snapshot.isFull ? 'danger' : 'success'));
   const rules = new ContainerBuilder().setAccentColor(accentFor('warning'));
@@ -70,17 +75,22 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
         ? `> ${snapshot.isFull ? blocked : verified} **${snapshot.isFull ? `ĐÃ TUYỂN ĐỦ · ${totalLabel}/${totalLabel} VỊ TRÍ` : `CÒN ${remainingLabel}/${totalLabel} VỊ TRÍ` }**`
         : `> ${verified} **ĐANG MỞ · KHÔNG GIỚI HẠN SỐ LƯỢNG**`,
       '',
-      `### ${gift} QUYỀN LỢI CTV`,
-      `${gift} Sử dụng **bảng giá CTV riêng**, chủ động giá bán và hưởng phần chênh lệch trên mỗi đơn.`,
-      `${arrow} Giá CTV được áp dụng tự động; đơn có log riêng và được nhận diện để xử lý thuận tiện.`,
-      `${notes} Truy cập ${references.priceChannelId ? `<#${references.priceChannelId}>` : 'bảng giá nội bộ'}, cập nhật sản phẩm và khu trao đổi riêng của đội ngũ.`,
-      `${boost} Được mở nhiều ticket đơn hàng cùng lúc để note từng khách, tránh nhầm thông tin và tiến độ.`,
-      `${verified} Không cần ôm hàng; được hỗ trợ quy trình, bảo hành và xử lý tình huống với khách.`,
+      `### ${gift} HOA HỒNG QUA LINK RIÊNG`,
+      `${arrow} Mỗi CTV có **link riêng** cho website và bot Telegram.`,
+      `${verified} Khách bấm link của bạn rồi mua, hệ thống **tự nhận ra** và cộng **${percent}% số tiền khách trả** cho bạn.`,
+      `${verified} Khách được tính cho bạn trong **${terms.link_days} ngày**, mua nhiều đơn vẫn có hoa hồng.`,
+      `${boost} Đơn hoàn thành ${terms.hold_days} ngày là rút được, từ ${terms.min_payout.toLocaleString('vi-VN')}đ mỗi lần. Shop chuyển khoản cho bạn.`,
+      `${notes} Gõ \`/ctv\` để lấy link, xem đơn và hoa hồng của mình.`,
+      '-# Một số gói có mức riêng. Đơn mua giá CTV, đơn tự mua, AutoBuy và booking không có hoa hồng.',
     ].join('\n')));
     hero.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
-    hero.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      `${E('cenar_announce')} Kênh trao đổi: ${references.chatChannelId ? `<#${references.chatChannelId}>` : 'khu CTV'} · Log đơn: ${references.orderLogChannelId ? `<#${references.orderLogChannelId}>` : 'tự động trong hệ thống'}.`,
-    ));
+    hero.addTextDisplayComponents(new TextDisplayBuilder().setContent([
+      `### ${gift} QUYỀN LỢI CTV`,
+      `${gift} Muốn tự bán: mua theo **bảng giá CTV riêng**, tự đặt giá và giữ phần chênh lệch.`,
+      `${arrow} Được mở nhiều ticket cùng lúc để tách đơn từng khách.`,
+      `${verified} Không cần ôm hàng. Shop lo giao hàng và bảo hành.`,
+      `${E('cenar_announce')} Có kênh trao đổi riêng cho đội CTV.`,
+    ].join('\n')));
 
     rules.addTextDisplayComponents(new TextDisplayBuilder().setContent([
       `## ${warning} YÊU CẦU ỨNG TUYỂN`,
@@ -104,8 +114,14 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
   const buttonEmoji = E.component(snapshot.isFull ? 'status_cross' : 'cenar_verified');
   if (buttonEmoji) button.setEmoji(buttonEmoji);
 
+  const actions = new ActionRowBuilder().addComponents(button);
+  // The website has the same form, for people who do not want to fill it in on Discord.
+  if (!international && !snapshot.isFull && /^https:/.test(config.storeWebsiteUrl)) {
+    actions.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Ứng tuyển trên website').setURL(new URL('/ctv', config.storeWebsiteUrl).href));
+  }
+
   return {
-    components: [hero, rules, new ActionRowBuilder().addComponents(button)],
+    components: [hero, rules, actions],
     flags: MessageFlags.IsComponentsV2,
     allowedMentions: announcementRoleId
       ? { parse: [], roles: [announcementRoleId] }
@@ -120,11 +136,7 @@ export async function publishCtvRecruitmentPanel(guild, settings = getCtvSetting
   if (!channel?.isTextBased()) return null;
 
   const snapshot = getCtvRecruitmentSnapshot(guild.id);
-  const payload = buildCtvRecruitmentPayload(guild.id, {
-    priceChannelId: settings.price_channel_id,
-    chatChannelId: settings.chat_channel_id,
-    orderLogChannelId: settings.order_log_channel_id,
-  }, snapshot);
+  const payload = buildCtvRecruitmentPayload(guild.id, {}, snapshot);
   const recent = await channel.messages.fetch({ limit: 50 }).catch(() => null);
   const candidates = recent
     ? [...recent.values()].filter((message) => (

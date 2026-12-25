@@ -3,9 +3,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 vi.hoisted(() => Object.assign(process.env, { ENV_FILE: '.env.ctv-manage-absent', DATABASE_PATH: `./data/test-ctv-manage-${process.pid}-${Date.now()}.sqlite`, GUILD_ID: '1282637033340403754' }));
 
+import express from 'express';
 import { db, initDatabase } from '../src/database/db.js';
 import * as manage from '../src/commands/ctv-manage.js';
 import * as recruit from '../src/commands/ctv-recruit.js';
+import { registerCtvAdminRoutes } from '../src/services/ctvRoutes.js';
 import { getCtvRecruitmentSnapshot, isCustomerCtv, listCtvIds, setCtvRecruitmentFullNotice, setCustomerCtvStatus, startCtvRecruitmentCampaign, upsertCtvSettings } from '../src/services/ctvService.js';
 
 const GUILD = process.env.GUILD_ID, ROLE = '1400000000000000001', CHANNEL = '1400000000000000002', OTHER = '1400000000000000003';
@@ -23,7 +25,7 @@ function call(command, { options = {}, members = [], channel = null } = {}) {
 
 beforeAll(() => initDatabase());
 beforeEach(() => {
-  db.exec('DELETE FROM customer_profiles; DELETE FROM ctv_settings; DELETE FROM staff_logs;');
+  db.exec('DELETE FROM customer_profiles; DELETE FROM ctv_settings; DELETE FROM ctv_commission_settings; DELETE FROM staff_logs;');
   upsertCtvSettings({ guild_id: GUILD, ctv_role_id: ROLE, recruit_channel_id: CHANNEL });
 });
 afterAll(() => { db.close(); for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${process.env.DATABASE_PATH}${suffix}`, { force: true }); });
@@ -84,5 +86,20 @@ describe('/ctv-recruit', () => {
     expect(await call(recruit, { options: { so_luong: 5 }, channel }).run()).toContain('**5 slot**');
     expect(getCtvRecruitmentSnapshot(GUILD)).toMatchObject({ active: true, remaining: 5 });
     expect(channel.messages.delete).not.toHaveBeenCalled();
+  });
+
+  it('the post follows the commission terms the admin saves', async () => {
+    const channel = panel(), app = express(); app.use(express.json());
+    app.locals.discordClient = { guilds: { cache: new Map([[GUILD, { id: GUILD, channels: { fetch: async () => channel } }]]) } };
+    registerCtvAdminRoutes(app, (_req, _res, next) => next());
+    const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+    const save = body => fetch(`http://127.0.0.1:${server.address().port}/api/bot/admin/ctv/settings`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    try {
+      expect((await save({ percent: 8, holdDays: 7, linkDays: 30, minPayout: 100_000 })).status).toBe(200);
+      await vi.waitFor(() => expect(channel.send).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(channel.send.mock.calls[0][0].components.map(part => part.toJSON()))).toContain('8% số tiền khách trả');
+      expect((await save({ percent: 8, holdDays: -1, linkDays: 30, minPayout: 100_000 })).status).toBe(409);
+      expect(channel.send).toHaveBeenCalledTimes(1);
+    } finally { await new Promise(resolve => server.close(resolve)); }
   });
 });
