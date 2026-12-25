@@ -4,7 +4,7 @@ import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { createTelegramLinks } from './telegramLinkService.js';
 import { isTelegramCustomer, telegramIdFrom } from '../utils/telegramCustomer.js';
 import { buildVerifiedRefundVietQR } from '../utils/refundVietQR.js';
-import { ctvContact, isCustomerCtv, readContact } from './ctvService.js';
+import { ctvContact, getCtvRecruitmentSnapshot, isCustomerCtv, readContact } from './ctvService.js';
 import { resolveRefundBank } from './refundCaseService.js';
 import { getOrCreateReferralCode, getReferralByCode, recordReferral, FRIEND_MIN_ORDER } from './referralService.js';
 
@@ -252,7 +252,7 @@ export function commissionAdmin(guildId, { now = Date.now() } = {}) {
     WHERE p.guild_id='WEB' AND p.is_active=1 ORDER BY p.service_type,p.price`).all(guildId).map(({ bp, ...row }) => ({ ...row, percent: bp === null ? null : bp / 100 }));
   const applications = db.prepare("SELECT * FROM ctv_applications WHERE guild_id=? AND status='PENDING' ORDER BY id DESC LIMIT 50").all(guildId)
     .map(row => ({ id: row.id, applicantId: row.applicant_id, name: name(row.applicant_id), contact: readContact(row), source: row.source, reason: row.reason, createdAt: row.created_at }));
-  return { applications, settings: { percent: settings.rate_bp / 100, holdDays: settings.hold_days, linkDays: settings.link_days, minPayout: settings.min_payout }, people, orders, payouts, products };
+  return { applications, recruitment: getCtvRecruitmentSnapshot(guildId), settings: { percent: settings.rate_bp / 100, holdDays: settings.hold_days, linkDays: settings.link_days, minPayout: settings.min_payout }, people, orders, payouts, products };
 }
 
 /* ── /referral: a friend's first order ────────────────────────────────── */

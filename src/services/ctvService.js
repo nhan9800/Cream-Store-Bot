@@ -12,6 +12,8 @@ function recruitmentSnapshot(settings) {
     filled,
     remaining,
     isFull: active && remaining === 0,
+    // Closed by the shop: a round with no places. Applications already sent can still be approved.
+    isClosed: active && capacity === 0,
     startedAt: settings?.recruitment_campaign_started_at || null,
   };
 }
@@ -119,6 +121,19 @@ export function openCtvRecruitment(guildId) {
         updated_at = CURRENT_TIMESTAMP
     WHERE guild_id = ?
   `).run(guildId);
+  return getCtvRecruitmentSnapshot(guildId);
+}
+
+/** Stops new applications until the shop opens again. */
+export function closeCtvRecruitment(guildId) {
+  getCtvSettings(guildId);
+  db.prepare(`
+    UPDATE ctv_settings
+    SET recruitment_capacity = 0, recruitment_filled = 0,
+        recruitment_campaign_started_at = ?, recruitment_full_notice_message_id = NULL,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE guild_id = ?
+  `).run(nowIso(), guildId);
   return getCtvRecruitmentSnapshot(guildId);
 }
 
@@ -236,7 +251,7 @@ export function approveCtvApplication(guildId, applicationId, reviewerId) {
         alreadyCtv: true,
       };
     }
-    if (before.isFull) {
+    if (before.isFull && !before.isClosed) {
       return { approved: false, reason: 'FULL', application, snapshot: before };
     }
 

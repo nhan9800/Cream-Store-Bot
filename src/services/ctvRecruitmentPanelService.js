@@ -41,6 +41,7 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
   const totalLabel = String(snapshot.capacity || 0).padStart(2, '0');
   const remainingLabel = String(snapshot.remaining ?? 0).padStart(2, '0');
 
+  const limited = snapshot.active && !snapshot.isClosed;
   const terms = commissionSettings(guildId);
   const percent = (terms.rate_bp / 100).toLocaleString('vi-VN');
 
@@ -69,11 +70,11 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
     ].join('\n')));
   } else {
     hero.addTextDisplayComponents(new TextDisplayBuilder().setContent([
-      `# ${sparkle} CENAR STORE · ${snapshot.active ? `TUYỂN THÊM ${totalLabel} CTV` : 'TUYỂN CỘNG TÁC VIÊN'}`,
+      `# ${sparkle} CENAR STORE · ${limited ? `TUYỂN THÊM ${totalLabel} CTV` : 'TUYỂN CỘNG TÁC VIÊN'}`,
       announcementMention,
-      snapshot.active
+      limited
         ? `> ${snapshot.isFull ? blocked : verified} **${snapshot.isFull ? `ĐÃ TUYỂN ĐỦ · ${totalLabel}/${totalLabel} VỊ TRÍ` : `CÒN ${remainingLabel}/${totalLabel} VỊ TRÍ` }**`
-        : `> ${verified} **ĐANG MỞ · KHÔNG GIỚI HẠN SỐ LƯỢNG**`,
+        : snapshot.isClosed ? `> ${blocked} **TẠM ĐÓNG · CHƯA NHẬN HỒ SƠ MỚI**` : `> ${verified} **ĐANG MỞ · KHÔNG GIỚI HẠN SỐ LƯỢNG**`,
       '',
       `### ${gift} HOA HỒNG QUA LINK RIÊNG`,
       `${arrow} Mỗi CTV có **link riêng** cho website và bot Telegram.`,
@@ -97,7 +98,7 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
       `${verified} Có nguồn khách hoặc kênh bán hàng rõ ràng; nghiêm túc chăm sóc và phản hồi khách.`,
       `${arrow} Ghi đúng thông tin từng đơn, phối hợp với Staff và chịu trách nhiệm theo sát khách của mình.`,
       `${blocked} Cấm scam, giả mạo Cenar Store, quảng cáo sai sự thật hoặc chia sẻ giá/dữ liệu nội bộ CTV.`,
-      ...(snapshot.active ? [
+      ...(limited ? [
         `${warning} Hồ sơ được Admin duyệt thủ công; mỗi hồ sơ được duyệt sẽ tự trừ **01 vị trí** và cập nhật panel ngay.`,
         `-# Khi đủ ${totalLabel}/${totalLabel}, bot sẽ khóa nút ứng tuyển và thông báo đợt tuyển đã hoàn tất.`,
       ] : [`${warning} Hồ sơ cần họ tên, số điện thoại, Zalo và được Admin duyệt thủ công.`]),
@@ -107,7 +108,7 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
   const button = new ButtonBuilder()
     .setCustomId('ctv:apply:start')
     .setLabel(snapshot.isFull
-      ? (international ? 'Recruitment filled' : 'Đã tuyển đủ CTV')
+      ? (international ? 'Recruitment filled' : snapshot.isClosed ? 'Đang tạm đóng tuyển' : 'Đã tuyển đủ CTV')
       : (international ? 'Apply as Affiliate' : snapshot.active ? `Ứng tuyển CTV · Còn ${snapshot.remaining} slot` : 'Ứng tuyển CTV'))
     .setStyle(snapshot.isFull ? ButtonStyle.Secondary : ButtonStyle.Success)
     .setDisabled(snapshot.isFull);
@@ -168,7 +169,7 @@ export async function removeCtvRecruitmentFullNotice(guild, { recruit_channel_id
 
 export async function publishCtvRecruitmentFullNotice(guild, settings = getCtvSettings(guild.id)) {
   const snapshot = getCtvRecruitmentSnapshot(guild.id);
-  if (!snapshot.isFull) return null;
+  if (!snapshot.isFull || snapshot.isClosed) return null;
   const channel = settings.recruit_channel_id
     ? await guild.channels.fetch(settings.recruit_channel_id).catch(() => null)
     : null;
