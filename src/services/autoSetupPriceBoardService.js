@@ -235,6 +235,12 @@ function hasFullDurationWarranty(product) {
   return FULL_WARRANTY_PRODUCT_KEYS.has(String(product.product_key || ''));
 }
 
+/** The same duration and warranty the Discord price board shows. */
+export function priceBoardFacts(product) {
+  return { termLabel: getDurationText(product),
+    warrantyLabel: hasFullDurationWarranty(product) ? 'Bảo hành full trong suốt thời gian sử dụng' : String(product.warranty_policy || '').trim() || null };
+}
+
 export function groupPriceProducts(products) {
   // Bảng giá công khai chỉ nhận hai gói Spotify chính thức. Dữ liệu Spotify
   // thủ công cũ được giữ trong DB phục vụ lịch sử đơn hàng nhưng không xuất bản.

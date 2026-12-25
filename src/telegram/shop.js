@@ -46,8 +46,9 @@ const FRIENDLY = {
 const itemRef = offer => createHash('sha256').update(offer.productKey).digest('hex').slice(0, 12);
 
 /**
- * One private-chat storefront over the existing AutoBuy engine. `services` owns
- * prices, orders, payments and goods; this module only talks to people. It is
+ * One private-chat storefront. Its price list is the website's and Discord's own
+ * catalogue plus the Discord AutoBuy packs. `services` owns prices, orders,
+ * payments and goods; this module only talks to people. AutoBuy orders are
  * automatic up to payment, then the owner hands the goods over (owner.js),
  * answers buyers (talk.js) and posts news (news.js), always as the bot.
  */
@@ -164,9 +165,8 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
 
   // ── Catalog ─────────────────────────────────────────────────────────────
   async function offers() {
-    const all = await services.offers();
-    return all.filter(offer => offer.available && offer.deliveryMode !== 'manual' && Number.isSafeInteger(offer.unitPriceVnd))
-      .map(offer => ({ ...offer, ref: itemRef(offer) }));
+    const packs = (await services.offers()).filter(offer => offer.available && offer.deliveryMode !== 'manual' && Number.isSafeInteger(offer.unitPriceVnd));
+    return [...services.products(), ...packs].map(offer => ({ ...offer, ref: itemRef(offer) }));
   }
   const scope = ctx => ({ customerId: ctx.customerId });
   const showGone = ctx => screen(ctx, ui => views.messageView(ui, 'package', 'Gói này vừa hết hàng', 'Bạn chọn gói khác giúp shop nhé.', { icon: 'cart', text: 'Xem gói khác', data: 'shop' }));
@@ -222,6 +222,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     if (!ownerId) return showNotOpen(ctx);
     const offer = (await offers()).find(item => item.ref === ref);
     if (!offer) return showGone(ctx);
+    if (offer.onWebsite) return screen(ctx, ui => views.itemView(ui, offer));
     if (!quoteAllowed(ctx.userId)) return screen(ctx, ui => views.messageView(ui, 'clock', 'Bạn thao tác hơi nhanh', 'Chờ khoảng một phút rồi bấm Mua lại nhé.', { icon: 'back', text: 'Quay lại gói', data: `item:${ref}:${quantity}` }));
     const quote = await services.quote({ ...scope(ctx), productKey: offer.productKey, quantity: views.clampQuantity(offer, quantity) });
     return screen(ctx, ui => views.quoteView(ui, quote, offer));
@@ -499,6 +500,6 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     },
     stop() { running = false; status = 'STOPPED'; clearInterval(timer); },
     handleUpdate, tick, preparePack: name => { username = name; return pack.prepare(name, { force: true }); },
-    health: () => ({ status, customEmoji: animatedState, emojiPack: pack.status(), handOver: desk.status(), waitingHandOver: store.waitingCount(), channel: channel.status(), ...store.health() }),
+    health: () => ({ status, customEmoji: animatedState, emojiPack: pack.status(), handOver: desk.status(), waitingHandOver: store.waitingCount(), channel: channel.status(), websiteProducts: services.products().length, ...store.health() }),
   };
 }

@@ -74,8 +74,8 @@ import {
     listQuestPlans,
 } from './questService.js';
 import { getPriceSyncStatus } from './priceSync.js';
-import { readWebCatalog } from './webCatalog.js';
-import { getPriceBoardProducts, PRICE_BOARD_VERSION } from './autoSetupPriceBoardService.js';
+import { readPublishedProducts } from './shopCatalogService.js';
+import { PRICE_BOARD_VERSION } from './autoSetupPriceBoardService.js';
 import { isCatalogProductPaused } from './productCatalogService.js';
 import { scheduleFeedbackTicketAutoClose } from './feedbackService.js';
 import { getOrderByCode, hasSubmittedFeedback, submitFeedback } from './orderService.js';
@@ -484,10 +484,7 @@ export const PUBLIC_PRODUCT_COLUMNS = `
 `;
 
 function listPublicProducts() {
-    const products = readWebCatalog(db, PUBLIC_PRODUCT_COLUMNS);
-    const publishedProducts = getPriceBoardProducts(products)
-        .filter((product) => !isCatalogProductPaused(product))
-        .map(publicSaleProduct);
+    const publishedProducts = readPublishedProducts(PUBLIC_PRODUCT_COLUMNS).map(publicSaleProduct);
     return isInternationalGuild(config.guildId) ? publishedProducts.map(internationalizeProduct) : publishedProducts;
 }
 
