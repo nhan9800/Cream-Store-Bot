@@ -1,5 +1,4 @@
 import { createEmojiResolver } from '../utils/emojiHelper.js';
-import { attachReferral } from '../services/commissionService.js';
 import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
@@ -16,6 +15,7 @@ import { buildOrderLogContent, parseMoneyInput } from '../utils/formatters.js';
 import { config } from '../config.js';
 import { getCenarHub } from '../services/cenarHub.js';
 import { findCatalogProductForOrder } from '../services/productCatalogService.js';
+import { attachReferral } from '../services/commissionService.js';
 
 export const data = new SlashCommandBuilder()
   .setName('order')
