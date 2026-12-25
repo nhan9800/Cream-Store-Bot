@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { SUPPLIER_PROVIDERS } from '../utils/supplierProvider.js';
 import { getSupplierOffers, supplierSalesConfigured } from '../services/supplierAutobuyCatalogService.js';
-import { acknowledgeSupplierDeliveryRetrieval, getSupplierDeliveryForCustomer, getSupplierOrderForCustomer,
+import { acknowledgeSupplierDeliveryRetrieval, getSupplierDeliveryForCustomer, getSupplierOrderForCustomer, handOverTelegramOrder,
   listSupplierOrdersForCustomer, prepareSupplierCheckout } from '../services/supplierAutobuyOrderService.js';
 import { cancelSupplierCheckout, confirmSupplierCheckoutWithTicket, createSupplierPayment, getSupplierCheckoutStatus } from '../services/supplierAutobuyCheckoutService.js';
 import { closeTicketIfOpen } from '../services/ticketService.js';
@@ -29,7 +29,7 @@ export function telegramShopServices(client, guildId) {
       const { provider } = await getSupplierOrderForCustomer({ guildId, ...args });
       return cancelSupplierCheckout({ client, guildId, ...args, provider });
     },
-    goods: scoped(getSupplierDeliveryForCustomer), delivered: scoped(acknowledgeSupplierDeliveryRetrieval),
+    goods: scoped(getSupplierDeliveryForCustomer), delivered: scoped(acknowledgeSupplierDeliveryRetrieval), handOver: scoped(handOverTelegramOrder),
     closeTicket: ticketId => closeTicketIfOpen(ticketId, client.user.id),
   };
 }

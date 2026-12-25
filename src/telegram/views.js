@@ -1,8 +1,10 @@
 import { supplierPreparationText } from '../services/supplierAutobuyDeliveryGuide.js';
 
-const esc = value => String(value ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+export const esc = value => String(value ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
   .replace(/\s+/g, ' ').trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const clip = (value, limit) => {
+/** Only markup characters are encoded; the text itself stays byte for byte. */
+export const raw = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const clip = (value, limit) => {
   const text = String(value ?? '').replace(/\s+/g, ' ').trim();
   return esc(text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text);
 };
@@ -11,13 +13,13 @@ const label = (value, limit) => {
   return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
 };
 export const money = value => `${new Intl.NumberFormat('vi-VN').format(value)}đ`;
-const when = value => {
+export const when = value => {
   const part = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', hourCycle: 'h23' })
     .formatToParts(new Date(value)).map(({ type, value: text }) => [type, text]));
   return `${part.hour}:${part.minute} ngày ${part.day}/${part.month}`;
 };
 const go = data => ({ callback_data: data });
-const lines = (...rows) => rows.filter(row => row !== null && row !== undefined && row !== false).join('\n');
+export const lines = (...rows) => rows.filter(row => row !== null && row !== undefined && row !== false).join('\n');
 
 // First match wins, so a mixed "Grok+Cursor" pack stays with Grok.
 const GROUPS = [
@@ -44,14 +46,15 @@ export function groupOffers(offers) {
 const homeRow = ui => [ui.button('home', 'Trang chủ', go('home'))];
 export const PAGE = 8;
 
-export function homeView(ui, { firstName, websiteUrl } = {}) {
+export function homeView(ui, { firstName, websiteUrl, waiting = null } = {}) {
   return { media: 'home', caption: lines(
     `${ui.e('logo')} <b>Chào ${clip(firstName, 40) || 'bạn'}, mình là bot Cenar Store</b>`, '',
     `${ui.e('cart')} Chọn gói bạn cần`,
     `${ui.e('qr')} Quét QR, tiền vào là máy tự xác nhận`,
-    `${ui.e('gift')} Hàng gửi thẳng vào chat này`, '',
+    `${ui.e('gift')} Shop gửi hàng vào chat này`, '',
     `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 1 năm</code>`),
   keyboard: [
+    ...(waiting === null ? [] : [[ui.button('gift', `Đơn chờ bạn giao · ${waiting}`, go('dlist'), 'primary')]]),
     [ui.button('cart', 'Mua hàng', go('shop'), 'success')],
     [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ui.button('search', 'Tìm gói', go('find'))],
     [ui.button('support', 'Hỗ trợ', go('help')), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])],
@@ -66,7 +69,7 @@ export function groupsView(ui, groups) {
   for (let i = 0; i < buttons.length; i += 2) keyboard.push(buttons.slice(i, i + 2));
   const total = groups.reduce((sum, group) => sum + group.offers.length, 0);
   return { media: 'home', caption: lines(`${ui.e('cart')} <b>Bạn muốn mua gì?</b>`, '',
-    `${ui.e('package')} ${total} gói đang sẵn hàng, giao tự động`,
+    `${ui.e('package')} ${total} gói đang sẵn hàng`,
     `${ui.e('search')} Gõ tên gói để tìm nhanh hơn`), keyboard: [...keyboard, homeRow(ui)] };
 }
 
@@ -131,7 +134,7 @@ export function quoteView(ui, quote, offer) {
     `${ui.e('clock')} ${clip(quote.termLabel, 80)}`,
     `${ui.e('shield')} ${clip(quote.warrantyLabel, 150)}`,
     quote.accountForm && `${ui.e('key')} ${clip(quote.accountForm, 150)}`, '',
-    `${ui.e('alert')} <b>Thanh toán trước:</b> Đơn có thể chờ shop bổ sung nguồn sau khi trả tiền. Hệ thống tự mua và giao khi nguồn sẵn sàng; chỉ tiếp tục nếu bạn đồng ý chờ.`, '',
+    `${ui.e('alert')} <b>Thanh toán trước:</b> Shop chuẩn bị và gửi hàng sau khi nhận tiền, nên có thể cần chờ thêm. Chỉ tiếp tục nếu bạn đồng ý chờ.`, '',
     '<i>Giá và tồn kho được kiểm tra lại trước khi tạo đơn.</i>'),
   keyboard: [[ui.button('check', 'Đồng ý, lấy mã QR', go(`ok:${quote.quoteId}`), 'success')],
     [ui.button('back', 'Xem lại gói', go(offer ? `item:${offer.ref}:${quote.quantity}` : 'shop')), ...homeRow(ui)]] };
@@ -142,12 +145,11 @@ export function orderState(order) {
   if (['CANCELLED', 'REFUNDED'].includes(order.status)) return 'closed';
   if (order.status === 'COMPLETED' || order.deliveryStatus === 'DELIVERED') return 'done';
   if (['REVIEW', 'BLOCKED'].includes(order.deliveryStatus)) return 'review';
-  if (order.hasGoods) return 'ready';
-  return ['WAITING_STOCK', 'WAITING_SUPPLIER_FUNDS'].includes(order.deliveryStatus) ? 'waiting' : 'working';
+  return order.hasGoods ? 'ready' : 'working';
 }
-export const STATE_MEDIA = Object.freeze({ unpaid: 'qr', working: 'work', waiting: 'work', ready: 'work', review: 'work', done: 'done', closed: 'home' });
+export const STATE_MEDIA = Object.freeze({ unpaid: 'qr', working: 'work', ready: 'work', review: 'work', done: 'done', closed: 'home' });
 const STATE_TEXT = {
-  unpaid: ['clock', 'Chờ thanh toán'], working: ['loading', 'Đang lấy hàng'], waiting: ['clock', 'Chờ bổ sung nguồn'],
+  unpaid: ['clock', 'Chờ thanh toán'], working: ['loading', 'Đang chuẩn bị hàng'],
   ready: ['rocket', 'Đang giao'], review: ['tools', 'Shop đang kiểm tra'], done: ['check', 'Đã giao'], closed: ['cross', 'Đã đóng'],
 };
 
@@ -155,18 +157,16 @@ const STATE_TEXT = {
 export function orderView(ui, order, state = orderState(order)) {
   const head = {
     unpaid: `${ui.e('clock')} <b>Đơn đang chờ thanh toán</b>`,
-    working: `${ui.e('check')} <b>Shop đã nhận tiền, đang lấy hàng cho bạn</b>`,
-    waiting: `${ui.e('clock')} <b>Shop đã nhận tiền, đang chờ bổ sung nguồn</b>`,
+    working: `${ui.e('check')} <b>Shop đã nhận tiền, đang chuẩn bị hàng</b>`,
     ready: `${ui.e('rocket')} <b>Hàng đã sẵn sàng, đang gửi cho bạn</b>`,
     review: `${ui.e('tools')} <b>Shop đang kiểm tra đơn của bạn</b>`,
     done: `${ui.e('gift')} <b>Đơn đã giao xong</b>`,
     closed: `${ui.e('cross')} <b>${order.status === 'REFUNDED' ? 'Đơn đã hoàn tiền' : 'Đơn đã hủy'}</b>`,
   }[state];
   const note = {
-    working: 'Hàng sẽ tự gửi vào chat này khi xong.', ready: 'Hàng sẽ tự gửi vào chat này khi xong.',
-    waiting: 'Đơn của bạn vẫn được giữ. Có nguồn là hệ thống tự mua và gửi vào chat này.',
+    working: 'Shop sẽ gửi hàng vào chat này. Bạn không cần chuyển thêm hay đặt lại.', ready: 'Hàng đang được gửi vào chat này.',
     review: 'Tiền và đơn của bạn đã được ghi nhận. Cần gấp thì bấm Hỗ trợ và gửi mã đơn.',
-    done: order.hasDelivery ? 'File hàng nằm ngay trong chat. Bạn có thể lấy lại bất cứ lúc nào.' : 'Cần xem lại thông tin thì bấm Hỗ trợ và gửi mã đơn.',
+    done: order.hasDelivery ? 'File hàng nằm ngay trong chat. Bạn có thể lấy lại bất cứ lúc nào.' : 'Shop đã giao hàng cho bạn. Chưa thấy hàng thì bấm Hỗ trợ và gửi mã đơn.',
     closed: order.paymentStatus === 'UNPAID' || order.paymentStatus === 'CANCELLED' ? 'Mã QR cũ không còn dùng được. Vui lòng không chuyển tiền vào mã đó.' : 'Cần đối chiếu thì bấm Hỗ trợ và gửi mã đơn.',
   }[state];
   const code = order.orderCode;
@@ -192,7 +192,7 @@ export function paymentView(ui, order, payment) {
     `${ui.e('price')} Số tiền: <b>${money(payment.totalAmount)}</b>`,
     `${ui.e('receipt')} Mã đơn: <code>${esc(code)}</code>`,
     payment.expiresAt && `${ui.e('clock')} Hạn quét: ${when(payment.expiresAt)}`, '',
-    `${ui.e('loading')} Tiền vào là bot tự báo và giao hàng tại đây.`),
+    `${ui.e('loading')} Tiền vào là bot tự xác nhận, sau đó shop gửi hàng tại đây.`),
   keyboard: [
     ...(payment.checkoutUrl ? [[ui.button('card', 'Mở trang thanh toán', { url: payment.checkoutUrl }, 'primary')]] : []),
     [ui.button('check', 'Tôi đã chuyển', go(`paid:${code}`), 'success'), ui.button('cross', 'Hủy đơn', go(`stop:${code}`), 'danger')],
@@ -243,12 +243,10 @@ export function goodsView(ui, delivery) {
 
 export const goodsFile = delivery => Buffer.from(`\uFEFF${[
   'CENAR STORE', `Mã đơn: ${delivery.orderCode}`, `Sản phẩm: ${delivery.productName}`, `Thời hạn: ${delivery.termLabel}`, `Bảo hành: ${delivery.warrantyLabel}`, '',
-  ...delivery.items.flatMap((item, i) => [`----- Gói ${i + 1}/${delivery.items.length} -----`, item, '']),
+  ...delivery.items.flatMap((item, i) => [delivery.items.length > 1 ? `----- Gói ${i + 1}/${delivery.items.length} -----` : '----- Thông tin nhận hàng -----', item, '']),
 ].join('\r\n')}`, 'utf8');
 
-/** Goods are shown byte for byte; only HTML markup characters are encoded. */
 export function codesView(ui, delivery) {
-  const raw = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const visible = delivery.items.join('').length;
   if (visible > 3000) return { text: `${ui.e('info')} Nội dung khá dài nên shop gửi trong file để không bị cắt. Bạn mở file đã nhận nhé.`,
     keyboard: [[ui.button('gift', 'Nhận lại file', go(`file:${delivery.orderCode}`), 'success')]] };

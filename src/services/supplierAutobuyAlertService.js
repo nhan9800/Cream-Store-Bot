@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ContainerBuilder, MessageFlags, PermissionFlagsBits as P, SeparatorBuilder, TextDisplayBuilder, ChannelType } from 'discord.js';
 import { STORE_ONE_GUILD_ID as STORE } from '../utils/locale.js';
+import { telegramQueueStatusSql } from '../utils/telegramCustomer.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { withUniqueCustomEmoji } from '../utils/uniqueCustomEmoji.js';
 import { resolveReminderChannel } from './reminderRoutingService.js';
@@ -12,7 +13,7 @@ const label = key => key === 'cdkvietnam' ? 'CDK Việt Nam' : 'Dopermind';
 const reason = {
   WAITING_SUPPLIER_FUNDS: 'Chờ nạp nguồn', WAITING_STOCK: 'Chờ hàng',
   DELIVERY_PENDING: 'Chờ nhận riêng', UNKNOWN: 'Cần đối soát', RECONCILING: 'Đang đối soát',
-  REVIEW: 'Cần kiểm tra', BLOCKED: 'Cần kiểm tra',
+  REVIEW: 'Cần kiểm tra', BLOCKED: 'Cần kiểm tra', TELEGRAM_MANUAL: 'Telegram, chờ bạn giao',
 };
 
 export function readSupplierBacklog(db, now) {
@@ -22,7 +23,7 @@ export function readSupplierBacklog(db, now) {
     AND o.status='PROCESSING' AND i.status!='DELIVERED' AND julianday(o.paid_at)<=julianday(?)`;
   const params = [STORE, new Date(now - LIMIT_MS).toISOString()];
   const count = db.prepare('SELECT COUNT(*) AS n ' + where).get(...params).n;
-  const oldest = count ? db.prepare(`SELECT o.order_code AS code,i.status,i.provider ${where}
+  const oldest = count ? db.prepare(`SELECT o.order_code AS code,${telegramQueueStatusSql('o.customer_id', 'i.status')} AS status,i.provider ${where}
     ORDER BY julianday(o.paid_at),o.order_code LIMIT 8`).all(...params) : [];
   return { count, oldest };
 }

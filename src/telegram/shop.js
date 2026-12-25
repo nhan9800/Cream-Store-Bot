@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { filterSupplierOffers, parseSupplierSearch } from '../utils/supplierAutobuyFinder.js';
 import { telegramCustomerId } from '../utils/telegramCustomer.js';
 import { createEmojiPack, createUi, mediaFile } from './emoji.js';
+import { createOwnerDesk } from './owner.js';
 import { createTelegramStore } from './store.js';
 import * as views from './views.js';
 
@@ -16,7 +17,8 @@ const ORDER_CODE = /^CN_\d{6,20}$/;
 const QUOTE_ID = /^[a-f0-9-]{36}$/i;
 const COMMANDS = [['start', 'Mở shop'], ['muahang', 'Chọn gói'], ['donhang', 'Đơn của tôi'], ['hotro', 'Nhắn với shop']]
   .map(([command, description]) => ({ command, description }));
-const ABOUT = 'Chọn gói AI, thiết kế, VPN và nhiều dịch vụ khác. Quét QR để thanh toán, nhận hàng ngay trong chat.\n\nBấm Bắt đầu để mở shop.';
+const OWNER_COMMANDS = [...COMMANDS, { command: 'don', description: 'Đơn chờ bạn giao' }];
+const ABOUT = 'Chọn gói AI, thiết kế, VPN và nhiều dịch vụ khác. Quét QR để thanh toán, nhận hàng trong chat.\n\nBấm Bắt đầu để mở shop.';
 
 export async function renderQr(qrCode) {
   const code = await QRCode.toBuffer(qrCode, { width: 620, margin: 1, errorCorrectionLevel: 'M' });
@@ -29,23 +31,25 @@ const FRIENDLY = {
   QUOTE_CHANGED: ['price', 'Giá hoặc điều kiện vừa đổi', 'Bạn mở lại gói để xem thông tin mới trước khi mua.'],
   OUT_OF_STOCK: ['package', 'Gói này vừa hết hàng', 'Chưa có khoản tiền nào bị trừ. Bạn chọn gói khác giúp shop nhé.'],
   PRODUCT_UNAVAILABLE: ['package', 'Gói này vừa hết hàng', 'Chưa có khoản tiền nào bị trừ. Bạn chọn gói khác giúp shop nhé.'],
-  AUTOBUY_DISABLED: ['tools', 'Shop đang tạm dừng bán tự động', 'Đơn đã thanh toán vẫn được xử lý. Bạn quay lại sau ít phút nhé.'],
+  AUTOBUY_DISABLED: ['tools', 'Shop đang tạm dừng nhận đơn', 'Đơn đã thanh toán vẫn được xử lý. Bạn quay lại sau ít phút nhé.'],
   CUSTOMER_RESTRICTED: ['shield', 'Tài khoản này chưa thể đặt hàng', 'Bạn bấm Hỗ trợ để shop kiểm tra giúp.'],
   CUSTOMER_BLOCKED: ['shield', 'Tài khoản này chưa thể đặt hàng', 'Bạn bấm Hỗ trợ để shop kiểm tra giúp.'],
   PAYMENT_RECONCILIATION_REQUIRED: ['tools', 'Shop đang đối soát khoản tiền này', 'Vui lòng không chuyển thêm. Cần gấp thì bấm Hỗ trợ và gửi mã đơn.'],
   ORDER_NOT_PAYABLE: ['receipt', 'Đơn này không còn chờ thanh toán', 'Bạn mở Đơn của tôi để xem trạng thái mới nhất.'],
-  DELIVERY_UNAVAILABLE: ['clock', 'Hàng chưa sẵn sàng', 'Khi có hàng, bot sẽ tự gửi vào chat này.'],
+  DELIVERY_UNAVAILABLE: ['clock', 'Hàng chưa sẵn sàng', 'Shop sẽ gửi vào chat này khi chuẩn bị xong.'],
 };
 const itemRef = offer => createHash('sha256').update(offer.productKey).digest('hex').slice(0, 12);
 
 /**
  * One private-chat storefront over the existing AutoBuy engine. `services` owns
- * prices, orders, payments and goods; this module only talks to the buyer.
+ * prices, orders, payments and goods; this module only talks to people. It is
+ * automatic up to payment, then the owner hands the goods over (owner.js).
  */
 export function createTelegramShop({ db, call, services, ownerId = null, supportUrl = null, websiteUrl = null,
   now = Date.now, log = console, sleep = ms => new Promise(resolve => { setTimeout(resolve, ms); }), qrImage = renderQr, probe = async () => {} }) {
   const store = createTelegramStore(db, { now });
   const pack = createEmojiPack({ call, ownerId, now, log });
+  const desk = createOwnerDesk({ ownerId, store, services, call, now, log, present: (...args) => present(...args), settle: async () => { await ticking; await tick(); } });
   const turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), media = new Map();
   let running = false, username = null, status = 'STOPPED', animatedFrom = 0, animatedState = 'UNKNOWN', ticking = null, timer = null;
 
@@ -194,7 +198,10 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     recentQuotes.push(now());
     return true;
   }
+  // Nobody could hand the goods over, so no money is taken either.
+  const showNotOpen = ctx => screen(ctx, ui => views.messageView(ui, 'tools', 'Shop chưa mở bán trên Telegram', 'Bạn xem gói trước nhé. Khi mở bán, nút Mua sẽ dùng được.', { icon: 'cart', text: 'Xem các gói', data: 'shop' }));
   async function buy(ctx, ref, quantity) {
+    if (!ownerId) return showNotOpen(ctx);
     const offer = (await offers()).find(item => item.ref === ref);
     if (!offer) return showGone(ctx);
     if (!quoteAllowed(ctx.userId)) return screen(ctx, ui => views.messageView(ui, 'clock', 'Bạn thao tác hơi nhanh', 'Chờ khoảng một phút rồi bấm Mua lại nhé.', { icon: 'back', text: 'Quay lại gói', data: `item:${ref}:${quantity}` }));
@@ -202,6 +209,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     return screen(ctx, ui => views.quoteView(ui, quote, offer));
   }
   async function accept(ctx, quoteId) {
+    if (!ownerId) return showNotOpen(ctx);
     const unpaid = store.openUnpaid(ctx.customerId);
     if (unpaid.length >= MAX_UNPAID) return screen(ctx, ui => views.messageView(ui, 'receipt', `Bạn đang có ${unpaid.length} đơn chờ thanh toán`,
       'Bạn thanh toán hoặc hủy bớt đơn cũ rồi mua tiếp nhé.', { icon: 'receipt', text: 'Xem đơn chờ', data: 'orders:0' }));
@@ -236,8 +244,10 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
   async function syncOrder(row) {
     const chatId = row.telegramId, args = { customerId: row.customerId, orderCode: row.code };
     let state = rowState(row);
+    // The owner hears about a paid order even if the buyer has blocked the bot.
+    if (state === 'working') await desk.announce(row);
+    let { goodsMessageId } = row;
     if (state === 'ready') {
-      let goodsMessageId = row.goodsMessageId;
       if (!goodsMessageId) {
         const sent = await sendGoods(chatId, await services.goods(args), true);
         goodsMessageId = sent.message_id;
@@ -249,8 +259,9 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     if (state !== row.shownState) {
       const order = await services.order(args);
       const build = ui => views.orderView(ui, order, state);
-      const paidNow = row.shownState === 'unpaid' && ['working', 'waiting', 'review'].includes(state);
-      if (row.messageId && !paidNow) {
+      // Goods in the chat already notify the buyer; the other two moments need a new message.
+      const notify = (row.shownState === 'unpaid' && ['working', 'review'].includes(state)) || (state === 'done' && !goodsMessageId);
+      if (row.messageId && !notify) {
         const sameMedia = row.shownState !== 'unpaid' && views.STATE_MEDIA[row.shownState] === views.STATE_MEDIA[state];
         try { await editTo(chatId, row.messageId, build, { currentMedia: sameMedia ? views.STATE_MEDIA[state] : null }); }
         catch (error) {
@@ -262,7 +273,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
         }
         store.saveOrderCard(row.code, row.messageId, state);
       } else {
-        // A new message notifies the buyer, and removing the QR prevents a second transfer.
+        // Removing the old card also removes the QR, which prevents a second transfer.
         const sent = await sendNew(chatId, build);
         store.saveOrderCard(row.code, sent.message_id, state);
         if (row.messageId) void remove(chatId, row.messageId);
@@ -270,6 +281,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     }
     if (['done', 'closed'].includes(state)) {
       store.finish(row.code);
+      await desk.closed(row);
       services.closeTicket(row.ticketId);
     }
   }
@@ -289,7 +301,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
   }
 
   // ── Routing ─────────────────────────────────────────────────────────────
-  const home = ctx => screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl }));
+  const home = ctx => screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl, waiting: desk.is(ctx.userId) ? store.waitingCount() : null }));
   const shop = async ctx => { const groups = views.groupOffers(await offers()); return screen(ctx, ui => views.groupsView(ui, groups)); };
   const help = ctx => screen(ctx, ui => views.helpView(ui, { supportUrl, websiteUrl }));
   async function orders(ctx, page = 0) {
@@ -320,8 +332,8 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     file: async (ctx, code) => sendGoods(ctx.chatId, await services.goods({ ...scope(ctx), orderCode: code }), false),
     show: showCodes,
   };
-  const TOASTS = { buy: 'Đang kiểm tra giá và kho…', ok: 'Đang tạo đơn và mã QR…', pay: 'Đang lấy mã QR…', stopok: 'Đang hủy đơn…', file: 'Đang gửi lại file…' };
-  const valid = (action, args) => (['view', 'pay', 'paid', 'stop', 'stopok', 'file', 'show'].includes(action) ? ORDER_CODE.test(args[0])
+  const TOASTS = { buy: 'Đang kiểm tra giá và kho…', ok: 'Đang tạo đơn và mã QR…', dsend: 'Đang gửi cho khách…', pay: 'Đang lấy mã QR…', stopok: 'Đang hủy đơn…', file: 'Đang gửi lại file…' };
+  const valid = (action, args) => (['view', 'pay', 'paid', 'stop', 'stopok', 'file', 'show', 'dopen', 'dgive', 'dask', 'ddone', 'dsend', 'ddrop'].includes(action) ? ORDER_CODE.test(args[0])
     : action === 'ok' ? QUOTE_ID.test(args[0]) : ['item', 'buy'].includes(action) ? /^[a-f0-9]{12}$/.test(args[0]) && /^\d{1,2}$/.test(args[1])
       : args.every(arg => /^[a-z0-9]{1,6}$/.test(arg)));
 
@@ -342,30 +354,36 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
       return null;
     }
   }
-  async function onMessage(ctx, text) {
+  async function onMessage(ctx, message) {
+    if (desk.is(ctx.userId) && await desk.takes(message)) return null;
+    const text = String(message.text ?? '');
     const command = /^\/([a-z]+)(?:@\w+)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase();
     if (command === 'id') return call('sendMessage', { chat_id: ctx.chatId, text: `ID Telegram của bạn: <code>${ctx.userId}</code>`, parse_mode: 'HTML' });
     if (command === 'start' || command === 'menu') {
       store.retryNow(ctx.customerId);
-      if (ownerId && ctx.userId === String(ownerId)) void pack.prepare(username, { force: true });
+      if (desk.is(ctx.userId)) { void pack.prepare(username, { force: true }); void ownerCommands(); }
       return home(ctx);
     }
     if (command === 'muahang') return shop(ctx);
     if (command === 'donhang') return orders(ctx);
     if (command === 'hotro') return help(ctx);
+    if (command === 'don' && desk.is(ctx.userId)) return desk.list();
     if (command || !text.trim()) return home(ctx);
     const code = /^\s*(CN_\d{6,20})\s*$/i.exec(text)?.[1]?.toUpperCase();
+    if (code && desk.is(ctx.userId) && store.handOver(code)?.customerId !== ctx.customerId) return desk.act(ctx, 'dopen', [code]);
     return code ? showOrder(ctx, code) : search(ctx, text.trim().slice(0, 48));
   }
   async function onButton(ctx, query) {
     const answer = (text, alert = false) => call('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text, show_alert: alert } : {}) }).catch(() => {});
     const [action, ...args] = String(query.data || '').split(':');
-    if (action === 'noop' || !Object.hasOwn(ACTIONS, action) || !valid(action, args)) return answer();
+    const owner = desk.handles(action) && desk.is(ctx.userId);
+    if (action === 'noop' || !(owner || Object.hasOwn(ACTIONS, action)) || !valid(action, args)) return answer();
     if (action === 'paid') {
       const note = await guarded(ctx, () => checkPaid(ctx, args[0]));
       return answer(typeof note === 'string' ? note : undefined, true);
     }
     void answer(TOASTS[action]);
+    if (owner) return guarded(ctx, () => desk.act(ctx, action, args));
     return guarded(ctx, () => ACTIONS[action](ctx, ...args));
   }
   /** Identity always comes from Telegram's signed-in sender, never from button data. */
@@ -379,7 +397,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     const run = (turns.get(userId) ?? Promise.resolve()).then(async () => {
       store.touchUser(from);
       if (query) return onButton(ctx, query);
-      return guarded(ctx, () => onMessage(ctx, String(update.message.text ?? '')));
+      return guarded(ctx, () => onMessage(ctx, update.message));
     }).catch(error => log.warn('[TELEGRAM-SHOP] UPDATE_FAILED', error.code || error.name));
     turns.set(userId, run);
     void run.then(() => { if (turns.get(userId) === run) turns.delete(userId); });
@@ -387,12 +405,13 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
   }
 
   // ── Lifecycle ───────────────────────────────────────────────────────────
+  const ownerCommands = () => (ownerId ? call('setMyCommands', { commands: OWNER_COMMANDS, scope: { type: 'chat', chat_id: ownerId } }).catch(() => {}) : null);
   async function profile() {
     const signature = createHash('sha256').update(JSON.stringify([COMMANDS, ABOUT])).update(asset('avatar').data).digest('hex');
     if (store.media('profile', signature)) return;
     await call('setMyCommands', { commands: COMMANDS });
     await call('setMyDescription', { description: ABOUT });
-    await call('setMyShortDescription', { short_description: 'Mua gói số tự động, giao ngay trong chat.' });
+    await call('setMyShortDescription', { short_description: 'Chọn gói, quét QR, nhận hàng trong chat.' });
     await call('setMyProfilePhoto', { photo: { type: 'animated', animation: 'attach://avatar' } },
       { files: { avatar: { data: asset('avatar').data, name: 'avatar.mp4', type: 'video/mp4' } } });
     store.saveMedia('profile', signature, 'SET');
@@ -412,6 +431,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
             if (/^\w{4,32}$/.test(owner?.username || '')) supportUrl = `https://t.me/${owner.username}`;
           }
           void profile().catch(error => log.warn('[TELEGRAM-SHOP] PROFILE_PENDING', error.code));
+          void ownerCommands();
           log.log('[TELEGRAM-SHOP] READY');
         }
         void pack.prepare(username);
@@ -437,6 +457,6 @@ export function createTelegramShop({ db, call, services, ownerId = null, support
     },
     stop() { running = false; status = 'STOPPED'; clearInterval(timer); },
     handleUpdate, tick, preparePack: name => { username = name; return pack.prepare(name, { force: true }); },
-    health: () => ({ status, customEmoji: animatedState, emojiPack: pack.status(), ...store.health() }),
+    health: () => ({ status, customEmoji: animatedState, emojiPack: pack.status(), handOver: desk.status(), waitingHandOver: store.waitingCount(), ...store.health() }),
   };
 }

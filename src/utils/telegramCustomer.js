@@ -14,3 +14,5 @@ export const telegramTicketChannel = quoteId => `telegram-${quoteId}`;
 export const isTelegramTicketChannel = id => /^telegram-[a-f0-9-]{36}$/i.test(String(id ?? ''));
 /** SQL twin of isTelegramCustomer. `column` is always a literal from our code. */
 export const telegramCustomerSql = column => `(length(${column})=20 AND ${column} LIKE '99%')`;
+/** Queue status for staff: a paid Telegram order waits for the owner, not for a supplier. */
+export const telegramQueueStatusSql = (customer, status) => `CASE WHEN ${telegramCustomerSql(customer)} AND ${status}='PENDING' THEN 'TELEGRAM_MANUAL' ELSE ${status} END`;
