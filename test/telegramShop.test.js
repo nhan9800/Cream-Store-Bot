@@ -468,7 +468,9 @@ describe('animated emoji and media', () => {
     expect(created).toMatchObject({ user_id: 777, sticker_type: 'custom_emoji', name: expect.stringMatching(/^cenar_[a-f0-9]{10}_by_CenarShopBot$/) });
     expect(created.stickers.every(s => s.format === 'video')).toBe(true);
     await t.say('/start');
-    expect(t.shown()).toMatch(/<tg-emoji emoji-id="\d+">/);
+    // The shop name is spelled with its own ten letters, in order.
+    const letter = n => 9000 + Object.keys(EMOJI).indexOf(`name_${n}`);
+    expect([...t.shown().split('\n')[0].matchAll(/emoji-id="(\d+)"/g)].map(m => Number(m[1]))).toEqual(Array.from({ length: 10 }, (_, i) => letter(i + 1)));
     expect(t.buttons()[0]).toMatchObject({ text: 'Mua hàng', style: 'success', icon_custom_emoji_id: expect.stringMatching(/^\d+$/) });
     expect(t.shop.health().customEmoji).toBe('ACTIVE');
     // The second screen edits the caption, so the banner keeps playing.
@@ -486,6 +488,7 @@ describe('animated emoji and media', () => {
     await t.shop.preparePack('CenarShopBot');
     await t.say('/start'); await t.say('/start');
     expect(t.shown()).not.toContain('tg-emoji');
+    expect(t.shown()).toMatch(/^<b>CENAR STORE<\/b>\n/);
     expect(t.buttons()[0].text).toBe('🛒 Mua hàng');
     expect(t.shop.health().customEmoji).toBe(rejects ? 'REJECTED' : 'OWNER_NEEDS_PREMIUM');
   });
@@ -511,7 +514,7 @@ describe('animated emoji and media', () => {
 });
 
 describe('Telegram message limits', () => {
-  const ui = { e: () => '🛒', button: (icon, text, action, style) => ({ text, ...action, style }) };
+  const ui = { e: () => '🛒', name: () => '🍀'.repeat(10), button: (icon, text, action, style) => ({ text, ...action, style }) };
   it('keeps every screen inside caption and button limits with the longest copy', () => {
     const long = 'Rất dài & <đặc biệt> '.repeat(60);
     const offer = { ref: 'a'.repeat(12), name: long, unitPriceVnd: 99999999, stock: 999, category: 'AI', termLabel: long, warrantyLabel: long, accountForm: long, comparisonDisclosure: long };

@@ -7,6 +7,9 @@ export const EMOJI = Object.freeze(JSON.parse(fs.readFileSync(path.join(DIR, 'em
 const SLOTS = Object.keys(EMOJI);
 const bare = value => String(value || '').replace(/\uFE0F/g, '');
 const RETRY_MS = 10 * 60_000;
+const SHOP_NAME = 'CENAR STORE';
+// name_1 to name_10, skipping the space.
+const NAME_SLOTS = [...SHOP_NAME].map((char, i, all) => (char === ' ' ? null : `name_${all.slice(0, i + 1).filter(c => c !== ' ').length}`));
 
 export const mediaFile = name => fs.readFileSync(path.join(DIR, name));
 
@@ -58,9 +61,14 @@ export function createEmojiPack({ call, ownerId, now = Date.now, log = console, 
 export function createUi(pack, animated) {
   const customId = slot => (animated ? pack?.id(slot) : undefined);
   const plain = slot => EMOJI[slot]?.emoji ?? '';
+  const letters = [...SHOP_NAME].map((char, i) => (char === ' ' ? ' ' : customId(NAME_SLOTS[i])));
   return {
     animated: Boolean(animated && pack?.id('cart')),
     e: slot => (customId(slot) ? `<tg-emoji emoji-id="${customId(slot)}">${plain(slot)}</tg-emoji>` : plain(slot)),
+    /** The shop name in its own moving letters, or bold text unless every letter is available. */
+    name: () => (letters.every(Boolean)
+      ? letters.map((id, i) => (id === ' ' ? ' ' : `<tg-emoji emoji-id="${id}">${plain(NAME_SLOTS[i])}</tg-emoji>`)).join('')
+      : `<b>${SHOP_NAME}</b>`),
     button(slot, text, action, style) {
       const id = slot && customId(slot);
       return { text: id || !slot ? text : `${plain(slot)} ${text}`, ...action,

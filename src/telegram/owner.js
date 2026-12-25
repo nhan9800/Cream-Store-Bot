@@ -1,5 +1,5 @@
 import { telegramIdFrom } from '../utils/telegramCustomer.js';
-import { clip, esc, lines, money, raw, when } from './views.js';
+import { box, clip, esc, lines, money, raw, when } from './views.js';
 
 const go = data => ({ callback_data: data });
 const DRAFT_MS = 30 * 60_000;
@@ -28,14 +28,14 @@ export function handOverView(ui, order) {
     : order.status === 'PROCESSING' ? (order.hasGoods ? 'sending' : 'waiting') : 'closed';
   const head = { waiting: `${ui.e('gift')} <b>Đơn đã trả tiền, chờ bạn giao</b>`, sending: `${ui.e('rocket')} <b>Đang gửi cho khách</b>`,
     done: `${ui.e('check')} <b>Đơn đã giao xong</b>`, closed: `${ui.e('cross')} <b>Đơn đã đóng, không cần giao</b>` }[state];
-  return { text: lines(head, '',
-    `${ui.e('receipt')} <code>${esc(order.code)}</code>`,
-    `${ui.e('package')} <b>${clip(order.productName, 160)}</b> × ${order.quantity}`,
-    `${ui.e('price')} ${money(order.totalAmount)}${order.paidAt ? ` · trả lúc ${when(order.paidAt)}` : ''}`,
-    order.termLabel && `${ui.e('clock')} ${clip(order.termLabel, 80)}`,
-    order.warrantyLabel && `${ui.e('shield')} ${clip(order.warrantyLabel, 170)}`,
-    `${ui.e('support')} Khách: ${buyer(order)}`,
-    state === 'waiting' && '\nTrả lời tin này bằng nội dung hàng (chữ, ảnh hoặc file). Bot cho bạn xem lại trước khi gửi.'),
+  return { text: lines(head,
+    box(`${ui.e('receipt')} <code>${esc(order.code)}</code>`,
+      `${ui.e('package')} <b>${clip(order.productName, 160)}</b> × ${order.quantity}`,
+      `${ui.e('price')} ${money(order.totalAmount)}${order.paidAt ? ` · trả lúc ${when(order.paidAt)}` : ''}`,
+      order.termLabel && `${ui.e('clock')} ${clip(order.termLabel, 80)}`,
+      order.warrantyLabel && `${ui.e('shield')} ${clip(order.warrantyLabel, 170)}`,
+      `${ui.e('support')} Khách: ${buyer(order)}`),
+    state === 'waiting' && 'Trả lời tin này bằng nội dung hàng (chữ, ảnh hoặc file). Bot cho bạn xem lại trước khi gửi.'),
   keyboard: [...(state === 'waiting' ? [[ui.button('gift', 'Giao hàng', go(`dgive:${order.code}`), 'success'),
     ui.button('check', 'Đã giao riêng', go(`dask:${order.code}`))]] : []), ...contactRow(ui, order)] };
 }
@@ -47,10 +47,10 @@ const confirmDirectView = (ui, order) => ({ text: lines(`${ui.e('alert')} <b>B�
   `${ui.e('receipt')} <code>${esc(order.code)}</code>`, `${ui.e('package')} ${clip(order.productName, 160)} × ${order.quantity}`, `${ui.e('support')} Khách: ${buyer(order)}`, '',
   'Đơn sẽ hoàn thành và khách nhận thông báo đã giao. Bước này không hoàn tác được.'),
 keyboard: [[ui.button('check', 'Đúng, đã giao', go(`ddone:${order.code}`), 'success'), ui.button('back', 'Chưa', go(`dopen:${order.code}`))]] });
-function previewView(ui, order, draft) {
+export function previewView(ui, order, draft) {
   const text = draft.text ?? '';
-  return { text: lines(`${ui.e('search')} <b>Xem lại trước khi gửi</b>`, '',
-    `${ui.e('receipt')} <code>${esc(order.code)}</code>`, `${ui.e('package')} ${clip(order.productName, 160)} × ${order.quantity}`, `${ui.e('support')} Khách: ${buyer(order)}`, '',
+  return { text: lines(`${ui.e('search')} <b>Xem lại trước khi gửi</b>`,
+    box(`${ui.e('receipt')} <code>${esc(order.code)}</code>`, `${ui.e('package')} ${clip(order.productName, 160)} × ${order.quantity}`, `${ui.e('support')} Khách: ${buyer(order)}`),
     draft.text ? `<tg-spoiler>${raw(text.slice(0, PREVIEW_CHARS))}</tg-spoiler>` : 'Bot sẽ chuyển nguyên ảnh hoặc file bạn vừa gửi.',
     text.length > PREVIEW_CHARS && `\n<i>Đang xem ${PREVIEW_CHARS} trong ${text.length} ký tự. Khách vẫn nhận đủ.</i>`, '',
     'Cần sửa thì trả lời tin này bằng nội dung mới.'),
