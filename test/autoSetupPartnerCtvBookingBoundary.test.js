@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   getCtvSettings: vi.fn(() => ({ category_id: null })),
   upsertCtvSettings: vi.fn(),
   upsertPartnerSettings: vi.fn(),
-  ensureCtvRecruitmentCampaign: vi.fn(),
   publishCtvRecruitmentPanel: vi.fn().mockResolvedValue(undefined),
   publishCtvPricePanel: vi.fn().mockResolvedValue(undefined),
 }));
@@ -18,7 +17,6 @@ vi.mock('../src/services/partnerService.js', () => ({ getPartnerSettings: vi.fn(
 vi.mock('../src/services/ctvService.js', () => ({
   getCtvSettings: mocks.getCtvSettings,
   upsertCtvSettings: mocks.upsertCtvSettings,
-  ensureCtvRecruitmentCampaign: mocks.ensureCtvRecruitmentCampaign,
 }));
 vi.mock('../src/services/ctvRecruitmentPanelService.js', () => ({ publishCtvRecruitmentPanel: mocks.publishCtvRecruitmentPanel }));
 vi.mock('../src/services/ctvPriceService.js', () => ({ publishCtvPricePanel: mocks.publishCtvPricePanel }));
@@ -79,7 +77,7 @@ describe('Partner and CTV startup for Cenar Booking', () => {
     expect(mocks.upsertPartnerSettings).toHaveBeenCalledWith(expect.objectContaining({ guild_id: guild.id }));
     expect(existingAffiliate.edit).not.toHaveBeenCalled();
     expect(existingAffiliate.delete).not.toHaveBeenCalled();
-    for (const action of [mocks.getCtvSettings, mocks.upsertCtvSettings, mocks.ensureCtvRecruitmentCampaign,
+    for (const action of [mocks.getCtvSettings, mocks.upsertCtvSettings,
       mocks.publishCtvRecruitmentPanel, mocks.publishCtvPricePanel]) expect(action).not.toHaveBeenCalled();
   });
 
@@ -93,7 +91,6 @@ describe('Partner and CTV startup for Cenar Booking', () => {
     expect(createdNames(guild)).toEqual(keys.map((key) => STORE_ONE_CHANNEL_NAMES[key]));
     expect(mocks.upsertPartnerSettings).toHaveBeenCalledWith(expect.objectContaining({ guild_id: guild.id }));
     expect(mocks.upsertCtvSettings).toHaveBeenCalledWith(expect.objectContaining({ guild_id: guild.id }));
-    expect(mocks.ensureCtvRecruitmentCampaign).toHaveBeenCalledWith(guild.id, 3);
     expect(mocks.publishCtvRecruitmentPanel).toHaveBeenCalledWith(guild);
     expect(mocks.publishCtvPricePanel).toHaveBeenCalledWith(guild);
   });

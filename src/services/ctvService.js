@@ -1,8 +1,6 @@
 import { db, nowIso } from '../database/db.js';
 import { decrypt, encrypt, isEncrypted } from '../utils/crypto.js';
 
-export const CTV_RECRUITMENT_DEFAULT_OPENINGS = 3;
-
 function recruitmentSnapshot(settings) {
   const active = Boolean(settings?.recruitment_campaign_started_at);
   const capacity = Math.max(0, Number(settings?.recruitment_capacity || 0));
@@ -14,6 +12,8 @@ function recruitmentSnapshot(settings) {
     filled,
     remaining,
     isFull: active && remaining === 0,
+    // Closed by the shop: a round with no places. Applications already sent can still be approved.
+    isClosed: active && capacity === 0,
     startedAt: settings?.recruitment_campaign_started_at || null,
   };
 }
@@ -96,7 +96,8 @@ export function getCtvRecruitmentSnapshot(guildId) {
   return recruitmentSnapshot(getCtvSettings(guildId));
 }
 
-export function startCtvRecruitmentCampaign(guildId, capacity = CTV_RECRUITMENT_DEFAULT_OPENINGS) {
+/** Recruiting with a limit: the form locks once this many people are approved. */
+export function startCtvRecruitmentCampaign(guildId, capacity) {
   const normalizedCapacity = Math.max(1, Math.min(50, Math.trunc(Number(capacity) || 0)));
   const startedAt = nowIso();
   getCtvSettings(guildId);
@@ -110,9 +111,30 @@ export function startCtvRecruitmentCampaign(guildId, capacity = CTV_RECRUITMENT_
   return getCtvRecruitmentSnapshot(guildId);
 }
 
-export function ensureCtvRecruitmentCampaign(guildId, capacity = CTV_RECRUITMENT_DEFAULT_OPENINGS) {
-  const current = getCtvRecruitmentSnapshot(guildId);
-  return current.active ? current : startCtvRecruitmentCampaign(guildId, capacity);
+/** Recruiting without a limit: no round is counted, so the form never locks. */
+export function openCtvRecruitment(guildId) {
+  getCtvSettings(guildId);
+  db.prepare(`
+    UPDATE ctv_settings
+    SET recruitment_capacity = 0, recruitment_filled = 0,
+        recruitment_campaign_started_at = NULL, recruitment_full_notice_message_id = NULL,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE guild_id = ?
+  `).run(guildId);
+  return getCtvRecruitmentSnapshot(guildId);
+}
+
+/** Stops new applications until the shop opens again. */
+export function closeCtvRecruitment(guildId) {
+  getCtvSettings(guildId);
+  db.prepare(`
+    UPDATE ctv_settings
+    SET recruitment_capacity = 0, recruitment_filled = 0,
+        recruitment_campaign_started_at = ?, recruitment_full_notice_message_id = NULL,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE guild_id = ?
+  `).run(nowIso(), guildId);
+  return getCtvRecruitmentSnapshot(guildId);
 }
 
 export function setCtvRecruitmentMessage(guildId, messageId) {
@@ -229,7 +251,7 @@ export function approveCtvApplication(guildId, applicationId, reviewerId) {
         alreadyCtv: true,
       };
     }
-    if (before.isFull) {
+    if (before.isFull && !before.isClosed) {
       return { approved: false, reason: 'FULL', application, snapshot: before };
     }
 
@@ -283,19 +305,18 @@ export function memberHasCtvRole(member, roleId) {
 }
 
 export function isCustomerCtv(guildId, customerId, member = null) {
-  const row = db.prepare('SELECT is_ctv FROM customer_profiles WHERE guild_id = ? AND customer_id = ?').get(guildId, customerId);
-  if (row?.is_ctv === 1) return true;
-
-  const settings = getCtvSettings(guildId);
+  const stored = db.prepare('SELECT is_ctv FROM customer_profiles WHERE guild_id = ? AND customer_id = ?').get(guildId, customerId)?.is_ctv === 1;
+  const roleId = getCtvSettings(guildId)?.ctv_role_id;
   const cachedMember = member
     || global.discordClient?.guilds?.cache?.get(String(guildId))?.members?.cache?.get(String(customerId))
     || null;
-  if (!memberHasCtvRole(cachedMember, settings?.ctv_role_id)) return false;
+  if (!roleId || !cachedMember) return stored;
 
-  // Role Discord cũng là nguồn dữ liệu hợp lệ. Trường hợp role được cấp thủ
-  // công vẫn phải nhận giá CTV và xuất hiện trong log đơn hàng.
-  setCustomerCtvStatus(guildId, customerId, true);
-  return true;
+  // The Discord role decides whenever Discord can show it: a role given by hand
+  // counts at once, and taking it away ends the CTV price and new commission.
+  const hasRole = memberHasCtvRole(cachedMember, roleId);
+  if (hasRole !== stored) setCustomerCtvStatus(guildId, customerId, hasRole);
+  return hasRole;
 }
 
 export async function resolveCustomerCtvStatus(guildId, customerId, client = global.discordClient) {
@@ -332,6 +353,9 @@ export async function hasLiveCtvRole(guildId, customerId, client = global.discor
   if (!stored()) setCustomerCtvStatus(guildId, String(customerId), true);
   return true;
 }
+
+/** Everyone the bot counts as a collaborator, including people who left the server. */
+export const listCtvIds = guildId => db.prepare('SELECT customer_id AS id FROM customer_profiles WHERE guild_id=? AND is_ctv=1').all(guildId).map(row => String(row.id));
 
 export function setCustomerCtvStatus(guildId, customerId, isCtv) {
   const timestamp = nowIso();

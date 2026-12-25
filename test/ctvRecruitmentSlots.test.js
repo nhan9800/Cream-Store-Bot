@@ -6,6 +6,7 @@ import {
   addCtvApplication,
   approveCtvApplication,
   getCtvRecruitmentSnapshot,
+  openCtvRecruitment,
   rejectCtvApplication,
   startCtvRecruitmentCampaign,
 } from '../src/services/ctvService.js';
@@ -113,11 +114,38 @@ describe('CTV recruitment slots', () => {
     expect(openText).toContain('CÒN 02/03 VỊ TRÍ');
     expect(openText).toContain('QUYỀN LỢI CTV');
     expect(openText).toContain('mở nhiều ticket');
+    expect(openText).toContain('5% số tiền khách trả');
+    expect(openPayload.components[2].toJSON().components[1]).toMatchObject({ style: ButtonStyle.Link, url: 'https://cenarstore.xyz/ctv' });
+    expect(fullPayload.components[2].toJSON().components).toHaveLength(1);
     expect(fullText).toContain('ĐÃ TUYỂN ĐỦ');
     expect(fullButton.disabled).toBe(true);
     expect(fullButton.style).toBe(ButtonStyle.Secondary);
     expect(openText).not.toMatch(DEFAULT_EMOJI);
     expect(openText).toMatch(/<a?:cenar_[a-zA-Z0-9_]+:\d+>/);
+  });
+
+  it('opens without a limit after a full round, and approvals never lock the form', () => {
+    expect(getCtvRecruitmentSnapshot(GUILD_ID).isFull).toBe(true);
+    expect(openCtvRecruitment(GUILD_ID)).toMatchObject({ active: false, isFull: false, remaining: null });
+    for (let i = 0; i < 60; i += 1) {
+      const submission = addCtvApplication(GUILD_ID, `open_${i}`, 'Discord', 'A complete and serious sales plan.');
+      expect(approveCtvApplication(GUILD_ID, submission.application.id, 'admin_1')).toMatchObject({ approved: true, becameFull: false });
+    }
+    expect(getCtvRecruitmentSnapshot(GUILD_ID).isFull).toBe(false);
+
+    const payload = buildCtvRecruitmentPayload(GUILD_ID), text = allDisplayText(payload);
+    const button = payload.components[2].toJSON().components[0];
+    expect(text).toContain('KHÔNG GIỚI HẠN SỐ LƯỢNG');
+    expect(text).not.toMatch(/00\/00|slot|trừ|TUYỂN THÊM/);
+    expect(button).toMatchObject({ label: 'Ứng tuyển CTV', style: ButtonStyle.Success, disabled: false });
+    expect(text.length).toBeLessThan(4000);
+  });
+
+  it('shows the commission terms the shop has set', () => {
+    db.prepare('INSERT OR REPLACE INTO ctv_commission_settings(guild_id,rate_bp,hold_days,link_days,min_payout,updated_at) VALUES(?,750,3,45,50000,?)').run(GUILD_ID, new Date().toISOString());
+    const text = allDisplayText(buildCtvRecruitmentPayload(GUILD_ID));
+    db.prepare('DELETE FROM ctv_commission_settings WHERE guild_id=?').run(GUILD_ID);
+    for (const term of ['7,5%', '45 ngày', 'hoàn thành 3 ngày', '50.000đ']) expect(text).toContain(term);
   });
 
   it('mentions only the large Store 1 community role', () => {

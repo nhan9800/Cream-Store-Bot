@@ -10,6 +10,7 @@ import {
   insertStaffLogRaw,
 } from '../services/v11DbHelpers.js';
 import { saveOrderLogMessage } from '../services/orderService.js';
+import { attachReferral } from '../services/commissionService.js';
 
 export const data = new SlashCommandBuilder()
   .setName('renew')
@@ -67,6 +68,7 @@ export async function execute(interaction) {
     orderLogChannelId: guildConfig?.order_log_channel_id ?? null,
     createdById: interaction.user.id,
   });
+  attachReferral(newOrder, { productId: oldOrder.product_id });
 
   try {
     const orderLogChannel = guildConfig?.order_log_channel_id

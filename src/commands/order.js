@@ -15,7 +15,7 @@ import { buildOrderLogContent, parseMoneyInput } from '../utils/formatters.js';
 import { config } from '../config.js';
 import { getCenarHub } from '../services/cenarHub.js';
 import { findCatalogProductForOrder } from '../services/productCatalogService.js';
-import { attachReferral } from '../services/commissionService.js';
+import { attachReferral, REFERRAL_REFUSED } from '../services/commissionService.js';
 
 export const data = new SlashCommandBuilder()
   .setName('order')
@@ -124,8 +124,7 @@ export async function execute(interaction) {
     const ctvCode = interaction.options.getString('ma_ctv');
     const referral = attachReferral(order, { code: ctvCode, source: 'STAFF' });
     if (ctvCode && !referral.ok) {
-      warnings.push(({ UNKNOWN_CODE: 'mã CTV không đúng', SELF: 'khách không dùng được mã của chính mình', BUYER_CTV: 'khách đã là CTV nên không tính hoa hồng',
-        RATE_OFF: 'gói này không có hoa hồng', NOT_FIRST_ORDER: 'mã này chỉ thưởng cho đơn đầu tiên từ 100.000đ', NOT_ELIGIBLE: 'đơn 0đ không tính hoa hồng' })[referral.reason] ?? 'chưa ghi được mã CTV');
+      warnings.push(`${REFERRAL_REFUSED[referral.reason] ?? 'chưa ghi được mã CTV'}${referral.reason === 'UNKNOWN_CODE' ? ', nhập lại bằng \`/sua-don ma_ctv\`' : ''}`);
     }
 
     let queue = null;

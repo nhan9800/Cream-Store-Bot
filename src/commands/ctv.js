@@ -49,6 +49,6 @@ export async function execute(interaction) {
       page.available < 0 && `**Trừ vào kỳ sau:** ${vnd(-page.available)}, vì có đơn được hoàn tiền sau khi shop đã trả hoa hồng.`].filter(Boolean).join('\n'),
     page.orders.length ? page.orders.slice(0, 5).map(row => `\`${row.orderCode}\` ${row.productName.slice(0, 60)}\n${STATE[row.state](row)}`).join('\n') : 'Chưa có đơn nào từ mã của bạn.',
     page.payouts.length ? `**Lịch sử rút tiền**\n${page.payouts.slice(0, 3).map(row => `${day(row.requestedAt)} · ${vnd(row.amount)} · ${PAYOUT[row.status]}${row.reason ? `: ${row.reason}` : ''}`).join('\n')}` : null,
-    `-# Hoa hồng ${page.percent.toLocaleString('vi-VN')}% số tiền khách trả, một số gói có mức riêng. Rút được sau ${page.holdDays} ngày kể từ khi đơn hoàn thành, tối thiểu ${vnd(page.minPayout)}. Khách bấm link được giữ ${page.linkDays} ngày. Đơn CTV tự mua hoặc đơn mua giá CTV không tính hoa hồng.`,
+    `-# Hoa hồng ${page.percent.toLocaleString('vi-VN')}% số tiền khách trả, một số gói có mức riêng. Rút được sau ${page.holdDays} ngày kể từ khi đơn hoàn thành, tối thiểu ${vnd(page.minPayout)}. Khách bấm link được giữ ${page.linkDays} ngày. Đơn CTV tự mua, đơn mua giá CTV, đơn AutoBuy và đơn booking không tính hoa hồng.`,
   ], wallet ? [new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Rút tiền, xem tất cả đơn').setURL(wallet)] : []));
 }
