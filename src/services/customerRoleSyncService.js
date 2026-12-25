@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { db, nowIso } from '../database/db.js';
 import { config } from '../config.js';
 import { BUYER_TIERS } from '../config/membershipProgram.js';
+import { isTelegramCustomer } from '../utils/telegramCustomer.js';
 
 const inFlight = new Map();
 // Bootstrap performs one larger reconciliation while the scheduler starts its
 // own minute loop. Keep one run per guild so those paths cannot overlap and
 // issue duplicate member/role requests during startup or a manual retry.
 const pendingRuns = new Map();
-const snowflake = (value) => /^\d{15,22}$/.test(String(value || ''));
+const snowflake = (value) => /^\d{15,22}$/.test(String(value || '')) && !isTelegramCustomer(value);
 const RECONCILE_AFTER_MS = 24 * 60 * 60_000;
 let lastBackfill = null;
 let lastRun = null;

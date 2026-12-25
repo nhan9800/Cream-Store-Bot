@@ -1,0 +1,65 @@
+import { telegramCustomerSql, telegramIdFrom } from '../utils/telegramCustomer.js';
+
+const ORDER_STATES = `o.status AS status,o.payment_status AS paymentStatus,i.status AS deliveryStatus,i.last_error AS errorCode,
+  i.encrypted_payload IS NOT NULL AS hasGoods,o.customer_id AS customerId,o.ticket_id AS ticketId`;
+
+/** Telegram presentation state only. Orders, payments and goods stay in the shared tables. */
+export function createTelegramStore(db, { now = Date.now } = {}) {
+  const stamp = (ms = now()) => new Date(ms).toISOString();
+  db.exec(`CREATE TABLE IF NOT EXISTS telegram_shop_users (
+      telegram_id TEXT PRIMARY KEY, first_name TEXT, username TEXT, screen_message_id INTEGER, screen_media TEXT,
+      created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_media (
+      name TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, file_id TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_orders (
+      order_code TEXT PRIMARY KEY, message_id INTEGER, shown_state TEXT, goods_message_id INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, finished INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);`);
+  const track = code => db.prepare('INSERT INTO telegram_shop_orders(order_code,updated_at) VALUES(?,?) ON CONFLICT(order_code) DO NOTHING').run(code, stamp());
+  return {
+    touchUser(user) {
+      db.prepare(`INSERT INTO telegram_shop_users(telegram_id,first_name,username,created_at,last_seen_at) VALUES(?,?,?,?,?)
+        ON CONFLICT(telegram_id) DO UPDATE SET first_name=excluded.first_name,username=excluded.username,last_seen_at=excluded.last_seen_at`)
+        .run(String(user.id), String(user.first_name || '').slice(0, 64), user.username ? String(user.username).slice(0, 64) : null, stamp(), stamp());
+    },
+    screen: id => db.prepare('SELECT screen_message_id AS messageId,screen_media AS media FROM telegram_shop_users WHERE telegram_id=?').get(String(id)),
+    saveScreen: (id, messageId, media) => db.prepare('UPDATE telegram_shop_users SET screen_message_id=?,screen_media=? WHERE telegram_id=?').run(messageId, media, String(id)),
+    media: (name, fingerprint) => db.prepare('SELECT file_id FROM telegram_shop_media WHERE name=? AND fingerprint=?').get(name, fingerprint)?.file_id,
+    saveMedia: (name, fingerprint, fileId) => db.prepare(`INSERT INTO telegram_shop_media VALUES(?,?,?)
+      ON CONFLICT(name) DO UPDATE SET fingerprint=excluded.fingerprint,file_id=excluded.file_id`).run(name, fingerprint, fileId),
+    forgetMedia: name => db.prepare('DELETE FROM telegram_shop_media WHERE name=?').run(name),
+    openUnpaid: customerId => db.prepare(`SELECT o.order_code AS code FROM orders o JOIN supplier_autobuy_intents i ON i.order_code=o.order_code
+      WHERE o.customer_id=? AND o.status='PENDING_PAYMENT' ORDER BY o.id DESC`).all(customerId).map(row => row.code),
+    order: code => db.prepare('SELECT * FROM telegram_shop_orders WHERE order_code=?').get(code),
+    saveOrderCard(code, messageId, state) {
+      track(code);
+      db.prepare('UPDATE telegram_shop_orders SET message_id=?,shown_state=?,updated_at=? WHERE order_code=?').run(messageId, state, stamp(), code);
+    },
+    /** Covers orders created just before a restart, before their card was saved. */
+    activeOrders(limit = 50) {
+      return db.prepare(`SELECT o.order_code AS code,${ORDER_STATES},t.message_id AS messageId,t.shown_state AS shownState,
+          t.goods_message_id AS goodsMessageId,COALESCE(t.attempts,0) AS attempts
+        FROM orders o JOIN supplier_autobuy_intents i ON i.order_code=o.order_code LEFT JOIN telegram_shop_orders t ON t.order_code=o.order_code
+        WHERE ${telegramCustomerSql('o.customer_id')} AND o.fulfillment_mode='SUPPLIER' AND COALESCE(t.finished,0)=0
+          AND (t.retry_at IS NULL OR t.retry_at<=?) ORDER BY o.id LIMIT ?`).all(stamp(), limit)
+        .map(row => ({ ...row, telegramId: telegramIdFrom(row.customerId) }));
+    },
+    saveGoodsMessage(code, messageId) {
+      track(code);
+      db.prepare('UPDATE telegram_shop_orders SET goods_message_id=?,attempts=0,retry_at=NULL,last_error=NULL,updated_at=? WHERE order_code=?').run(messageId, stamp(), code);
+    },
+    retryLater(code, error, minutes) {
+      track(code);
+      db.prepare('UPDATE telegram_shop_orders SET attempts=attempts+1,last_error=?,retry_at=?,updated_at=? WHERE order_code=?')
+        .run(String(error).slice(0, 60), stamp(now() + minutes * 60_000), stamp(), code);
+    },
+    /** The buyer is back (for example after unblocking the bot): deliver now. */
+    retryNow: customerId => db.prepare(`UPDATE telegram_shop_orders SET retry_at=NULL WHERE finished=0
+      AND order_code IN (SELECT order_code FROM orders WHERE customer_id=?)`).run(customerId),
+    finish(code) {
+      track(code);
+      db.prepare('UPDATE telegram_shop_orders SET finished=1,retry_at=NULL,updated_at=? WHERE order_code=?').run(stamp(), code);
+    },
+    health: () => db.prepare(`SELECT COUNT(*) AS tracked,COALESCE(SUM(finished=0),0) AS active,
+      COALESCE(SUM(finished=0 AND last_error IS NOT NULL),0) AS retrying FROM telegram_shop_orders`).get(),
+  };
+}

@@ -1,0 +1,154 @@
+{
+  "logo": {
+    "emoji": "💚",
+    "keywords": "cenar"
+  },
+  "spark": {
+    "emoji": "✨",
+    "keywords": "spark"
+  },
+  "cart": {
+    "emoji": "🛒",
+    "keywords": "cart shop"
+  },
+  "package": {
+    "emoji": "📦",
+    "keywords": "package"
+  },
+  "search": {
+    "emoji": "🔎",
+    "keywords": "search"
+  },
+  "receipt": {
+    "emoji": "🧾",
+    "keywords": "orders"
+  },
+  "shield": {
+    "emoji": "🛡",
+    "keywords": "warranty"
+  },
+  "support": {
+    "emoji": "💬",
+    "keywords": "support"
+  },
+  "home": {
+    "emoji": "🏠",
+    "keywords": "home"
+  },
+  "back": {
+    "emoji": "⬅️",
+    "keywords": "back"
+  },
+  "next": {
+    "emoji": "➡️",
+    "keywords": "next"
+  },
+  "clock": {
+    "emoji": "⏰",
+    "keywords": "time"
+  },
+  "price": {
+    "emoji": "🏷",
+    "keywords": "price"
+  },
+  "qr": {
+    "emoji": "📱",
+    "keywords": "qr"
+  },
+  "card": {
+    "emoji": "💳",
+    "keywords": "pay"
+  },
+  "check": {
+    "emoji": "✅",
+    "keywords": "done"
+  },
+  "cross": {
+    "emoji": "❌",
+    "keywords": "cancel"
+  },
+  "loading": {
+    "emoji": "⏳",
+    "keywords": "loading"
+  },
+  "gift": {
+    "emoji": "🎁",
+    "keywords": "gift"
+  },
+  "key": {
+    "emoji": "🔑",
+    "keywords": "key"
+  },
+  "info": {
+    "emoji": "💡",
+    "keywords": "info"
+  },
+  "alert": {
+    "emoji": "⚠️",
+    "keywords": "warning"
+  },
+  "rocket": {
+    "emoji": "🚀",
+    "keywords": "fast"
+  },
+  "star": {
+    "emoji": "⭐️",
+    "keywords": "star"
+  },
+  "globe": {
+    "emoji": "🌐",
+    "keywords": "website"
+  },
+  "refresh": {
+    "emoji": "🔄",
+    "keywords": "refresh"
+  },
+  "tools": {
+    "emoji": "🧰",
+    "keywords": "tools"
+  },
+  "book": {
+    "emoji": "📚",
+    "keywords": "learning"
+  },
+  "brain": {
+    "emoji": "🤖",
+    "keywords": "ai"
+  },
+  "vpn": {
+    "emoji": "🔐",
+    "keywords": "vpn"
+  },
+  "chatgpt": {
+    "emoji": "🟢",
+    "keywords": "chatgpt"
+  },
+  "claude": {
+    "emoji": "🟠",
+    "keywords": "claude"
+  },
+  "gemini": {
+    "emoji": "🔷",
+    "keywords": "gemini"
+  },
+  "capcut": {
+    "emoji": "🎬",
+    "keywords": "capcut"
+  },
+  "adobe": {
+    "emoji": "🎨",
+    "keywords": "adobe"
+  },
+  "grok": {
+    "emoji": "⚫️",
+    "keywords": "grok"
+  },
+  "perplexity": {
+    "emoji": "🔮",
+    "keywords": "perplexity"
+  },
+  "discord": {
+    "emoji": "👾",
+    "keywords": "discord"
+  }
+}

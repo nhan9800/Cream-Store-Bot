@@ -10,6 +10,8 @@
  * ╚══════════════════════════════════════════════════════╝
  */
 
+import { isTelegramCustomer, isTelegramTicketChannel, telegramIdFrom } from './telegramCustomer.js';
+
 // ─── Time tags ──────────────────────────────────────────────
 export const T = {
     /** Relative — "2 phút trước" / "trong 1 giờ" */
@@ -50,9 +52,9 @@ export const fmt = {
     /** Link — `[label](url)` */
     link: (label, url) => `[${label}](${url})`,
     /** Mention user */
-    user: (id) => `<@${id}>`,
+    user: (id) => isTelegramCustomer(id) ? `Khách Telegram \`${telegramIdFrom(id)}\`` : `<@${id}>`,
     /** Mention channel */
-    channel: (id) => `<#${id}>`,
+    channel: (id) => isTelegramTicketChannel(id) ? 'Chat Telegram' : `<#${id}>`,
     /** Mention role */
     role: (id) => `<@&${id}>`,
 };

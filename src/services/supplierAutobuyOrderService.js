@@ -7,6 +7,7 @@ import { createCdkVietnamClient, CdkVietnamError } from './cdkVietnamClient.js';
 import { isSupplierProvider, SUPPLIER_PROVIDERS, supplierProviderForProductKey } from '../utils/supplierProvider.js';
 import { createSupplierDeliveryService, sendSupplierDeliveryDm } from './supplierAutobuyDeliveryService.js';
 import { isDiscordDirectMessagePaused } from './discordSafetyService.js';
+import { isTelegramCustomer, isTelegramTicketChannel, telegramCustomerSql } from '../utils/telegramCustomer.js';
 
 const LEASE_MS = 120000;
 const MAX_QUANTITY = 10;
@@ -203,11 +204,12 @@ export function createSupplierAutobuyOrderService({
       if (Date.parse(row.expires_at) <= now()) fail('QUOTE_EXPIRED');
       const ticket = db.prepare("SELECT * FROM tickets WHERE id=? AND guild_id=? AND customer_id=? AND channel_id=? AND status='OPEN'")
         .get(ticketId, guildId, customerId, ticketChannelId);
-      if (!ticket || !snowflake(ticketChannelId) || !snowflake(orderLogChannelId)) fail('TICKET_REQUIRED');
+      const telegram = isTelegramCustomer(customerId);
+      if (!ticket || !(telegram ? isTelegramTicketChannel(ticketChannelId) : snowflake(ticketChannelId)) || !snowflake(orderLogChannelId)) fail('TICKET_REQUIRED');
       const order = createOrder({ guildId, customerId, ticketId, ticketChannelId, orderLogChannelId,
         productId: null, productName: publicOrderProductName(saved.productName), serviceType: 'other', quantity: saved.quantity,
         totalAmount: saved.totalPriceVnd, durationMonths: saved.durationMonths ?? 0, durationDays: saved.durationDays ?? null,
-        note: `AutoBuy · ${saved.termText} · ${saved.warrantyText}`, createdById: customerId });
+        note: `${telegram ? 'AutoBuy Telegram' : 'AutoBuy'} · ${saved.termText} · ${saved.warrantyText}`, createdById: customerId });
       if (!orderCodeValid(order?.order_code)) fail('ORDER_CREATE_FAILED');
       db.prepare("UPDATE orders SET fulfillment_mode='SUPPLIER',product_id=NULL WHERE order_code=?").run(order.order_code);
       const requestId = `cenar-${id()}`;
@@ -304,6 +306,11 @@ export function createSupplierAutobuyOrderService({
   function acknowledgeSupplierDeliveryRetrieval({ guildId, customerId, orderCode, messageId, channelId, provider } = {}) {
     const { order, intent } = owned(guildId, customerId, orderCode, provider);
     if (!paid(order, intent)) fail('ORDER_NOT_DELIVERABLE');
+    if (isTelegramCustomer(customerId)) {
+      if (!/^[1-9]\d{0,18}$/.test(String(messageId ?? ''))) fail('DELIVERY_RECEIPT_MISSING');
+      // Telegram message IDs stay in the Telegram tables; these columns hold Discord IDs.
+      return completeDelivery(orderCode, { messageId: null, channelId: null }, 'TELEGRAM');
+    }
     if (!snowflake(messageId)) fail('DELIVERY_RECEIPT_MISSING');
     return completeDelivery(orderCode, { messageId, channelId: snowflake(channelId) ? channelId : null }, 'EPHEMERAL');
   }
@@ -371,8 +378,9 @@ export function createSupplierAutobuyOrderService({
     if (!paid(initialOrder, initial)) return { handled: true, delivered: false, status: 'AWAITING_PAYMENT_OR_REVIEW' };
     if (initial.status === 'DELIVERED') return { handled: true, delivered: true, completedNow: false, reused: true, updated: initialOrder };
     if (initial.encrypted_payload && ['PURCHASED', 'DELIVERY_PENDING', 'DELIVERING'].includes(initial.status)
-      && isDiscordDirectMessagePaused(client)) {
-      return { handled: true, delivered: false, status: initial.status, reason: 'DISCORD_DM_PAUSED' };
+      && (isTelegramCustomer(initial.customer_id) || isDiscordDirectMessagePaused(client))) {
+      return { handled: true, delivered: false, status: initial.status,
+        reason: isTelegramCustomer(initial.customer_id) ? 'TELEGRAM_DELIVERY' : 'DISCORD_DM_PAUSED' };
     }
     if (initialOrder.status === 'COMPLETED' && !initial.encrypted_payload) {
       // Staff may have fulfilled/completed outside this engine. A late payment
@@ -530,6 +538,9 @@ export function createSupplierAutobuyOrderService({
       }
       const intent = intentByCode(code); const order = orderByCode(code);
       if (!paid(order, intent)) return pending('BLOCKED', 'ORDER_NOT_DELIVERABLE');
+      // The Telegram shop collects goods that are ready and sends them itself.
+      // A Telegram buyer is never looked up or messaged on Discord.
+      if (isTelegramCustomer(intent.customer_id)) return pending('DELIVERY_PENDING', 'TELEGRAM_DELIVERY');
       if (isDiscordDirectMessagePaused(client)) return pending('DELIVERY_PENDING', 'DISCORD_DM_PAUSED');
       const items = decoded(intent);
       const identityFields = ['provider', 'guild_id', 'customer_id', 'quote_id', 'product_key', 'quantity', 'sale_amount',
@@ -601,7 +612,7 @@ export function createSupplierAutobuyOrderService({
       WHERE i.status IN (${placeholders}) AND i.retry_at<=? AND (i.lease_until IS NULL OR i.lease_until<=?)
       AND i.provider IN (${sources.map(() => '?').join(',')})
       AND o.guild_id=? AND o.fulfillment_mode='SUPPLIER' AND o.payment_status='PAID' AND o.status='PROCESSING'
-      AND (?=0 OR i.encrypted_payload IS NULL OR i.status NOT IN ('PURCHASED','DELIVERY_PENDING','DELIVERING'))
+      AND ((?=0 AND NOT ${telegramCustomerSql('i.customer_id')}) OR i.encrypted_payload IS NULL OR i.status NOT IN ('PURCHASED','DELIVERY_PENDING','DELIVERING'))
       ORDER BY i.retry_at,i.created_at LIMIT ?`).all(...RETRY_STATES, timestamp(), timestamp(), ...sources, STORE_ONE_GUILD_ID,
       Number(isDiscordDirectMessagePaused(client)), limit);
     health = Object.freeze({ ...health, enabled: active(), busy: true });
@@ -662,6 +673,7 @@ async function defaultService() {
         if (!guild) fail('COMPLETION_GUILD_UNAVAILABLE');
         const notifications = await import('./notificationService.js');
         await notifications.updateOrderLogMessage(guild, order);
+        if (isTelegramCustomer(order.customer_id)) return;
         await notifications.sendCompletedFlow({ guild, order, actorId: 'SYSTEM_SUPPLIER' });
       } });
     defaultServiceInstance.init(); return defaultServiceInstance;

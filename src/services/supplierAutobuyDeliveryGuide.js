@@ -11,20 +11,27 @@ const display = (value, limit) => escapeMarkdown(plain(value, limit)).slice(0, l
 const code = value => /^CN_\d{6,20}$/.test(value || '') ? value : 'Xem trên thẻ đơn';
 const custom = value => /^<a?:[A-Za-z0-9_]+:\d{17,20}>$/.test(value || '') ? value + ' ' : '';
 
-/** No current catalog lookup: guide describes the terms saved with this order. */
-export function supplierDeliveryGuideSections(delivery = {}, E = () => '') {
-  const icon = slot => custom(E(slot));
+/** Shared by Discord and Telegram so both shops give the same instructions. */
+export function supplierPreparationText(delivery = {}) {
   const name = plain(delivery.productName, 110);
   const form = plain(delivery.accountForm, 170);
   const isClaudeCdk = delivery.productKey === 'cdkvietnam:6'
     || /claude/i.test(name) && /cdk|ios/i.test(name + ' ' + form);
   const isCdk = /cdk/i.test(name + ' ' + form);
   const isAccount = !isCdk && /(?:cấp|tài khoản|account)/i.test(form);
-  const preparation = isClaudeCdk
+  return isClaudeCdk
     ? 'Kiểm tra KYC, tuổi tài khoản và Team/Organization theo điều khoản đã xác nhận trước khi nạp. Chưa rõ điều kiện thì hỏi shop trước.'
     : isCdk ? 'Kiểm tra đúng tài khoản nhận gói và hình thức iOS/Android/Pay Thẻ ghi trên đơn. Dùng hướng dẫn nguồn kèm mã nếu có; chưa rõ thì hỏi shop trước.'
       : isAccount ? 'Đăng nhập bằng thông tin nguồn bàn giao. Kiểm tra gói và điều kiện quản lý tài khoản trước khi thay đổi thông tin.'
         : 'Đối chiếu đúng sản phẩm, tài khoản nhận gói và điều kiện sử dụng. Đọc hướng dẫn nguồn kèm hàng nếu có trước khi thao tác.';
+}
+
+/** No current catalog lookup: guide describes the terms saved with this order. */
+export function supplierDeliveryGuideSections(delivery = {}, E = () => '') {
+  const icon = slot => custom(E(slot));
+  const name = plain(delivery.productName, 110);
+  const form = plain(delivery.accountForm, 170);
+  const preparation = supplierPreparationText(delivery);
   return {
     title: `${icon('icon_gift')}CENAR AUTOBUY · HÀNG CỦA BẠN`,
     summary: [
