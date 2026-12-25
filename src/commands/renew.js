@@ -1,5 +1,5 @@
 import { createEmojiResolver } from '../utils/emojiHelper.js';
-import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
+import { typedProductDays } from '../utils/aiProductFacts.js';
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { buildOrderLogContent, formatOrderDuration } from '../utils/formatters.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
@@ -46,7 +46,7 @@ export async function execute(interaction) {
   }
   const days = selectedDays ?? (selectedMonths === null
     // Orders of day packs made before 2026-12-26 were stored as one month.
-    ? oldOrder.duration_days ?? aiProductSubscriptionDuration({ ...oldOrder, name: oldOrder.product_name }).days : null);
+    ? oldOrder.duration_days ?? typedProductDays({ ...oldOrder, name: oldOrder.product_name }) : null);
   const months = days
     ? 0
     : (selectedMonths ?? (Number(oldOrder.duration_months) > 0 ? oldOrder.duration_months : 1));
