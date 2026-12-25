@@ -2,6 +2,11 @@ import { telegramCustomerSql, telegramIdFrom } from '../utils/telegramCustomer.j
 
 const ORDER_STATES = `o.status AS status,o.payment_status AS paymentStatus,i.status AS deliveryStatus,i.last_error AS errorCode,
   i.encrypted_payload IS NOT NULL AS hasGoods,o.customer_id AS customerId,o.ticket_id AS ticketId`;
+const TELEGRAM_ORDERS = `FROM orders o JOIN supplier_autobuy_intents i ON i.order_code=o.order_code LEFT JOIN telegram_shop_orders t ON t.order_code=o.order_code
+  WHERE ${telegramCustomerSql('o.customer_id')} AND o.fulfillment_mode='SUPPLIER'`;
+const HAND_OVER = `o.order_code AS code,${ORDER_STATES},i.product_name AS productName,o.quantity AS quantity,o.total_amount AS totalAmount,o.paid_at AS paidAt,
+  i.term_text AS termLabel,i.warranty_text AS warrantyLabel,t.owner_message_id AS ownerMessageId`;
+const WAITING = "o.status='PROCESSING' AND o.payment_status='PAID' AND i.status='PENDING' AND i.encrypted_payload IS NULL";
 
 /** Telegram presentation state only. Orders, payments and goods stay in the shared tables. */
 export function createTelegramStore(db, { now = Date.now } = {}) {
@@ -12,8 +17,10 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     CREATE TABLE IF NOT EXISTS telegram_shop_media (
       name TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, file_id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_orders (
-      order_code TEXT PRIMARY KEY, message_id INTEGER, shown_state TEXT, goods_message_id INTEGER,
-      attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, finished INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);`);
+      order_code TEXT PRIMARY KEY, message_id INTEGER, shown_state TEXT, goods_message_id INTEGER, owner_message_id INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, finished INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_channel (chat_id TEXT PRIMARY KEY, since TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_notices (order_code TEXT PRIMARY KEY, message_id INTEGER, created_at TEXT NOT NULL);`);
   const track = code => db.prepare('INSERT INTO telegram_shop_orders(order_code,updated_at) VALUES(?,?) ON CONFLICT(order_code) DO NOTHING').run(code, stamp());
   return {
     touchUser(user) {
@@ -37,15 +44,26 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     /**
      * Paid or closed orders whose card is not final. Unpaid ones are left out so
      * abandoned QR codes cannot crowd out a paid order; the supplier invoice
-     * reconciler already covers a missed payment webhook.
+     * reconciler already covers a missed payment webhook. Orders the buyer and
+     * the owner both know are waiting for a hand-over are left out as well.
      */
     activeOrders(limit = 50) {
       return db.prepare(`SELECT o.order_code AS code,${ORDER_STATES},t.message_id AS messageId,t.shown_state AS shownState,
-          t.goods_message_id AS goodsMessageId,COALESCE(t.attempts,0) AS attempts
-        FROM orders o JOIN supplier_autobuy_intents i ON i.order_code=o.order_code LEFT JOIN telegram_shop_orders t ON t.order_code=o.order_code
-        WHERE ${telegramCustomerSql('o.customer_id')} AND o.fulfillment_mode='SUPPLIER' AND o.status<>'PENDING_PAYMENT' AND COALESCE(t.finished,0)=0
+          t.goods_message_id AS goodsMessageId,t.owner_message_id AS ownerMessageId,COALESCE(t.attempts,0) AS attempts
+        ${TELEGRAM_ORDERS} AND o.status<>'PENDING_PAYMENT' AND COALESCE(t.finished,0)=0
+          AND NOT (COALESCE(t.shown_state,'')='working' AND t.owner_message_id IS NOT NULL AND ${WAITING})
           AND (t.retry_at IS NULL OR t.retry_at<=?) ORDER BY o.id LIMIT ?`).all(stamp(), limit)
         .map(row => ({ ...row, telegramId: telegramIdFrom(row.customerId) }));
+    },
+    handOver(code) {
+      const row = db.prepare(`SELECT ${HAND_OVER} ${TELEGRAM_ORDERS} AND o.order_code=?`).get(code);
+      return row && { ...row, ...db.prepare('SELECT first_name AS firstName,username FROM telegram_shop_users WHERE telegram_id=?').get(telegramIdFrom(row.customerId)) };
+    },
+    waitingHandOver: limit => db.prepare(`SELECT ${HAND_OVER} ${TELEGRAM_ORDERS} AND ${WAITING} ORDER BY o.paid_at,o.id LIMIT ?`).all(limit),
+    waitingCount: () => db.prepare(`SELECT COUNT(*) AS n ${TELEGRAM_ORDERS} AND ${WAITING}`).get().n,
+    saveOwnerMessage(code, messageId) {
+      track(code);
+      db.prepare('UPDATE telegram_shop_orders SET owner_message_id=?,updated_at=? WHERE order_code=?').run(messageId, stamp(), code);
     },
     saveGoodsMessage(code, messageId) {
       track(code);
@@ -63,6 +81,21 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
       track(code);
       db.prepare('UPDATE telegram_shop_orders SET finished=1,retry_at=NULL,updated_at=? WHERE order_code=?').run(stamp(), code);
     },
+    /** Orders paid before the channel was connected are never announced. */
+    channelSince(chatId) {
+      db.prepare('INSERT INTO telegram_shop_channel VALUES(?,?) ON CONFLICT(chat_id) DO NOTHING').run(chatId, stamp());
+      return db.prepare('SELECT since FROM telegram_shop_channel WHERE chat_id=?').get(chatId).since;
+    },
+    /** The next paid order from any storefront. `listed` names come from our catalogue; others were typed by staff. */
+    nextNotice: since => db.prepare(`SELECT o.order_code AS code,COALESCE(p.name,o.product_name) AS productName,o.quantity AS quantity,o.paid_at AS paidAt,
+        (p.id IS NOT NULL OR o.fulfillment_mode='SUPPLIER') AS listed,
+        CASE WHEN ${telegramCustomerSql('o.customer_id')} THEN 'telegram' WHEN k.support_source LIKE 'WEBSITE%' THEN 'web' ELSE 'discord' END AS source
+      FROM orders o LEFT JOIN tickets k ON k.id=o.ticket_id LEFT JOIN product_catalog p ON p.id=o.product_id
+      WHERE o.payment_status='PAID' AND o.total_amount>0 AND o.status IN ('PROCESSING','COMPLETED') AND o.paid_at>=?
+        AND NOT EXISTS (SELECT 1 FROM telegram_shop_notices n WHERE n.order_code=o.order_code) ORDER BY o.paid_at,o.id LIMIT 1`).get(since),
+    saveNotice: (code, messageId) => db.prepare(`INSERT INTO telegram_shop_notices VALUES(?,?,?)
+      ON CONFLICT(order_code) DO UPDATE SET message_id=excluded.message_id`).run(code, messageId, stamp()),
+    forgetNotice: code => db.prepare('DELETE FROM telegram_shop_notices WHERE order_code=?').run(code),
     health: () => db.prepare(`SELECT COUNT(*) AS tracked,COALESCE(SUM(finished=0),0) AS active,
       COALESCE(SUM(finished=0 AND last_error IS NOT NULL),0) AS retrying FROM telegram_shop_orders`).get(),
   };

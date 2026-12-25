@@ -205,6 +205,7 @@ const queueLabels = new Map([
   ['WAITING_SUPPLIER_FUNDS', 'Chờ nạp nguồn'], ['WAITING_STOCK', 'Chờ hàng'],
   ['REVIEW', 'Cần kiểm tra'], ['BLOCKED', 'Cần kiểm tra'], ['UNKNOWN', 'Cần đối soát'],
   ['RECONCILING', 'Đang đối soát'], ['DELIVERY_PENDING', 'Chờ nhận riêng'], ['DELIVERING', 'Đang giao'],
+  ['TELEGRAM_MANUAL', 'Telegram, chờ bạn giao'],
 ]);
 
 export function buildSupplierOperationsView({ report, customerId }) {

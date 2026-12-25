@@ -168,7 +168,9 @@ export function createSupplierAutobuyOrderService({
     if (!intent.encrypted_payload?.startsWith('enc:v1:')) fail('DELIVERY_UNAVAILABLE');
     let value;
     try { value = JSON.parse(decrypt(intent.encrypted_payload)); } catch { fail('DELIVERY_UNAVAILABLE'); }
-    if (!Array.isArray(value?.items) || value.items.length !== intent.quantity || value.items.some(x => typeof x !== 'string' || !x.trim())) fail('DELIVERY_UNAVAILABLE');
+    // The shop writes one hand-over text per order, whatever the quantity.
+    const complete = value?.manual === true ? value.items?.length === 1 : value?.items?.length === intent.quantity;
+    if (!Array.isArray(value?.items) || !complete || value.items.some(x => typeof x !== 'string' || !x.trim())) fail('DELIVERY_UNAVAILABLE');
     return value.items;
   }
   async function prepareSupplierCheckout({ guildId, customerId, productKey, quantity = 1, provider } = {}) {
@@ -276,8 +278,11 @@ export function createSupplierAutobuyOrderService({
       if (!intent || !paid(order, intent)) fail('ORDER_NOT_DELIVERABLE');
       if (intent.status === 'DELIVERED') return { handled: true, delivered: true, completedNow: false, reused: true, updated: order };
       if (lease && intent.lease_token !== lease) fail('LEASE_LOST');
-      if (!['PURCHASED', 'DELIVERY_PENDING', 'DELIVERING'].includes(intent.status)) fail('DELIVERY_UNAVAILABLE');
-      decoded(intent);
+      // Handed over outside the bot: there is no stored text to check.
+      if (kind !== 'TELEGRAM_DIRECT') {
+        if (!['PURCHASED', 'DELIVERY_PENDING', 'DELIVERING'].includes(intent.status)) fail('DELIVERY_UNAVAILABLE');
+        decoded(intent);
+      }
       db.prepare(`UPDATE supplier_autobuy_intents SET status='DELIVERED',dm_channel_id=?,dm_message_id=?,delivery_kind=?,delivered_at=?,
         last_error=NULL,lease_token=NULL,lease_until=NULL,updated_at=? WHERE order_code=?`).run(receipt.channelId ?? null, receipt.messageId ?? null, kind, timestamp(), timestamp(), orderCode);
       saveDelivery(orderCode, 'SYSTEM_SUPPLIER', null, null, null, null, null, 'Đã giao AutoBuy riêng tư', receipt.channelId ?? null, receipt.messageId ?? null);
@@ -313,6 +318,29 @@ export function createSupplierAutobuyOrderService({
     }
     if (!snowflake(messageId)) fail('DELIVERY_RECEIPT_MISSING');
     return completeDelivery(orderCode, { messageId, channelId: snowflake(channelId) ? channelId : null }, 'EPHEMERAL');
+  }
+  /**
+   * Telegram orders are automatic only up to payment. The owner then hands over
+   * by hand: `text` is stored encrypted for the Telegram shop to send, and
+   * without it the order is closed as already handed over outside the bot.
+   */
+  function handOverTelegramOrder({ guildId, orderCode, text = null } = {}) {
+    init();
+    if (guildId !== STORE_ONE_GUILD_ID || !orderCodeValid(orderCode)) fail('ORDER_NOT_FOUND');
+    if (text !== null && (typeof text !== 'string' || !text.trim() || text.length > 4096)) fail('DELIVERY_UNAVAILABLE');
+    return db.transaction(() => {
+      const intent = intentByCode(orderCode), order = orderByCode(orderCode);
+      if (!intent || !order || !isTelegramCustomer(intent.customer_id)) fail('ORDER_NOT_FOUND');
+      if (intent.status === 'DELIVERED' || intent.encrypted_payload) fail('ALREADY_HANDED_OVER');
+      if (!paid(order, intent) || order.status !== 'PROCESSING') fail('ORDER_NOT_DELIVERABLE');
+      if (intent.status !== 'PENDING' || intent.attempts !== 0 || intent.supplier_order_code || intent.lease_token) fail('DELIVERY_UNAVAILABLE');
+      if (text === null) return completeDelivery(orderCode, {}, 'TELEGRAM_DIRECT');
+      const encrypted = encrypt(JSON.stringify({ items: [text], manual: true, createdAt: timestamp() }));
+      if (!encrypted?.startsWith('enc:v1:')) fail('ENCRYPTION_UNAVAILABLE');
+      db.prepare("UPDATE supplier_autobuy_intents SET status='PURCHASED',encrypted_payload=?,last_error=NULL,updated_at=? WHERE order_code=?")
+        .run(encrypted, timestamp(), orderCode);
+      return { handled: true, delivered: false, status: 'PURCHASED' };
+    }).immediate();
   }
   async function validateSupplierOrderForPayment({ guildId, customerId, orderCode, provider } = {}) {
     context(guildId, customerId, false, provider);
@@ -377,10 +405,11 @@ export function createSupplierAutobuyOrderService({
     const initialOrder = orderByCode(code);
     if (!paid(initialOrder, initial)) return { handled: true, delivered: false, status: 'AWAITING_PAYMENT_OR_REVIEW' };
     if (initial.status === 'DELIVERED') return { handled: true, delivered: true, completedNow: false, reused: true, updated: initialOrder };
-    if (initial.encrypted_payload && ['PURCHASED', 'DELIVERY_PENDING', 'DELIVERING'].includes(initial.status)
-      && (isTelegramCustomer(initial.customer_id) || isDiscordDirectMessagePaused(client))) {
-      return { handled: true, delivered: false, status: initial.status,
-        reason: isTelegramCustomer(initial.customer_id) ? 'TELEGRAM_DELIVERY' : 'DISCORD_DM_PAUSED' };
+    // Never buy for a Telegram order, and never look its buyer up on Discord:
+    // the owner hands it over by hand through handOverTelegramOrder.
+    if (isTelegramCustomer(initial.customer_id)) return { handled: true, delivered: false, status: initial.status, reason: 'TELEGRAM_MANUAL' };
+    if (initial.encrypted_payload && ['PURCHASED', 'DELIVERY_PENDING', 'DELIVERING'].includes(initial.status) && isDiscordDirectMessagePaused(client)) {
+      return { handled: true, delivered: false, status: initial.status, reason: 'DISCORD_DM_PAUSED' };
     }
     if (initialOrder.status === 'COMPLETED' && !initial.encrypted_payload) {
       // Staff may have fulfilled/completed outside this engine. A late payment
@@ -538,9 +567,6 @@ export function createSupplierAutobuyOrderService({
       }
       const intent = intentByCode(code); const order = orderByCode(code);
       if (!paid(order, intent)) return pending('BLOCKED', 'ORDER_NOT_DELIVERABLE');
-      // The Telegram shop collects goods that are ready and sends them itself.
-      // A Telegram buyer is never looked up or messaged on Discord.
-      if (isTelegramCustomer(intent.customer_id)) return pending('DELIVERY_PENDING', 'TELEGRAM_DELIVERY');
       if (isDiscordDirectMessagePaused(client)) return pending('DELIVERY_PENDING', 'DISCORD_DM_PAUSED');
       const items = decoded(intent);
       const identityFields = ['provider', 'guild_id', 'customer_id', 'quote_id', 'product_key', 'quantity', 'sale_amount',
@@ -612,7 +638,8 @@ export function createSupplierAutobuyOrderService({
       WHERE i.status IN (${placeholders}) AND i.retry_at<=? AND (i.lease_until IS NULL OR i.lease_until<=?)
       AND i.provider IN (${sources.map(() => '?').join(',')})
       AND o.guild_id=? AND o.fulfillment_mode='SUPPLIER' AND o.payment_status='PAID' AND o.status='PROCESSING'
-      AND ((?=0 AND NOT ${telegramCustomerSql('i.customer_id')}) OR i.encrypted_payload IS NULL OR i.status NOT IN ('PURCHASED','DELIVERY_PENDING','DELIVERING'))
+      AND NOT ${telegramCustomerSql('i.customer_id')}
+      AND (?=0 OR i.encrypted_payload IS NULL OR i.status NOT IN ('PURCHASED','DELIVERY_PENDING','DELIVERING'))
       ORDER BY i.retry_at,i.created_at LIMIT ?`).all(...RETRY_STATES, timestamp(), timestamp(), ...sources, STORE_ONE_GUILD_ID,
       Number(isDiscordDirectMessagePaused(client)), limit);
     health = Object.freeze({ ...health, enabled: active(), busy: true });
@@ -647,7 +674,7 @@ export function createSupplierAutobuyOrderService({
     health = Object.freeze({ ...health, workerRunning: false }); return health;
   }
   return Object.freeze({ init, prepareSupplierCheckout, confirmSupplierCheckout, getSupplierQuoteForCustomer, getSupplierOrderForCustomer,
-    listSupplierOrdersForCustomer, getSupplierDeliveryForCustomer, acknowledgeSupplierDeliveryRetrieval,
+    listSupplierOrdersForCustomer, getSupplierDeliveryForCustomer, acknowledgeSupplierDeliveryRetrieval, handOverTelegramOrder,
     validateSupplierOrderForPayment, fulfillSupplierOrder, processPendingSupplierOrders,
     startSupplierAutobuyWorker, stopSupplierAutobuyWorker, processCompletionNotices, getHealth: () => monitor ? { ...health, monitor: monitor.getHealth() } : health });
 }
@@ -695,6 +722,7 @@ export async function prepareSupplierDeliveryPublication(input) {
   return () => service.getSupplierDeliveryForCustomer(bound);
 }
 export const acknowledgeSupplierDeliveryRetrieval = async input => (await defaultService()).acknowledgeSupplierDeliveryRetrieval(input);
+export const handOverTelegramOrder = async input => (await defaultService()).handOverTelegramOrder(input);
 export const validateSupplierOrderForPayment = async input => (await defaultService()).validateSupplierOrderForPayment(input);
 export const fulfillSupplierOrder = async (client, code) => (await defaultService()).fulfillSupplierOrder(client, code);
 export const processPendingSupplierOrders = async (client, limit) => (await defaultService()).processPendingSupplierOrders(client, limit);

@@ -1,4 +1,5 @@
 import { STORE_ONE_GUILD_ID as STORE } from '../utils/locale.js';
+import { telegramQueueStatusSql } from '../utils/telegramCustomer.js';
 
 const DAY = 86400000;
 const VN_OFFSET = 7 * 3600000;
@@ -31,7 +32,7 @@ export function readSupplierOperations(db, { guildId, days, page, now = Date.now
     const count = backlog.reduce((n, b) => n + b.waiting, 0);
     const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
     const current = Math.min(page, pages - 1);
-    const queue = count ? db.prepare(`SELECT i.provider, o.order_code AS code, i.status, o.paid_at AS paidAt
+    const queue = count ? db.prepare(`SELECT i.provider, o.order_code AS code, ${telegramQueueStatusSql('o.customer_id', 'i.status')} AS status, o.paid_at AS paidAt
       ${paid} AND ${awaiting}
       ORDER BY julianday(o.paid_at),o.order_code LIMIT ? OFFSET ?`).all(STORE, PAGE_SIZE, current * PAGE_SIZE) : [];
     const sources = providers.map(provider => ({

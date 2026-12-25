@@ -1,15 +1,32 @@
 # Telegram shop
 
-A Telegram storefront for AutoBuy that runs inside the Store 1 bot process. It shares the catalogue, prices, orders, PayOS payments and staff order log with Discord. It is off until `TELEGRAM_SHOP_BOT_TOKEN` is set.
+A Telegram storefront for AutoBuy that runs inside the Store 1 bot process. It shares the catalogue, prices, orders, PayOS payments and staff order log with Discord. It is automatic up to payment; the owner then hands every order over by hand. It is off until `TELEGRAM_SHOP_BOT_TOKEN` is set.
 
 ## Turn it on (owner)
 
 1. In [@BotFather](https://t.me/BotFather), send `/newbot` from the Telegram account that has **Premium**. Animated custom emoji and button icons only work when the bot's owner has Premium; without it the shop uses ordinary emoji and keeps the animated banners.
 2. In the VibeHost environment of Store 1, set `TELEGRAM_SHOP_BOT_TOKEN` and restart. Never reuse `TELEGRAM_BACKUP_TOKEN`.
-3. Open the new bot, press Start, send `/id`, then set `TELEGRAM_SHOP_OWNER_ID` to that number and restart. The bot publishes the emoji pack itself.
-4. Optional: `TELEGRAM_SHOP_SUPPORT_URL`. When empty, the support button opens the owner's `@username`.
+3. Open the new bot, press Start, send `/id`, then set `TELEGRAM_SHOP_OWNER_ID` to that number and restart. The bot publishes the emoji pack itself. Until this is set, buyers can browse but cannot order, because nobody would be told to deliver.
+4. Create a Telegram **channel** (not a group), give it a public name, add the bot as an administrator with the right to post, then set `TELEGRAM_SHOP_CHANNEL` to `@name` and restart. See "Announcement channel".
+5. Optional: `TELEGRAM_SHOP_SUPPORT_URL`. When empty, the support button opens the owner's `@username`.
 
-Check `telegramShop` in the bot health response: `status` should be `READY` and `customEmoji` should be `ACTIVE`. `OWNER_NEEDS_PREMIUM` means Telegram removed the animated emoji. `ANOTHER_INSTANCE` means a second process is polling with the same token.
+Check `telegramShop` in the bot health response: `status` should be `READY` and `customEmoji` should be `ACTIVE`. `OWNER_NEEDS_PREMIUM` means Telegram removed the animated emoji. `ANOTHER_INSTANCE` means a second process is polling with the same token. `handOver` is `OWNER_MUST_OPEN_BOT` when the owner has not pressed Start or has blocked the bot; paid orders still appear on Discord.
+
+## Hand an order over (owner)
+
+When a payment arrives, the bot sends the owner one card per order. `/don`, or the first button on the owner's home screen, lists the orders still waiting.
+
+- **Reply to the card** (or press "Giao hàng") with the goods as text. The bot shows a preview; only "Gửi cho khách" sends it. The text is stored encrypted, so the buyer can fetch the file again later.
+- **Photos and files** work the same way. The bot copies them to the buyer but does not store them.
+- **"Đã giao riêng"** closes an order that was delivered outside the bot, after a confirmation.
+
+## Announcement channel
+
+With `TELEGRAM_SHOP_CHANNEL` set, a buyer must be in the channel to see packs and prices, search or order. They get two buttons, "Tham gia kênh" and "Tôi đã tham gia"; the second one asks Telegram (`getChatMember`), then opens the screen they wanted. Membership is remembered for five minutes and always checked again before an order is created. Existing orders, payment, delivered files and support stay open to people who left.
+
+The bot also posts every paid order of this store to the channel: website, Discord and Telegram. A post shows the pack, quantity, storefront and time, never the buyer, order code or amount. A name typed by staff that looks personal (an email, link or phone number) becomes "Dịch vụ tại Cenar Store". Posts are silent. Orders paid before the channel was connected, or more than six hours ago, are not posted.
+
+Only a channel is accepted, because there only administrators can post. `channel` in the health response is `READY`, `NOT_SET`, `NOT_FOUND`, `NOT_A_CHANNEL`, `NO_LINK`, `BOT_NOT_ADMIN` or `RETRYING`. In every state except `READY` and `NOT_SET` the price list stays closed, and the owner's home screen says what to fix. The bot reconnects by itself. Telegram does not allow a bot's animated emoji in channels, so posts use ordinary emoji and an animated banner.
 
 ## How it works
 
@@ -17,9 +34,13 @@ Check `telegramShop` in the bot health response: `status` should be `READY` and 
 - Updates come from long polling, so there is no public route or webhook. Only private chats are served.
 - A buyer's `customer_id` is `99` plus the Telegram ID padded to 18 digits (`src/utils/telegramCustomer.js`). It is above 2^64, so it cannot be a Discord account. Role sync and the public leaderboard skip these buyers.
 - Each order has a ticket row `telegram-<quoteId>` and no Discord channel.
-- The supplier worker buys the goods and stops at `DELIVERY_PENDING`. The Telegram shop sends the private file, saves the message ID and only then marks the order delivered. A crash between those steps can repeat a message to the same buyer, never a purchase.
-- Only products with automatic delivery are listed. A buyer can hold two unpaid orders at a time. Payment is PayOS only.
+- The supplier engine never buys for a Telegram order (`TELEGRAM_MANUAL`). `handOverTelegramOrder` is the only way forward: with text it stores the goods, and the shop sends the private file, saves the message ID and only then marks the order delivered. A crash between those steps can repeat a message to the same buyer.
+- `src/telegram/owner.js` accepts hand-over actions only from `TELEGRAM_SHOP_OWNER_ID`. Drafts stay in memory for 30 minutes and are never logged.
+- An order waiting over 15 minutes also shows as "Telegram, chờ bạn giao" in the private AutoBuy digest on Discord.
+- Prices and stock come from the supplier catalogue. Packs the supplier itself delivers by hand are not listed. A buyer can hold two unpaid orders at a time. Payment is PayOS only.
 
 ## Artwork
 
-`node scripts/telegram/build-media.mjs [slot…]` rebuilds `assets/telegram/`. New artwork produces a new emoji pack name at the next start. Emoji must stay 100×100 VP9 WEBM, at most 3 seconds and 256 KB.
+`assets/telegram/` holds Cenar's own 3D set: 39 icons, the ten letters of CENAR STORE and five banners, all modelled in `scripts/telegram/studio.js`. Nothing comes from a ready-made emoji pack. Brand marks are extruded from the SVGs in `assets/telegram/brands/`.
+
+`node scripts/telegram/build-media.mjs --modules <node_modules> [slot…]` rebuilds everything, or only the named parts: an icon such as `cart`, a banner such as `video:home`, `qr-frame`, or `sheet` for contact sheets. `<node_modules>` must contain `three` (with `examples/`) and `playwright-core`; the website checkout has both, so they are not bot dependencies. It also needs Chrome and a GPU. New artwork produces a new emoji pack name at the next start. A pack holds at most 50 emoji, each with its own ordinary emoji in `emoji.json`, because the bot finds them by that emoji. Emoji must stay 100×100 VP9 WEBM, at most 3 seconds and 256 KB.

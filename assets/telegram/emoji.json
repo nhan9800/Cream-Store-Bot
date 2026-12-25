@@ -48,7 +48,7 @@
     "keywords": "time"
   },
   "price": {
-    "emoji": "🏷",
+    "emoji": "💰",
     "keywords": "price"
   },
   "qr": {
@@ -95,6 +95,10 @@
     "emoji": "⭐️",
     "keywords": "star"
   },
+  "party": {
+    "emoji": "🎉",
+    "keywords": "party"
+  },
   "globe": {
     "emoji": "🌐",
     "keywords": "website"
@@ -104,11 +108,11 @@
     "keywords": "refresh"
   },
   "tools": {
-    "emoji": "🧰",
+    "emoji": "⚙️",
     "keywords": "tools"
   },
   "book": {
-    "emoji": "📚",
+    "emoji": "🎓",
     "keywords": "learning"
   },
   "brain": {
@@ -150,5 +154,45 @@
   "discord": {
     "emoji": "👾",
     "keywords": "discord"
+  },
+  "name_1": {
+    "emoji": "🍀",
+    "keywords": "c"
+  },
+  "name_2": {
+    "emoji": "🌿",
+    "keywords": "e"
+  },
+  "name_3": {
+    "emoji": "🌱",
+    "keywords": "n"
+  },
+  "name_4": {
+    "emoji": "🍃",
+    "keywords": "a"
+  },
+  "name_5": {
+    "emoji": "🌳",
+    "keywords": "r"
+  },
+  "name_6": {
+    "emoji": "🌹",
+    "keywords": "s"
+  },
+  "name_7": {
+    "emoji": "🌺",
+    "keywords": "t"
+  },
+  "name_8": {
+    "emoji": "🌸",
+    "keywords": "o"
+  },
+  "name_9": {
+    "emoji": "🌷",
+    "keywords": "r"
+  },
+  "name_10": {
+    "emoji": "💐",
+    "keywords": "e"
   }
 }
