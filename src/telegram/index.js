@@ -49,8 +49,7 @@ export function startTelegramShop(client, env = process.env) {
     // Only a button depends on the group, so a typo there must not close the shop.
     if (group && !groupUrl) console.warn('[TELEGRAM-SHOP] INVALID_GROUP');
     shop = createTelegramShop({ db, call: createTelegramApi(token), services: telegramShopServices(client, config.guildId), probe: probeTelegramTransport,
-      ownerId: /^[1-9]\d{0,15}$/.test(owner || '') ? Number(owner) : null, channelId, groupUrl,
-      supportUrl: httpsUrl(env.TELEGRAM_SHOP_SUPPORT_URL), websiteUrl: httpsUrl(config.storeWebsiteUrl) });
+      ownerId: /^[1-9]\d{0,15}$/.test(owner || '') ? Number(owner) : null, channelId, groupUrl, websiteUrl: httpsUrl(config.storeWebsiteUrl) });
     shop.start();
     client.once?.('invalidated', () => shop?.stop());
     return true;

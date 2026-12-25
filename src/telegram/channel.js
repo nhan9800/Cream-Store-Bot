@@ -89,5 +89,6 @@ export function createShopChannel({ target, call, store, publish, now = Date.now
       log.warn('[TELEGRAM-SHOP] CHANNEL_NOTICE_PENDING', error.code || error.name);
     }
   }
-  return { connect, check, announce, url: () => url, status: () => status };
+  /** Where the bot may post, or null while it cannot. */
+  return { connect, check, announce, url: () => url, chatId: () => (status === 'READY' ? chatId : null), status: () => status };
 }

@@ -8,6 +8,8 @@ const HAND_OVER = `o.order_code AS code,${ORDER_STATES},i.product_name AS produc
   i.term_text AS termLabel,i.warranty_text AS warrantyLabel,t.owner_message_id AS ownerMessageId`;
 const WAITING = "o.status='PROCESSING' AND o.payment_status='PAID' AND i.status='PENDING' AND i.encrypted_payload IS NULL";
 
+const TALK_LINK_MS = 90 * 24 * 3600_000;
+
 /** Telegram presentation state only. Orders, payments and goods stay in the shared tables. */
 export function createTelegramStore(db, { now = Date.now } = {}) {
   const stamp = (ms = now()) => new Date(ms).toISOString();
@@ -20,7 +22,11 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
       order_code TEXT PRIMARY KEY, message_id INTEGER, shown_state TEXT, goods_message_id INTEGER, owner_message_id INTEGER,
       attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, finished INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_channel (chat_id TEXT PRIMARY KEY, since TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS telegram_shop_notices (order_code TEXT PRIMARY KEY, message_id INTEGER, created_at TEXT NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS telegram_shop_notices (order_code TEXT PRIMARY KEY, message_id INTEGER, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_talks (telegram_id TEXT PRIMARY KEY, until TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_talk_links (
+      side TEXT NOT NULL, chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, telegram_id TEXT NOT NULL, reply_to INTEGER, created_at TEXT NOT NULL,
+      PRIMARY KEY(side,chat_id,message_id));`);
   const track = code => db.prepare('INSERT INTO telegram_shop_orders(order_code,updated_at) VALUES(?,?) ON CONFLICT(order_code) DO NOTHING').run(code, stamp());
   return {
     touchUser(user) {
@@ -96,6 +102,18 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     saveNotice: (code, messageId) => db.prepare(`INSERT INTO telegram_shop_notices VALUES(?,?,?)
       ON CONFLICT(order_code) DO UPDATE SET message_id=excluded.message_id`).run(code, messageId, stamp()),
     forgetNotice: code => db.prepare('DELETE FROM telegram_shop_notices WHERE order_code=?').run(code),
+    talking: id => Boolean(db.prepare('SELECT 1 FROM telegram_shop_talks WHERE telegram_id=? AND until>?').get(String(id), stamp())),
+    saveTalk: (id, until) => db.prepare('INSERT INTO telegram_shop_talks VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET until=excluded.until').run(String(id), stamp(until)),
+    endTalk: id => db.prepare('DELETE FROM telegram_shop_talks WHERE telegram_id=?').run(String(id)),
+    /** `side` is who reads the message: a reply to it goes to the other one. No message text is stored. */
+    talkLink: (side, chatId, messageId) => db.prepare(`SELECT telegram_id AS telegramId,reply_to AS replyTo FROM telegram_shop_talk_links
+      WHERE side=? AND chat_id=? AND message_id=?`).get(side, String(chatId), messageId),
+    saveTalkLink(side, chatId, messageId, telegramId, replyTo) {
+      db.prepare('DELETE FROM telegram_shop_talk_links WHERE created_at<?').run(stamp(now() - TALK_LINK_MS));
+      db.prepare(`INSERT INTO telegram_shop_talk_links VALUES(?,?,?,?,?,?) ON CONFLICT(side,chat_id,message_id)
+        DO UPDATE SET telegram_id=excluded.telegram_id,reply_to=excluded.reply_to,created_at=excluded.created_at`)
+        .run(side, String(chatId), messageId, String(telegramId), replyTo, stamp());
+    },
     health: () => db.prepare(`SELECT COUNT(*) AS tracked,COALESCE(SUM(finished=0),0) AS active,
       COALESCE(SUM(finished=0 AND last_error IS NOT NULL),0) AS retrying FROM telegram_shop_orders`).get(),
   };

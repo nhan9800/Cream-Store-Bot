@@ -11,17 +11,14 @@ const ERRORS = {
   ORDER_NOT_DELIVERABLE: 'Đơn này không còn chờ giao. Bạn kiểm tra thanh toán hoặc hoàn tiền trên Discord nhé.',
   DELIVERY_UNAVAILABLE: 'Đơn này đang được xử lý trên Discord nên bot chưa giao được.',
   ORDER_NOT_FOUND: 'Không tìm thấy đơn này.',
-  CUSTOMER_UNREACHABLE: 'Khách đang chặn bot nên chưa gửi được. Bạn nhắn khách mở lại bot rồi gửi lại nhé.',
-  COPY_INCOMPLETE: 'Telegram không chuyển được nội dung này. Bạn nhắn thẳng cho khách rồi bấm “Đã giao riêng”.',
+  CUSTOMER_UNREACHABLE: 'Khách đang chặn bot nên chưa gửi được. Đơn vẫn chờ giao, bạn thử lại sau nhé.',
+  COPY_INCOMPLETE: 'Telegram không chuyển được nội dung này. Bạn gửi lại bằng chữ, ảnh hoặc file nhé.',
 };
 const failure = code => Object.assign(new Error(code), { code });
 
 // ── Owner screens ─────────────────────────────────────────────────────────
-function buyer(order) {
-  const name = clip(order.firstName, 40) || 'Khách Telegram';
-  return `<a href="tg://user?id=${order.telegramId}">${name}</a>${order.username ? ` @${esc(order.username)}` : ''}`;
-}
-const contactRow = (ui, order) => (order.username ? [[ui.button('support', 'Nhắn khách', { url: `https://t.me/${order.username}` })]] : []);
+/** Never a link: one tap would open a chat from the owner's own account. */
+export const buyer = person => `<b>${clip(person.firstName, 40) || 'Khách Telegram'}</b>${person.username ? ` <code>@${esc(person.username)}</code>` : ''}`;
 
 export function handOverView(ui, order) {
   const state = order.status === 'COMPLETED' || order.deliveryStatus === 'DELIVERED' ? 'done'
@@ -37,7 +34,7 @@ export function handOverView(ui, order) {
       `${ui.e('support')} Khách: ${buyer(order)}`),
     state === 'waiting' && 'Trả lời tin này bằng nội dung hàng (chữ, ảnh hoặc file). Bot cho bạn xem lại trước khi gửi.'),
   keyboard: [...(state === 'waiting' ? [[ui.button('gift', 'Giao hàng', go(`dgive:${order.code}`), 'success'),
-    ui.button('check', 'Đã giao riêng', go(`dask:${order.code}`))]] : []), ...contactRow(ui, order)] };
+    ui.button('check', 'Đã giao riêng', go(`dask:${order.code}`))]] : []), [ui.button('support', 'Nhắn khách', go(`dtalk:${order.code}`))]] };
 }
 const promptView = (ui, order) => ({ text: lines(`${ui.e('key')} <b>Gửi nội dung hàng cho đơn</b> <code>${esc(order.code)}</code>`, '',
   `${ui.e('package')} ${clip(order.productName, 160)} × ${order.quantity}`,
@@ -66,7 +63,7 @@ keyboard: orders.map(order => [ui.button('receipt', `${order.code} · ${order.pr
  * The owner's side of the shop. Payment is automatic; every hand-over is a
  * decision made here. Drafts stay in memory and are never logged.
  */
-export function createOwnerDesk({ ownerId, store, services, call, present, settle, now = Date.now, log = console }) {
+export function createOwnerDesk({ ownerId, store, services, call, present, settle, write, now = Date.now, log = console }) {
   const drafts = new Map();
   let nextNotice = 0, status = ownerId ? 'WAITING_FIRST_ORDER' : 'OWNER_NOT_SET', awaiting = null, draftId = 0;
 
@@ -148,6 +145,12 @@ export function createOwnerDesk({ ownerId, store, services, call, present, settl
       await send(ui => promptView(ui, order));
       awaiting = { code, until: now() + DRAFT_MS };
     },
+    dtalk: async (ctx, code) => {
+      const order = find(code);
+      if (!order) throw failure('ORDER_NOT_FOUND');
+      awaiting = null;
+      await write(order);
+    },
     dask: (ctx, code) => { const order = waiting(code); return edit(ctx.messageId, ui => confirmDirectView(ui, order)); },
     async ddone(ctx, code) {
       waiting(code);
@@ -176,6 +179,8 @@ export function createOwnerDesk({ ownerId, store, services, call, present, settl
 
   return {
     announce, closed, list,
+    /** The next message is no longer goods, for example because the owner started an announcement. */
+    idle: () => { awaiting = null; },
     is: userId => Boolean(ownerId) && String(userId) === String(ownerId),
     handles: action => Object.hasOwn(ACTIONS, action),
     act: (ctx, action, args) => guarded(() => ACTIONS[action](ctx, ...args)),

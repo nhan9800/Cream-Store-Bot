@@ -92,11 +92,13 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, 
     const text = params.caption ?? params.media?.caption ?? params.text ?? '';
     const entities = text.includes('<tg-emoji') ? [{ type: 'custom_emoji' }] : [];
     if (method === 'copyMessages') return params.message_ids.map(() => ({ message_id: ++messageId }));
+    if (method === 'copyMessage') return { message_id: ++messageId };
     if (/^send/.test(method)) return { message_id: ++messageId, caption_entities: entities, ...(method === 'sendAnimation' ? { animation: { file_id: 'cached-file' } } : {}) };
     if (/^editMessage/.test(method)) return { message_id: params.message_id, caption_entities: entities, ...(params.media?.type === 'animation' ? { animation: { file_id: 'cached-file' } } : {}) };
     return true;
   });
-  const shop = createTelegramShop({ db, call, services, ownerId, channelId, groupUrl, websiteUrl: 'https://cenarstore.xyz', supportUrl: 'https://t.me/shop_owner', now: () => clock, log: { log() {}, warn() {} } });
+  const open = () => createTelegramShop({ db, call, services, ownerId, channelId, groupUrl, websiteUrl: 'https://cenarstore.xyz', now: () => clock, log: { log() {}, warn() {} } });
+  const shop = open();
   const from = { id: userId, first_name: 'Bình <An>', username: 'binh_an', is_bot: false }, chat = { id: userId, type: 'private' };
   const lastTo = id => calls.findLast(entry => /^(send(Photo|Animation|Document|Message)|editMessage)/.test(entry.method) && String(entry.params.chat_id) === String(id));
   const last = () => lastTo(userId);
@@ -120,7 +122,7 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, 
     },
     async give(text) { await owner.reply(text); await owner.press('Gửi cho khách'); },
   };
-  return { userId, customerId, shop, owner, calls, client, engine, services, posts, payosLink, discordSend, last, shown, buttons, tap, press,
+  return { userId, customerId, shop, restart: open, owner, calls, client, engine, services, posts, payosLink, discordSend, last, shown, buttons, tap, press,
     say: (text, extra = {}) => shop.handleUpdate({ message: { message_id: 1, text, from, chat, ...extra } }),
     raw: update => shop.handleUpdate(update), from, chat,
     code: () => db.prepare('SELECT order_code AS code FROM orders WHERE customer_id=? ORDER BY id DESC').get(customerId)?.code,
@@ -180,8 +182,9 @@ describe('Telegram shop with the real order engine', () => {
     expect(t.shown()).toContain('Shop đã nhận tiền, đang chuẩn bị hàng');
     expect(t.calls.some(c => c.method === 'deleteMessage')).toBe(true);
     expect(t.owner.shown()).toContain('chờ bạn giao');
-    expect(t.owner.shown()).toContain(`<a href="tg://user?id=${t.userId}">Bình &lt;An&gt;</a> @binh_an`);
-    expect(t.owner.last().params.reply_markup.inline_keyboard.flat().map(b => b.url).filter(Boolean)).toEqual(['https://t.me/binh_an']);
+    // Nothing here opens a chat from the owner's own account.
+    expect(t.owner.shown()).toContain('<b>Bình &lt;An&gt;</b> <code>@binh_an</code>');
+    expect(JSON.stringify(t.owner.last().params)).not.toMatch(/tg:\/\/|t\.me\//);
     const waiting = readSupplierBacklog(db, Date.now() + 3600_000).oldest.find(row => row.code === code);
     expect(waiting?.status).toBe('TELEGRAM_MANUAL');
     const quiet = t.calls.length;
@@ -611,6 +614,142 @@ describe('announcement channel', () => {
   });
 });
 
+describe('the bot as the only voice of the shop', () => {
+  const reply = messageId => ({ reply_to_message: { message_id: messageId, from: { is_bot: true }, text: 'CN_1234567890' } });
+  const sentTo = (t, id, method) => t.calls.filter(c => c.method === method && String(c.params.chat_id) === String(id));
+
+  it('carries a question to the owner and the answer back, also after a restart', async () => {
+    const t = fixture();
+    await t.say('/hotro');
+    expect(t.shown()).toContain('bạn nhắn ngay tại chat này');
+    await t.say('Đơn CN_1234567890 <lỗi> rồi shop', { message_id: 71 });
+    const card = t.owner.last();
+    expect(card.params.text).toContain('Đơn CN_1234567890 &lt;lỗi&gt; rồi shop');
+    expect(card.params.text).toContain('<b>Bình &lt;An&gt;</b> <code>@binh_an</code>');
+    expect(sentTo(t, t.userId, 'setMessageReaction')[0].params.message_id).toBe(71);
+    const link = db.prepare("SELECT message_id AS id FROM telegram_shop_talk_links WHERE side='shop' AND telegram_id=?").get(String(t.userId));
+
+    // Links live in the database. The quoted order code must not turn the answer into goods.
+    const answer = { message_id: 801, text: 'Shop đang xem nhé', ...reply(link.id) };
+    await t.restart().handleUpdate({ message: { ...answer, from: { id: 777, first_name: 'Tên Thật', username: 'ten_that', is_bot: false }, chat: { id: 777, type: 'private' } } });
+    const [copy] = sentTo(t, t.userId, 'copyMessage');
+    expect(copy.params).toMatchObject({ from_chat_id: 777, message_id: 801, reply_parameters: { message_id: 71 } });
+    expect(copy.params.reply_markup.inline_keyboard.flat()[0].callback_data).toBe('help');
+    const toBuyer = JSON.stringify(t.calls.filter(c => String(c.params.chat_id) === String(t.userId)));
+    expect(toBuyer).not.toMatch(/Tên Thật|ten_that|tg:\/\/user|forwardMessage/);
+
+    // Replying to the answer reaches the owner even when support was closed in between.
+    await t.say('/start');
+    const answerId = db.prepare("SELECT message_id AS id FROM telegram_shop_talk_links WHERE side='buyer' AND telegram_id=?").get(String(t.userId)).id;
+    await t.say('Cảm ơn shop', { message_id: 72, ...reply(answerId) });
+    expect(t.owner.last().params).toMatchObject({ text: expect.stringContaining('Cảm ơn shop'), reply_parameters: { message_id: 801 } });
+  });
+
+  it('returns to searching when the buyer leaves support, and takes photos at any time', async () => {
+    const t = fixture();
+    await t.say('/hotro'); await t.press('Trang chủ');
+    await t.say('capcut 30 ngày');
+    expect(t.buttons().some(b => b.text.includes(NAME))).toBe(true);
+    expect(t.owner.messages()).toHaveLength(0);
+    for (const id of [81, 82, 83]) await t.say(undefined, { message_id: id, media_group_id: 'bill', photo: [{}] });
+    expect(t.owner.messages()).toHaveLength(1);
+    expect(sentTo(t, 777, 'copyMessage').map(c => c.params.message_id)).toEqual([81, 82, 83]);
+    expect(sentTo(t, 777, 'copyMessage').every(c => c.params.from_chat_id === t.userId)).toBe(true);
+  });
+
+  it('says so when a message did not arrive, and limits a flood', async () => {
+    let failure = new TelegramError('NETWORK');
+    const t = fixture({ telegram: (method, params) => (failure && ((method === 'sendMessage' && params.chat_id === 777) || (method === 'copyMessage' && params.chat_id !== 777)) ? failure : undefined) });
+    await t.say('/hotro');
+    await t.say('alo', { message_id: 91 });
+    expect(t.shown()).toContain('có thể chưa tới shop');
+    expect(sentTo(t, t.userId, 'setMessageReaction')).toHaveLength(0);
+    failure = null;
+    for (let i = 0; i < 16; i++) { t.advance(5_000); await t.say(`tin ${i}`, { message_id: 100 + i }); }
+    expect(t.owner.messages().filter(c => c.params.text.includes('Khách nhắn'))).toHaveLength(15);
+    expect(t.shown()).toContain('chờ vài phút');
+    const card = db.prepare("SELECT message_id AS id FROM telegram_shop_talk_links WHERE side='shop' AND telegram_id=? ORDER BY message_id DESC").get(String(t.userId)).id;
+    failure = new TelegramError(403);
+    await t.owner.say('trả lời', reply(card));
+    failure = null;
+    expect(t.owner.shown()).toContain('Khách đang chặn bot');
+  });
+
+  it('lets the owner write first from an order card', async () => {
+    const t = fixture(), code = await buyToQr(t);
+    pay(code);
+    await t.shop.tick();
+    await t.owner.press('Nhắn khách');
+    expect(t.owner.last().params.reply_markup).toMatchObject({ force_reply: true });
+    const prompt = db.prepare("SELECT message_id AS id FROM telegram_shop_talk_links WHERE side='shop' AND telegram_id=?").get(String(t.userId)).id;
+    await t.owner.say('Bạn chờ shop 10 phút nhé', { message_id: 901, ...reply(prompt) });
+    expect(sentTo(t, t.userId, 'copyMessage')[0].params.message_id).toBe(901);
+    expect(getOrderByCode(code).status).toBe('PROCESSING');
+    expect(t.services.handOver).not.toHaveBeenCalled();
+  });
+
+  const CHANNEL = -1001234567890, GROUP = '@CenarChat';
+  const online = (extra = () => undefined) => ({ channelId: '@CenarNews', groupUrl: 'https://t.me/CenarChat', telegram: (method, params) => extra(method, params) ?? ({
+    getMe: { id: 42, username: 'cenar_bot' }, getChat: { id: CHANNEL, type: 'channel', username: 'CenarNews' }, getChatMember: { status: 'administrator', can_post_messages: true } }[method]) });
+  const posted = t => t.calls.filter(c => /^(copyMessages?|send\w+)$/.test(c.method) && [CHANNEL, GROUP].includes(c.params.chat_id));
+
+  it('posts an announcement only after a preview and a press, and never twice', async () => {
+    const t = fixture(online());
+    await t.owner.say('/thongbao');
+    expect(t.owner.last().params.reply_markup).toMatchObject({ force_reply: true });
+    await t.owner.say('Giảm giá cuối tuần');
+    const [preview] = t.calls.filter(c => c.method === 'copyMessage');
+    expect(preview.params).toMatchObject({ chat_id: 777, from_chat_id: 777 });
+    expect(posted(t)).toHaveLength(0);
+    const keys = t.owner.last().params.reply_markup.inline_keyboard.flat().map(b => b.text);
+    expect(keys.join()).toMatch(/Đăng kênh và nhóm.*Chỉ kênh.*Chỉ nhóm.*Soạn lại.*Bỏ/);
+    const press = t.owner.last().params.reply_markup.inline_keyboard[0][0].callback_data;
+    await t.owner.tap(press); await t.owner.tap(press);
+    expect(posted(t).map(c => c.params.chat_id)).toEqual([CHANNEL, GROUP]);
+    expect(posted(t).every(c => c.params.from_chat_id === 777 && c.params.reply_markup.inline_keyboard.flat().some(b => b.url === 'https://cenarstore.xyz'))).toBe(true);
+    expect(posted(t)[0].params.message_id).not.toBe(preview.params.message_id);
+    expect(t.owner.shown()).toMatch(/https:\/\/t\.me\/CenarNews\/\d+/);
+    expect(t.owner.shown()).toMatch(/https:\/\/t\.me\/CenarChat\/\d+/);
+    // Nobody else can start or publish one.
+    await t.say('/thongbao'); await t.tap('news'); await t.tap(press);
+    expect(posted(t)).toHaveLength(2);
+  });
+
+  it('keeps the button for a refused place, and removes it when the result is unknown', async () => {
+    let error = new TelegramError(403);
+    const t = fixture(online((method, params) => (method === 'copyMessage' && params.chat_id === GROUP ? error : undefined)));
+    await t.owner.say('/thongbao'); await t.owner.say('Tin mới');
+    await t.owner.press('Đăng kênh và nhóm');
+    expect(t.owner.shown()).toContain('Đã đăng kênh');
+    expect(t.owner.shown()).toContain('Chưa đăng được nhóm: bot chưa ở đó');
+    error = new TelegramError('NETWORK');
+    await t.owner.press('Đăng nhóm');
+    expect(t.owner.shown()).toContain('Chưa rõ nhóm đã có tin chưa');
+    expect(t.owner.last().params.reply_markup.inline_keyboard).toEqual([]);
+    expect(posted(t).filter(c => c.params.chat_id === CHANNEL)).toHaveLength(1);
+  });
+
+  it('never mistakes goods for an announcement', async () => {
+    const t = fixture(online());
+    db.prepare('DELETE FROM telegram_shop_notices').run();
+    const code = await buyToQr(t).catch(() => null) ?? t.code();
+    pay(code);
+    await t.shop.tick();
+    await t.owner.say('/thongbao');
+    await t.owner.tap(`dgive:${code}`);
+    await t.owner.say(GOODS);
+    expect(t.owner.shown()).toContain('Xem lại trước khi gửi');
+    expect(JSON.stringify(posted(t))).not.toContain('buyer@example');
+    expect(t.calls.filter(c => c.method === 'copyMessage')).toHaveLength(0);
+    // An album is posted as one, from the owner's originals.
+    await t.owner.say('/thongbao');
+    for (const id of [9101, 9102]) await t.owner.say(undefined, { message_id: id, media_group_id: 'news', photo: [{}] });
+    expect(t.owner.shown()).toContain('album');
+    await t.owner.press('Chỉ nhóm');
+    expect(t.calls.filter(c => c.method === 'copyMessages').map(c => c.params)).toEqual([{ chat_id: GROUP, from_chat_id: 777, message_ids: [9101, 9102] }]);
+  });
+});
+
 describe('animated emoji and media', () => {
   const stickers = () => Object.values(EMOJI).map((item, i) => ({ emoji: item.emoji, custom_emoji_id: String(9000 + i) }));
   it('ships artwork that meets Telegram limits', () => {
@@ -689,7 +828,7 @@ describe('Telegram message limits', () => {
     const groups = views.groupOffers(Array.from({ length: 30 }, (_, i) => ({ ...offer, name: `ChatGPT ${i} ${long}` })));
     const all = [views.homeView(ui, { firstName: long, waiting: 999, channel: 'BOT_NOT_ADMIN', groupUrl: 'https://t.me/CenarChat', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/CenarNews' }),
       views.noticeView(ui, { productName: long, listed: 1, quantity: 10, source: 'web', paidAt: new Date(NOW).toISOString() }, { shopUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.groupsView(ui, groups), views.listView(ui, groups[0], 1), views.searchView(ui, long, groups[0].offers, 2), views.itemView(ui, offer, 5),
-      views.quoteView(ui, { ...offer, quoteId: 'a'.repeat(36), productName: long, totalPriceVnd: 1, quantity: 10 }, offer), views.cancelView(ui, order), views.helpView(ui, {}),
+      views.quoteView(ui, { ...offer, quoteId: 'a'.repeat(36), productName: long, totalPriceVnd: 1, quantity: 10 }, offer), views.cancelView(ui, order), views.helpView(ui, {}), views.helpView(ui, { canTalk: true, websiteUrl: 'https://a.vn', groupUrl: 'https://t.me/CenarChat' }),
       ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, { ...order, hasDelivery: true }, state)),
       views.paymentView(ui, order, { orderCode: order.orderCode, totalAmount: 1, expiresAt: new Date(NOW).toISOString() }), views.ordersView(ui, Array(5).fill(order), 1, true),
       views.goodsView(ui, { ...order, items: ['x'] })];
