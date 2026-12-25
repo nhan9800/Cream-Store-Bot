@@ -353,7 +353,7 @@ export async function buildClient({ serveStartupReads = false, connect = false, 
 
     // Slash-command definitions live in Discord, not in the running process.
     // Republish them on every production restart so newly added options (for
-    // example so_ngay on /order and /oder) always match the deployed source.
+    // example so_ngay on /order) always match the deployed source.
     try {
       const commandData = commandDefinitions(commands);
       const rest = new REST({ version: '10' }).setToken(config.botToken);

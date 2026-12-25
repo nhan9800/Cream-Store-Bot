@@ -9,7 +9,6 @@ const COMMAND_NAMES = Object.freeze({
   hoanthanh: 'complete-order',
   khachhang: 'customer-profile',
   'khoi-phuc-server': 'server-recovery',
-  oder: 'legacy-order',
   'quanly-don': 'manage-order',
   'sua-don': 'edit-order',
   thongbao: 'announce',

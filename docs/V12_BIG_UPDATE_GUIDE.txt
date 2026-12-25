@@ -6,7 +6,7 @@ Mục tiêu của bản v12:
 - Không xóa dữ liệu cũ
 - Giữ nguyên DB hiện tại
 - Tăng độ chính xác khi match webhook PayOS -> order
-- Gộp luôn UI QR mới và UI thanh toán sau /oder
+- Gộp luôn UI QR mới và UI thanh toán sau /order
 
 FIX CHÍNH TRONG BẢN NÀY
 -----------------------
@@ -79,6 +79,6 @@ KIỂM TRA SAU KHI UPDATE
 
 LƯU Ý
 -----
-Nếu paymentService.js hoặc /oder.js hiện tại của bạn vẫn đang dùng paymentCode khác hoàn toàn order_code,
+Nếu paymentService.js hoặc /order.js hiện tại của bạn vẫn đang dùng paymentCode khác hoàn toàn order_code,
 thì vẫn nên chỉnh runtime để paymentCode = order_code cho đơn mới.
 Bản v12 này sẽ cứu tốt nhất cho dữ liệu cũ và giảm fail match tối đa.

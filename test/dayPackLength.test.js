@@ -12,7 +12,6 @@ vi.mock('../src/services/guildConfigService.js', async original => ({ ...await o
 
 import { db, initDatabase } from '../src/database/db.js';
 import * as order from '../src/commands/order.js';
-import * as oder from '../src/commands/oder.js';
 import * as renew from '../src/commands/renew.js';
 import { markOrderCompleted } from '../src/services/orderService.js';
 import { createTicket } from '../src/services/ticketService.js';
@@ -41,7 +40,8 @@ afterAll(() => {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${process.env.DATABASE_PATH}${suffix}`, { force: true });
 });
 
-describe.each([['/order', order], ['/oder', oder]])('%s', (_, command) => {
+describe('/order', () => {
+  const command = order;
   it('gives a seven-day pack seven days when staff choose no length', async () => {
     const row = await run(command, { san_pham: WEEK, so_luong: 1 });
     expect(row).toMatchObject({ duration_months: 0, duration_days: 7 });
