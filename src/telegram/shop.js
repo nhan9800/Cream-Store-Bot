@@ -5,14 +5,15 @@ import { filterSupplierOffers, parseSupplierSearch } from '../utils/supplierAuto
 import { telegramCustomerId } from '../utils/telegramCustomer.js';
 import { createShopChannel } from './channel.js';
 import { createEmojiPack, createUi, mediaFile } from './emoji.js';
-import { createNews } from './news.js';
+import { createNews, KINDS } from './news.js';
 import { createOwnerDesk } from './owner.js';
 import { createTelegramStore } from './store.js';
 import { createTalk } from './talk.js';
 import * as views from './views.js';
 
 const PARTY_EFFECT = '5046509860389126442';
-const ANIMATIONS = { home: { duration: 10 }, work: { duration: 4 }, done: { duration: 3 }, order: { duration: 3, height: 420 } };
+const ANIMATIONS = { home: { duration: 10 }, work: { duration: 4 }, done: { duration: 3 }, order: { duration: 3, height: 420 },
+  ...Object.fromEntries(Object.values(KINDS).map(kind => [kind.media, { duration: 3, height: 420 }])) };
 const MAX_UNPAID = 2;
 const TICK_MS = 4000;
 const PROBE_MS = 90 * 60_000;
@@ -61,6 +62,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
   const channel = createShopChannel({ target: channelId, call, store, now, log, publish: (...args) => publishNotice(...args) });
   const groupName = /^https:\/\/t\.me\/(\w+)$/.exec(groupUrl || '')?.[1];
   const news = createNews({ ownerId, call, now, log, channel, present: (...args) => present(...args), group: groupName ? { id: `@${groupName}`, url: groupUrl } : null,
+    animate: (name, params) => withAnimation(name, (animation, files) => call('sendAnimation', { ...params, animation, ...size(name) }, { files })),
     buttons: (ui = createUi(null, false)) => views.shopButtons(ui, shopLinks(username)) });
   const wanted = new Map(), turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), media = new Map();
   let running = false, username = null, status = 'STOPPED', animatedFrom = 0, animatedState = 'UNKNOWN', ticking = null, timer = null;

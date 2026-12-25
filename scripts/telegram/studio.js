@@ -361,12 +361,20 @@ const SCENES = {
     stage(1920, 1080, 2.7, 4.6); const put = (slot, scale, x, y, turn = 0) => { const g = new THREE.Group(), m = ICONS[slot](g), h = group(g); h.scale.setScalar(scale); h.position.set(x, y, 0); h.rotation.y = turn; scene.add(h); return m; };
     const moves = [put('check', 1.12, 0, 0.72), put('party', 0.95, -2.9, 0.35), put('party', 0.95, 2.9, 0.35, PI)]; return t => moves.forEach(m => m(t));
   },
+  // Announcement banners: one large piece on the right with three small ones around it.
+  news: () => trio(null, ['rocket', 'support', 'star']), 'news-sale': () => trio('gift', ['price', 'spark', 'party']),
+  'news-new': () => trio('package', ['spark', 'cart', 'star']), 'news-note': () => trio('alert', ['clock', 'shield', 'support']),
   order() {
     stage(1920, 840, 2.1, 4.6); const put = (slot, scale, x, y, z = 0) => { const g = new THREE.Group(), m = ICONS[slot](g), h = group(g); h.scale.setScalar(scale); h.position.set(x, y, z); scene.add(h); return { h, m, y }; };
     const cart = put('cart', 1.25, 2.05, 0.1), around = [put('price', 0.42, 0.55, 0.95, -0.4), put('gift', 0.46, 3.75, -0.55, 0.6), put('star', 0.36, 3.7, 1.2, -0.4)];
     return t => { cart.m(t); around.forEach((o, i) => { o.m((t + i / 3) % 1); o.h.position.y = o.y + 0.09 * sin(TAU * (t + i / 3)); }); };
   },
 };
+function trio(hero, small) {
+  stage(1920, 840, 2.1, 4.6); const put = (make, scale, x, y, z = 0) => { const g = new THREE.Group(), m = make(g), h = group(g); h.scale.setScalar(scale); h.position.set(x, y, z); scene.add(h); return { h, m, y }; };
+  const main = put(hero ? ICONS[hero] : g => badge(g, WHOLE), hero ? 1.2 : 1.32, 2.15, 0.02), around = [[0.44, 0.35, 0.9, -0.4], [0.42, 3.9, -0.8, 0.6], [0.38, 3.85, 1.15, -0.4]].map(([scale, x, y, z], i) => put(ICONS[small[i]], scale, x, y, z));
+  return t => { main.m(t); around.forEach((o, i) => { o.m((t + i / 3) % 1); o.h.position.y = o.y + 0.08 * sin(TAU * (t + i / 3)); }); };
+}
 function openScene(name) { update = SCENES[name](); }
 function frame(t) { update(t); return shot(); }
 window.studio = { init, openIcon, openScene, frame };

@@ -32,6 +32,7 @@ import { isTelegramCustomer, telegramCustomerId, telegramIdFrom } from '../src/u
 import { createTelegramApi, TelegramError } from '../src/telegram/api.js';
 import { channelTarget, groupLink } from '../src/telegram/channel.js';
 import { createEmojiPack, createUi, EMOJI } from '../src/telegram/emoji.js';
+import { newsText } from '../src/telegram/news.js';
 import { createTelegramShop, renderQr } from '../src/telegram/shop.js';
 import * as views from '../src/telegram/views.js';
 
@@ -429,7 +430,7 @@ describe('Telegram shop with the real order engine', () => {
     await t.say('/start');
     expect(texts()).not.toMatch(tools);
     const before = t.calls.length;
-    const actions = ['dlist', 'news', 'npost:1:kenh', 'ndrop:1', ...['dopen', 'dgive', 'dtalk', 'dask', 'ddone', 'dsend', 'ddrop'].map(name => `${name}:CN_123456:1`)];
+    const actions = ['dlist', 'news', 'npost:1:kenh', 'ndrop:1', 'nkind:1:sale', ...['dopen', 'dgive', 'dtalk', 'dask', 'ddone', 'dsend', 'ddrop'].map(name => `${name}:CN_123456:1`)];
     for (const data of actions) await t.tap(data);
     expect(t.calls.slice(before).map(entry => entry.method)).toEqual(actions.map(() => 'answerCallbackQuery'));
     t.advance(11_000);
@@ -741,16 +742,15 @@ describe('the bot as the only voice of the shop', () => {
     await t.owner.say('/thongbao');
     expect(t.owner.last().params.reply_markup).toMatchObject({ force_reply: true });
     await t.owner.say('Giảm giá cuối tuần');
-    const [preview] = t.calls.filter(c => c.method === 'copyMessage');
-    expect(preview.params).toMatchObject({ chat_id: 777, from_chat_id: 777 });
+    const preview = t.calls.findLast(c => c.method === 'sendAnimation');
+    expect(preview.params).toMatchObject({ chat_id: 777, height: 420, caption: '🎁 <b>Giảm giá cuối tuần</b>' });
     expect(posted(t)).toHaveLength(0);
     const keys = t.owner.last().params.reply_markup.inline_keyboard.flat().map(b => b.text);
-    expect(keys.join()).toMatch(/Đăng kênh và nhóm.*Chỉ kênh.*Chỉ nhóm.*Soạn lại.*Bỏ/);
+    expect(keys.join()).toMatch(/Đăng kênh và nhóm.*Chỉ kênh.*Chỉ nhóm.*Thông báo.*Hàng mới.*Ưu đãi.*Lưu ý.*Giữ nguyên bài gốc.*Soạn lại.*Bỏ/);
     const press = t.owner.last().params.reply_markup.inline_keyboard[0][0].callback_data;
     await t.owner.tap(press); await t.owner.tap(press);
     expect(posted(t).map(c => c.params.chat_id)).toEqual([CHANNEL, GROUP]);
-    expect(posted(t).every(c => c.params.from_chat_id === 777 && c.params.reply_markup.inline_keyboard.flat().some(b => b.url === 'https://cenarstore.xyz'))).toBe(true);
-    expect(posted(t)[0].params.message_id).not.toBe(preview.params.message_id);
+    expect(posted(t).every(c => c.method === 'sendAnimation' && c.params.caption === preview.params.caption && c.params.reply_markup.inline_keyboard.flat().some(b => b.url === 'https://cenarstore.xyz'))).toBe(true);
     expect(t.owner.shown()).toMatch(/https:\/\/t\.me\/CenarNews\/\d+/);
     expect(t.owner.shown()).toMatch(/https:\/\/t\.me\/CenarChat\/\d+/);
     // Nobody else can start or publish one.
@@ -760,7 +760,7 @@ describe('the bot as the only voice of the shop', () => {
 
   it('keeps the button for a refused place, and removes it when the result is unknown', async () => {
     let error = new TelegramError(403);
-    const t = fixture(online((method, params) => (method === 'copyMessage' && params.chat_id === GROUP ? error : undefined)));
+    const t = fixture(online((method, params) => (method === 'sendAnimation' && params.chat_id === GROUP ? error : undefined)));
     await t.owner.say('/thongbao'); await t.owner.say('Tin mới');
     await t.owner.press('Đăng kênh và nhóm');
     expect(t.owner.shown()).toContain('Đã đăng kênh');
@@ -770,6 +770,50 @@ describe('the bot as the only voice of the shop', () => {
     expect(t.owner.shown()).toContain('Chưa rõ nhóm đã có tin chưa');
     expect(t.owner.last().params.reply_markup.inline_keyboard).toEqual([]);
     expect(posted(t).filter(c => c.params.chat_id === CHANNEL)).toHaveLength(1);
+  });
+
+  it('sets out the words as title, text, lists and prices without changing them', () => {
+    const ui = createUi(null, false);
+    expect(newsText(ui, 'sale', 'Ưu đãi <cuối tuần>\n\nChỉ 2 ngày\n- CapCut Pro 30 ngày: 99k -> 65k\n• Canva: 1.200.000đ\n\nHotline 0901.234.567, 100 đơn đầu\nhttps://cenarstore.xyz/a?b=99k'))
+      .toBe('🎁 <b>Ưu đãi &lt;cuối tuần&gt;</b>\n\nChỉ 2 ngày\n<blockquote>✅ CapCut Pro 30 ngày: <s>99k</s> → <b>65k</b>\n✅ Canva: <b>1.200.000đ</b></blockquote>\nHotline 0901.234.567, 100 đơn đầu\nhttps://cenarstore.xyz/a?b=99k');
+    expect(newsText(ui, 'tin', '🔥 Tin nóng')).toBe('<b>🔥 Tin nóng</b>');
+    // A long first line is a paragraph, so the kind names the announcement.
+    expect(newsText(ui, 'luuy', 'a'.repeat(91))).toContain(`<b>Lưu ý</b>\n\n${'a'.repeat(91)}`);
+  });
+
+  it('changes the look on request and posts exactly the look that was previewed', async () => {
+    let failure;
+    const t = fixture(online((method, params) => (method === 'sendAnimation' && params.chat_id === 777 ? failure : undefined)));
+    await t.owner.say('/thongbao'); await t.owner.say('Về hàng rồi nhé', { message_id: 9201 });
+    const mine = () => t.calls.filter(c => c.params.chat_id === 777 && /^(copyMessage|sendAnimation)$/.test(c.method)).at(-1);
+    expect(mine().params.caption).toMatch(/^📦/);
+    const old = t.owner.last().params.reply_markup.inline_keyboard.flat();
+    await t.owner.press('Mẫu Thông báo');
+    expect(mine().params.caption).toBe('🚀 <b>Về hàng rồi nhé</b>');
+    expect(t.calls.filter(c => c.method === 'deleteMessage' && c.params.chat_id === 777)).toHaveLength(2);
+    // A look that could not be shown is not the one that gets posted.
+    const keys = t.owner.last().params.reply_markup.inline_keyboard.flat(), tap = name => t.owner.tap(keys.find(b => b.text.includes(name)).callback_data);
+    failure = new TelegramError('NETWORK');
+    await tap('Lưu ý');
+    failure = undefined;
+    await tap('Chỉ kênh');
+    expect(posted(t).map(c => c.params.caption)).toEqual(['🚀 <b>Về hàng rồi nhé</b>']);
+    // Half posted: the look stays the same everywhere.
+    const before = t.calls.length;
+    await t.owner.tap(old.find(b => b.text.includes('Lưu ý')).callback_data);
+    expect(t.calls.slice(before).map(c => c.method)).toEqual(['answerCallbackQuery']);
+  });
+
+  it('keeps the owner\'s own photo, styling and long text', async () => {
+    const t = fixture(online());
+    const announce = async (text, extra) => { await t.owner.say('/thongbao'); await t.owner.say(text, extra); await t.owner.press('Chỉ kênh'); return posted(t).at(-1); };
+    const photo = await announce(undefined, { message_id: 9301, photo: [{}], caption: 'Sale Tết\n- Canva 99k' });
+    expect(photo).toMatchObject({ method: 'copyMessage', params: { from_chat_id: 777, caption: '🎁 <b>Sale Tết</b>\n\n<blockquote>✅ Canva <b>99k</b></blockquote>' } });
+    const styled = await announce('Tin đậm', { message_id: 9302, entities: [{ type: 'bold', offset: 0, length: 3 }] });
+    expect(styled.method).toBe('copyMessage');
+    expect(styled.params.caption).toBeUndefined();
+    const long = await announce(`Tin dài\n${'nội dung '.repeat(150)}`, { message_id: 9303 });
+    expect(long).toMatchObject({ method: 'sendMessage', params: { text: expect.stringMatching(/^🚀 <b>Tin dài<\/b>/) } });
   });
 
   it('never mistakes goods for an announcement', async () => {

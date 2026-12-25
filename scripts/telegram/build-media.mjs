@@ -95,7 +95,13 @@ const dust = (t, count) => Array.from({ length: count }, (_, i) => {
   return `<circle cx="${x}" cy="${y}" r="${1.4 + i % 3}" fill="${i % 3 ? '#7BE7C6' : '#FFC98A'}" opacity="${0.12 + 0.3 * Math.sin(Math.PI * y / H)}"/>`;
 }).join('');
 
+const newsBanner = (title, line, warm = '#EF5B45') => ({ seconds: LOOP, height: 420, back: t => `${backdrop(t, '#1FA883', warm)}${dust(t, 18)}${pool(712, 376, 190, 0.6)}`,
+  front: () => `<g ${FONT}><rect x="56" y="92" width="214" height="42" rx="21" fill="#7BE7C6" fill-opacity=".14" stroke="#7BE7C6" stroke-opacity=".55"/>
+    <text x="164" y="120" font-size="20" font-weight="700" fill="#A6F3DB" text-anchor="middle" letter-spacing="2">CENAR STORE</text>
+    <text x="54" y="232" font-size="78" font-weight="800" fill="#FFF7EA">${title}</text><text x="57" y="296" font-size="27" font-weight="600" fill="#DCEBE4">${line}</text></g>` });
 const VIDEOS = {
+  news: newsBanner('Thông báo', 'Tin mới từ shop'), 'news-sale': newsBanner('Ưu đãi', 'Giá tốt tại Cenar Store', '#FF5F8A'),
+  'news-new': newsBanner('Hàng mới', 'Vừa có tại Cenar Store', '#6A4DF0'), 'news-note': newsBanner('Lưu ý', 'Bạn đọc giúp shop nhé', '#F2A33A'),
   home: { seconds: 10, back: t => `${backdrop(t, '#1FA883', '#EF5B45')}${dust(t, 24)}${pool(702, 470, 240, 0.6)}`,
     front: () => `<g ${FONT}><rect x="56" y="98" width="196" height="42" rx="21" fill="#7BE7C6" fill-opacity=".14" stroke="#7BE7C6" stroke-opacity=".55"/>
       <text x="155" y="126" font-size="20" font-weight="700" fill="#A6F3DB" text-anchor="middle" letter-spacing="3">AUTO BUY</text>
