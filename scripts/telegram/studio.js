@@ -350,7 +350,7 @@ const SCENES = {
   home() {
     stage(1920, 1080, 2.7, 4.6); const put = (slot, scale) => { const g = new THREE.Group(), move = ICONS[slot](g), holder = group(g); holder.scale.setScalar(scale); scene.add(holder); return { holder, move }; };
     const medal = new THREE.Group(), mark = { holder: group(medal), move: badge(medal, WHOLE) }; mark.holder.scale.setScalar(1.42); scene.add(mark.holder);
-    const around = ['chatgpt', 'capcut', 'vpn', 'grok', 'star', 'adobe', 'book', 'perplexity'].map(slot => put(slot, 0.42)), low = ['cart', 'qr', 'gift'].map((slot, i) => { const o = put(slot, 0.33); o.holder.position.set(-3.9 + i * 0.84, -2.02, 0); return o; });
+    const around = ['chatgpt', 'capcut', 'discord', 'claude', 'star', 'adobe', 'book', 'rocket'].map(slot => put(slot, 0.42)), low = ['cart', 'globe', 'gift'].map((slot, i) => { const o = put(slot, 0.33); o.holder.position.set(-3.9 + i * 0.84, -2.02, 0); return o; });
     return t => { mark.holder.position.set(2.25, 0.05 + 0.06 * sin(TAU * t * 3), 0); mark.move((t * 4) % 1); around.forEach((o, i) => { const a = TAU * (i / 8 + t); o.holder.position.set(2.25 + 2.05 * cos(a), 0.05 - 0.92 * sin(a) + 0.06 * sin(TAU * (t * 3 + i / 8)), 1.5 * sin(a)); o.holder.scale.setScalar(0.4 + 0.07 * sin(a)); o.move((t * 4 + i / 8) % 1); }); low.forEach(o => o.move((t * 4) % 1)); };
   },
   work() {

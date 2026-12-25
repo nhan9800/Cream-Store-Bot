@@ -28,11 +28,11 @@ import { getLeaderboardRows } from '../src/services/leaderboardService.js';
 import { queueCustomerRoleSync } from '../src/services/customerRoleSyncService.js';
 import { buildOrderLogV2Update } from '../src/utils/embeds.js';
 import { STORE_ONE_GUILD_ID } from '../src/utils/locale.js';
+import { telegramShopServices } from '../src/telegram/index.js';
 import { isTelegramCustomer, telegramCustomerId, telegramIdFrom } from '../src/utils/telegramCustomer.js';
 import { createTelegramApi, TelegramError } from '../src/telegram/api.js';
 import { channelTarget, groupLink } from '../src/telegram/channel.js';
 import { createEmojiPack, createUi, EMOJI } from '../src/telegram/emoji.js';
-import { telegramShopServices } from '../src/telegram/index.js';
 import { createTelegramShop, renderQr } from '../src/telegram/shop.js';
 import * as views from '../src/telegram/views.js';
 
