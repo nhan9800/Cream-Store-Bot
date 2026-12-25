@@ -45,6 +45,12 @@ export function registerCtvRoutes(app, { self }) {
     return work(id, req, res);
   });
 
+  // The terms on the recruitment page. Nothing about any person.
+  app.get('/api/bot/ctv/program', handle(async () => {
+    const { active, isFull, remaining, capacity } = getCtvRecruitmentSnapshot(config.guildId), settings = commissionSettings(config.guildId);
+    return { percent: settings.rate_bp / 100, holdDays: settings.hold_days, linkDays: settings.link_days, minPayout: settings.min_payout, recruitment: { active, isFull, remaining, capacity } };
+  }));
+
   app.get('/api/bot/ctv/me', own(async (id, req) => {
     const page = ctvPage(config.guildId, id, { hasRole: await hasLiveCtvRole(config.guildId, id, req.app.locals.discordClient) });
     if (page.isCtv) return { ...page, telegram: getTelegramShopUsername() };

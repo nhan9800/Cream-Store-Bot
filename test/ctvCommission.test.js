@@ -221,6 +221,8 @@ describe('only the CTV role opens the page', () => {
   it('website: page, prices and withdrawals all need the role and the right account', async () => {
     expect((await call('/ctv/me')).body.data).toMatchObject({ isCtv: true, code });
     expect((await call('/ctv/prices')).body.data.length).toBeGreaterThan(0);
+    const program = (await call('/ctv/program', { id: BUYER })).body.data;
+    expect(Object.keys(program).sort()).toEqual(['holdDays', 'linkDays', 'minPayout', 'percent', 'recruitment']);
     const stranger = (await call('/ctv/me', { id: BUYER })).body.data;
     expect(stranger).toMatchObject({ isCtv: false, percent: 5 }); expect(stranger).not.toHaveProperty('orders');
     roles.set(CTV, new Set());
