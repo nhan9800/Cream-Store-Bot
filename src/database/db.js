@@ -1620,6 +1620,22 @@ export function initDatabase() {
     );
     CREATE INDEX IF NOT EXISTS idx_referral_events ON referral_events (referrer_id);
 
+    -- CTV commission: see src/services/commissionService.js
+    CREATE TABLE IF NOT EXISTS ctv_commission_settings (guild_id TEXT PRIMARY KEY, rate_bp INTEGER NOT NULL, hold_days INTEGER NOT NULL,
+      link_days INTEGER NOT NULL, min_payout INTEGER NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS ctv_commission_rates (guild_id TEXT NOT NULL, product_id INTEGER NOT NULL, rate_bp INTEGER NOT NULL,
+      updated_by TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (guild_id, product_id));
+    CREATE TABLE IF NOT EXISTS referral_bindings (guild_id TEXT NOT NULL, customer_id TEXT NOT NULL, referrer_id TEXT NOT NULL, source TEXT NOT NULL,
+      bound_at TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (guild_id, customer_id));
+    CREATE TABLE IF NOT EXISTS order_referrals (order_code TEXT PRIMARY KEY, guild_id TEXT NOT NULL, referrer_id TEXT NOT NULL, buyer_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('CTV','FRIEND')), rate_bp INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, created_at TEXT NOT NULL,
+      settled_at TEXT, edited_by TEXT, edited_at TEXT);
+    CREATE INDEX IF NOT EXISTS idx_order_referrals_referrer ON order_referrals (guild_id, referrer_id, kind);
+    CREATE TABLE IF NOT EXISTS ctv_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, ctv_id TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0),
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','PAID','REJECTED')), bank_name TEXT NOT NULL, account_tail TEXT NOT NULL,
+      bank_encrypted TEXT, reason TEXT, requested_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_ctv_payouts_one_pending ON ctv_payouts (guild_id, ctv_id) WHERE status = 'PENDING';
+
     CREATE TABLE IF NOT EXISTS member_birth_months (
       guild_id TEXT NOT NULL, customer_id TEXT NOT NULL,
       month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
@@ -1890,6 +1906,7 @@ export function initDatabase() {
   ensureColumn('partners', 'collaboration_plan', 'TEXT');
   ensureColumn('partners', 'agreed_terms', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('partners', 'server_created_at', 'TEXT');
+  ensureColumn('ctv_applications', 'contact_encrypted', 'TEXT');
   ensureColumn('ctv_settings', 'category_id', 'TEXT');
   ensureColumn('ctv_settings', 'chat_channel_id', 'TEXT');
   ensureColumn('ctv_settings', 'order_log_channel_id', 'TEXT');

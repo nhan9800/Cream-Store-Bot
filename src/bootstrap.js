@@ -353,7 +353,7 @@ export async function buildClient({ serveStartupReads = false, connect = false, 
 
     // Slash-command definitions live in Discord, not in the running process.
     // Republish them on every production restart so newly added options (for
-    // example so_ngay on /order and /oder) always match the deployed source.
+    // example so_ngay on /order) always match the deployed source.
     try {
       const commandData = commandDefinitions(commands);
       const rest = new REST({ version: '10' }).setToken(config.botToken);
@@ -431,6 +431,11 @@ export async function buildClient({ serveStartupReads = false, connect = false, 
         await publishTermsBoard(readyClient)
           .then(board => console.log(`[TERMS-BOARD] status=${board.status} message=${board.messageId} removed=${board.removed}`))
           .catch(error => console.error('[TERMS-BOARD]', error.code ?? error.name));
+        // Rewards `/referral` promises, paid into the shop wallet once the friend's first order is settled.
+        const { settleFriendRewards } = await import('./services/commissionService.js');
+        const settle = () => { try { settleFriendRewards(); } catch (error) { console.error('[REFERRAL]', error.code || error.name); } };
+        settle();
+        setInterval(settle, 30 * 60_000).unref();
         await publishGeminiTermsAddendum(readyClient)
           .then(messageId => console.log(`[GEMINI-TERMS] message=${messageId}`))
           .catch(error => console.error('[GEMINI-TERMS]', error.code || error.message));

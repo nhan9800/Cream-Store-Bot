@@ -37,6 +37,7 @@ import { buildTicketWelcomeV2, buildTicketControlComponents } from '../utils/emb
 import { buildTicketChannelName, parseMoneyInput, buildOrderLogContent } from '../utils/formatters.js';
 import { ensureRateLimit } from '../services/abuseService.js';
 import { isCustomerCtv } from '../services/ctvService.js';
+import { attachReferral } from '../services/commissionService.js';
 import { buildCtvPriorityNotice } from '../services/ctvOrderLogService.js';
 import { getWalletBalance } from '../services/walletService.js';
 import { sendOrRefreshPaymentQr } from '../services/paymentService.js';
@@ -341,6 +342,7 @@ export async function handleProductPurchaseFlow(interaction, productId, expected
         orderLogChannelId: guildConfig.order_log_channel_id ?? null,
         createdById: interaction.client.user.id,
       });
+      attachReferral(order);
 
       // Kiểm tra số dư ví trước khi thanh toán
       const currentBalance = getWalletBalance(interaction.guildId, interaction.user.id);

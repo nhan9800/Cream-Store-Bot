@@ -1,11 +1,14 @@
 import { db } from '../database/db.js';
 import crypto from 'node:crypto';
+import { addWalletBalance } from './walletService.js';
 
 // ═══════════════════════════════════════════════
 // Referral Service — Code generation, tracking, rewards
 // ═══════════════════════════════════════════════
 
-const REFERRAL_REWARD_AMOUNT = 10000; // 10,000đ per successful referral
+export const REFERRAL_REWARD_AMOUNT = 10000; // 10,000đ per successful referral
+/** Smallest first order that earns the reward, so it never costs more than a tenth of a sale. */
+export const FRIEND_MIN_ORDER = 100_000;
 
 /**
  * Generate a unique referral code
@@ -57,15 +60,8 @@ export function recordReferral(guildId, referrerId, referredId, orderCode) {
       'UPDATE referral_codes SET total_referrals = total_referrals + 1, total_earned = total_earned + ? WHERE guild_id = ? AND customer_id = ?'
     ).run(REFERRAL_REWARD_AMOUNT, guildId, referrerId);
 
-    // Credit wallet
-    db.prepare(
-      'UPDATE customer_profiles SET wallet_balance = wallet_balance + ? WHERE guild_id = ? AND customer_id = ?'
-    ).run(REFERRAL_REWARD_AMOUNT, guildId, referrerId);
-
-    // Record wallet transaction
-    db.prepare(
-      "INSERT INTO wallet_transactions (guild_id, customer_id, amount, type, description, related_code) VALUES (?, ?, ?, 'REFERRAL_REWARD', ?, ?)"
-    ).run(guildId, referrerId, REFERRAL_REWARD_AMOUNT, `Thưởng giới thiệu khách mới ${referredId}`, orderCode);
+    // Credit wallet and its history together, also for a referrer without a profile yet
+    addWalletBalance(guildId, referrerId, REFERRAL_REWARD_AMOUNT, 'REFERRAL_REWARD', 'Thưởng giới thiệu khách mới', orderCode);
   });
 
   tx();

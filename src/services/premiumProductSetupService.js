@@ -12,6 +12,7 @@ import { buildTicketWelcomeV2, buildTicketControlComponents } from '../utils/emb
 import { buildOrderLogContent, buildTicketChannelName } from '../utils/formatters.js';
 import { canOpenMultipleOrderTickets, TICKET_MEMBER_PERMISSIONS } from '../utils/permissions.js';
 import { isCustomerCtv } from './ctvService.js';
+import { attachReferral } from './commissionService.js';
 import { buildCtvPriorityNotice } from './ctvOrderLogService.js';
 import { ensureRateLimit } from './abuseService.js';
 import { config } from '../config.js';
@@ -475,6 +476,7 @@ async function handlePremiumBuyOrder(interaction, productName, quantity, totalPr
       orderLogChannelId: guildConfig.order_log_channel_id ?? null,
       createdById: interaction.client.user.id,
     });
+    attachReferral(order);
 
     const currentBalance = getWalletBalance(interaction.guildId, interaction.user.id);
     if (currentBalance >= totalPrice && totalPrice > 0) {

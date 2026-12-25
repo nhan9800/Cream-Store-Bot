@@ -1,4 +1,5 @@
 import { isGeminiSalePaused, GEMINI_PAUSE_NOTICE } from '../config/geminiProAntigravity202611.js';
+import { attachReferral } from './commissionService.js';
 import { aiProductDuration, aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import {
   ActionRowBuilder,
@@ -526,6 +527,7 @@ async function createVerifiedOrderFromInteraction(interaction, ticket, product, 
     orderLogChannelId: guildConfig.order_log_channel_id,
     createdById: interaction.client.user.id,
   });
+  attachReferral(order);
 
   const orderLogChannel = await interaction.guild.channels.fetch(guildConfig.order_log_channel_id);
   const logMessage = await orderLogChannel.send({ content: buildOrderLogContent(order) });

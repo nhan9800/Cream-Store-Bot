@@ -20,6 +20,9 @@ import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolic
 import { db, nowIso } from '../database/db.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
 import { CLAUDE_PRO_TERMS_VERSION, acceptClaudeProTerms, isClaudeProProduct } from '../config/claudeProTerms202611.js';
+import { attachReferral, bindReferral } from './commissionService.js';
+import { hasLiveCtvRole } from './ctvService.js';
+import { registerCtvRoutes } from './ctvRoutes.js';
 import { getCapcutWebCheckoutPrice } from './capcutPricingService.js';
 import { config } from '../config.js';
 import { getAiKnowledge } from './aiKnowledgeService.js';
@@ -1039,6 +1042,10 @@ export function registerBotApiRoutes(app) {
     // ── CUSTOMER PROFILE — info + spending stats ──────────────
     const ownsInbox = (req, id) => config.guildId === STORE_ONE_GUILD_ID && /^\d{17,20}$/.test(id)
         && canAccessCustomerResource(req, id, true);
+    registerCtvRoutes(app, { self: req => {
+        const id = String(req.header('x-discord-id') || '');
+        return ownsInbox(req, id) ? id : null;
+    } });
     app.post('/api/bot/customer/:discord_id/rewards', (req, res) => {
         const id = req.params.discord_id;
         res.set('Cache-Control','private, no-store');
@@ -1689,7 +1696,7 @@ export function registerBotApiRoutes(app) {
                 };
             } else {
                 catalogProduct = db.prepare(`
-                    SELECT id, name, price, duration_months, product_key, guild_id, service_type
+                    SELECT id, name, price, duration_months, product_key, guild_id, service_type, ctv_price
                     FROM product_catalog
                     WHERE id = ? AND is_active = 1
                     LIMIT 1
@@ -1709,6 +1716,11 @@ export function registerBotApiRoutes(app) {
             if (!catalogProduct || !Number.isFinite(unitPrice) || unitPrice <= 0) {
                 return res.status(400).json({ ok: false, error: 'Sản phẩm không thể checkout trực tuyến.' });
             }
+            // Collaborators pay the collaborator price here too, like on Discord.
+            const ctvPrice = Number(catalogProduct.ctv_price), hasCtvPrice = !collectibleMetadata && ctvPrice > 0 && ctvPrice < unitPrice;
+            const buysAsCtv = hasCtvPrice && ownsInbox(req, customerId) && await hasLiveCtvRole(config.guildId, customerId, req.app.locals.discordClient);
+            const retailPrice = unitPrice;
+            if (buysAsCtv) unitPrice = ctvPrice;
 
             if (isClaudeProProduct(catalogProduct)) {
                 const termsAccepted = req.body.claudeTermsAccepted === true;
@@ -1827,8 +1839,14 @@ export function registerBotApiRoutes(app) {
                 }
 
                 if (isCapcutProduct(catalogProduct)) {
-                    unitPrice = getCapcutWebCheckoutPrice(catalogProduct.id, requestedItem.expected_price);
+                    unitPrice = getCapcutWebCheckoutPrice(catalogProduct.id, requestedItem.expected_price, buysAsCtv);
                     totalAmount = unitPrice * quantity;
+                }
+
+                // The cart still shows the other price: the buyer just became, or is no longer, a collaborator.
+                if (hasCtvPrice && requestedItem.expected_price === (buysAsCtv ? retailPrice : ctvPrice)) {
+                    throw Object.assign(new Error('Giá sản phẩm vừa cập nhật. Hãy kiểm tra giá mới rồi xác nhận lại.'),
+                        { code: 'PRICE_CHANGED', current_price: unitPrice, product_id: catalogProduct.id });
                 }
 
                 const newOrderCode = generateUniqueOrderCode();
@@ -1893,6 +1911,10 @@ export function registerBotApiRoutes(app) {
             const created = createOrReuseOrder.immediate();
             order = created.order;
             reusedRequest = created.reused;
+            if (!reusedRequest && ownsInbox(req, customerId)) {
+                if (typeof req.body.refCode === 'string') bindReferral({ guildId, customerId, code: req.body.refCode, source: 'WEBSITE' });
+                attachReferral(order);
+            }
             // Never recalculate a reused invoice or wallet debit at today's price.
             totalAmount = Number(order.total_amount);
             orderCode = order.order_code;
@@ -2126,7 +2148,7 @@ export function registerBotApiRoutes(app) {
             if (e?.code === 'DECOR_PRICE_CHANGED') {
                 return res.status(409).json({ ok: false, code: e.code, current_price: e.currentPrice, error: e.message });
             }
-            if (e?.code === 'CAPCUT_PRICE_CHANGED') {
+            if (e?.code === 'CAPCUT_PRICE_CHANGED' || e?.code === 'PRICE_CHANGED') {
                 return res.status(409).json({ ok: false, code: e.code, current_price: e.current_price,
                     product_id: e.product_id, error: e.message });
             }

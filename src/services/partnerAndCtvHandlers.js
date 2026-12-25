@@ -26,6 +26,10 @@ import {
 } from './partnerService.js';
 import {
   addCtvApplication,
+  discardCtvApplication,
+  getCtvApplicationById,
+  parseCtvContact,
+  readContact,
   approveCtvApplication,
   getCtvRecruitmentSnapshot,
   getCtvSettings,
@@ -494,23 +498,80 @@ export async function handleCtvApplyStart(interaction) {
     .setMinLength(20)
     .setMaxLength(800)
     .setPlaceholder('Mô tả cách bạn bán hàng, chăm sóc và xử lý khi khách cần hỗ trợ.');
+  const contactInput = (id, label, placeholder, maxLength) => new TextInputBuilder().setCustomId(id).setLabel(label)
+    .setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(maxLength).setPlaceholder(placeholder);
   modal.addComponents(
+    ...[contactInput('name', 'Họ và tên', 'Nguyễn Văn A', 60), contactInput('phone', 'Số điện thoại', '0912 345 678', 20),
+      contactInput('zalo', 'Số Zalo', 'Ghi lại nếu trùng số điện thoại', 20)].map((input) => new ActionRowBuilder().addComponents(input)),
     new ActionRowBuilder().addComponents(sourceInput),
     new ActionRowBuilder().addComponents(reasonInput),
   );
   await interaction.showModal(modal);
 }
 
+const maskPhone = (value) => `${value.slice(0, 3)}••••${value.slice(-3)}`;
+
+/**
+ * One path for the Discord form and the website form. Phone numbers never go into
+ * the review channel: reviewers open them with a button.
+ */
+export async function submitCtvApplication(guild, applicantId, input) {
+  const settings = getCtvSettings(guild.id), E = createEmojiResolver(guild.id);
+  const { contact, error } = parseCtvContact(input);
+  if (error) return { created: false, reason: 'INVALID', message: error };
+  const source = stripDiscordUnicode(String(input.source ?? '')).trim().slice(0, 300), reason = stripDiscordUnicode(String(input.reason ?? '')).trim().slice(0, 1000);
+  if (!source) return { created: false, reason: 'INVALID', message: 'Hãy cho shop biết bạn bán ở đâu.' };
+  if (reason.length < 20) return { created: false, reason: 'INVALID', message: 'Kế hoạch bán hàng cần ít nhất 20 ký tự.' };
+  const approveChannel = settings.approve_channel_id && await guild.channels.fetch(settings.approve_channel_id).catch(() => null);
+  if (!approveChannel?.isTextBased()) throw new Error('Không tìm thấy kênh duyệt CTV.');
+  const result = addCtvApplication(guild.id, applicantId, source, reason, contact);
+  if (!result.created) return result;
+  const application = result.application;
+  const container = new ContainerBuilder().setAccentColor(accentFor('warning'));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${E('cenar_ctv')} Hồ sơ CTV #${application.id}`));
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
+    `${E('cenar_verified')} **Ứng viên:** <@${applicantId}> · \`${applicantId}\``,
+    `${E('cenar_partner')} **Họ tên:** ${contact.name}`,
+    `${E('cenar_support')} **Điện thoại:** ${maskPhone(contact.phone)} · **Zalo:** ${maskPhone(contact.zalo)}`,
+    result.snapshot.active ? `${E('cenar_price')} **Slot lúc nộp:** còn ${result.snapshot.remaining}/${result.snapshot.capacity} vị trí` : null,
+    `${E('cenar_announce')} **Nguồn khách:** ${source}`,
+    `${E('cenar_support')} **Kế hoạch:**\n> ${reason.replace(/\n/g, '\n> ')}`,
+    `-# Bấm “Xem số liên hệ” để xem đủ số. Khi duyệt, bot tự cấp role CTV, mở danh mục nội bộ và áp dụng giá CTV vào đơn hàng.`,
+  ].filter(Boolean).join('\n')));
+  const components = addReviewButtons(container, E, `ctv:approve-app:${application.id}`, `ctv:reject-app:${application.id}`, 'Duyệt CTV');
+  components[1].addComponents(new ButtonBuilder().setCustomId(`ctv:contact:${application.id}`).setLabel('Xem số liên hệ').setStyle(ButtonStyle.Secondary));
+  try {
+    await approveChannel.send({ components, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+  } catch (sendError) {
+    discardCtvApplication(application.id);
+    throw new Error('Chưa gửi được hồ sơ tới shop. Vui lòng thử lại sau.', { cause: sendError });
+  }
+  return result;
+}
+
+export async function handleCtvContact(interaction, applicationId) {
+  if (!await reviewerGuard(interaction)) return;
+  const application = getCtvApplicationById(applicationId), contact = application?.guild_id === interaction.guildId ? readContact(application) : null;
+  await interaction.reply(cardPayload(interaction.guildId, {
+    tone: contact ? 'primary' : 'warning',
+    title: `Liên hệ hồ sơ CTV #${applicationId}`,
+    lines: contact ? [`**Họ tên:** ${contact.name}`, `**Điện thoại:** ${contact.phone}`, `**Zalo:** ${contact.zalo}${contact.zalo.startsWith('0') ? ` · https://zalo.me/${contact.zalo}` : ''}`]
+      : ['Hồ sơ này không có số liên hệ.'],
+    ephemeral: true,
+  }));
+}
+
 export async function handleCtvApplyModal(interaction) {
   const E = createEmojiResolver(interaction.guildId);
-  const settings = getCtvSettings(interaction.guildId);
   await interaction.deferReply({ flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
   try {
-    const approveChannel = await interaction.guild.channels.fetch(settings.approve_channel_id).catch(() => null);
-    if (!approveChannel?.isTextBased()) throw new Error('Không tìm thấy kênh duyệt CTV.');
-    const source = stripDiscordUnicode(interaction.fields.getTextInputValue('source'));
-    const reason = stripDiscordUnicode(interaction.fields.getTextInputValue('reason'));
-    const result = addCtvApplication(interaction.guildId, interaction.user.id, source, reason);
+    const field = (name) => interaction.fields.getTextInputValue(name);
+    const result = await submitCtvApplication(interaction.guild, interaction.user.id,
+      { name: field('name'), phone: field('phone'), zalo: field('zalo'), source: field('source'), reason: field('reason') });
+    if (result.reason === 'INVALID') {
+      return interaction.editReply(cardPayload(interaction.guildId, { tone: 'warning', title: 'Hồ sơ chưa gửi được', lines: [result.message, 'Bấm lại nút đăng ký để điền lại nhé.'] }));
+    }
     if (result.reason === 'FULL') {
       await publishCtvRecruitmentPanel(interaction.guild).catch(() => null);
       return interaction.editReply(cardPayload(interaction.guildId, {
@@ -529,35 +590,13 @@ export async function handleCtvApplyModal(interaction) {
         lines: [`${E('cenar_cooldown')} Hồ sơ \`#${result.application.id}\` của bạn đang chờ Admin xét duyệt.`],
       }));
     }
-    const application = result.application;
-    const container = new ContainerBuilder().setAccentColor(accentFor('warning'));
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${E('cenar_ctv')} Hồ sơ CTV #${application.id}`));
-    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
-      `${E('cenar_verified')} **Ứng viên:** <@${interaction.user.id}> · \`${interaction.user.id}\``,
-      result.snapshot.active ? `${E('cenar_price')} **Slot lúc nộp:** còn ${result.snapshot.remaining}/${result.snapshot.capacity} vị trí` : null,
-      `${E('cenar_announce')} **Nguồn khách:** ${source}`,
-      `${E('cenar_support')} **Kế hoạch:**\n> ${reason.replace(/\n/g, '\n> ')}`,
-      `-# Khi duyệt, bot tự cấp role CTV, mở danh mục nội bộ và áp dụng giá CTV vào đơn hàng.`,
-    ].filter(Boolean).join('\n')));
-    await approveChannel.send({
-      components: addReviewButtons(
-        container,
-        E,
-        `ctv:approve-app:${application.id}`,
-        `ctv:reject-app:${application.id}`,
-        'Duyệt CTV',
-      ),
-      flags: MessageFlags.IsComponentsV2,
-      allowedMentions: { parse: [] },
-    });
     return interaction.editReply(cardPayload(interaction.guildId, {
       tone: 'success',
       title: 'Đã tiếp nhận hồ sơ CTV',
       lines: [
-        `${E('cenar_verified')} Hồ sơ \`#${application.id}\` đã được chuyển tới đội ngũ xét duyệt.`,
+        `${E('cenar_verified')} Hồ sơ \`#${result.application.id}\` đã được chuyển tới đội ngũ xét duyệt.`,
         result.snapshot.active ? `${E('cenar_price')} Hiện còn **${result.snapshot.remaining}/${result.snapshot.capacity} vị trí**; slot chỉ được giữ khi Admin duyệt.` : null,
-        `${E('cenar_cooldown')} Kết quả và quyền truy cập sẽ được gửi qua tin nhắn riêng.`,
+        `${E('cenar_cooldown')} Shop sẽ liên hệ bạn qua Zalo hoặc Discord.`,
       ],
     }));
   } catch (error) {

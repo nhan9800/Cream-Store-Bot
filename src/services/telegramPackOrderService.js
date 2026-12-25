@@ -32,7 +32,7 @@ export function ensureTelegramPackTable(db) {
  */
 export function createTelegramPackOrders({ db, findPack, createOrder, readOrder, markOrderCompleted, saveDelivery, cancelOrder, createTicket,
   payosLink, syncPayos, verifyCancellation, paymentMetadata, encrypt, decrypt, guildConfig, customerFlag, ticketMute,
-  publishOrder = async () => {}, refreshOrder = async () => {}, now = Date.now, id = randomUUID }) {
+  attachReferral = () => {}, publishOrder = async () => {}, refreshOrder = async () => {}, now = Date.now, id = randomUUID }) {
   ensureTelegramPackTable(db);
   const stamp = (ms = now()) => new Date(ms).toISOString();
   const rowOf = code => db.prepare('SELECT * FROM telegram_pack_orders WHERE order_code=?').get(code);
@@ -96,6 +96,7 @@ export function createTelegramPackOrders({ db, findPack, createOrder, readOrder,
       db.prepare('UPDATE telegram_pack_orders SET order_code=?,updated_at=? WHERE quote_id=?').run(order.order_code, stamp(), quoteId);
       return { orderCode: order.order_code, reused: false };
     }).immediate();
+    if (!result.reused) attachReferral(readOrder(result.orderCode), { now: now() });
     // Staff see the order on Discord. A failed post never blocks the buyer.
     if (!result.reused) await publishOrder(client, readOrder(result.orderCode)).catch(() => {});
     return result;

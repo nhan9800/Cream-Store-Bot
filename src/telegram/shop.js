@@ -3,6 +3,8 @@ import QRCode from 'qrcode';
 import sharp from 'sharp';
 import { filterSupplierOffers, parseSupplierSearch } from '../utils/supplierAutobuyFinder.js';
 import { noelPack, noelSale } from '../services/noelOffers.js';
+import { bindReferral, ctvPage } from '../services/commissionService.js';
+import { hasLiveCtvRole } from '../services/ctvService.js';
 import { createTelegramLinks } from '../services/telegramLinkService.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { telegramCustomerId } from '../utils/telegramCustomer.js';
@@ -26,7 +28,7 @@ const ORDER_CODE = /^CN_\d{6,20}$/;
 const QUOTE_ID = /^[a-f0-9-]{36}$/i;
 /** Screens with prices, and everything that leads to a new order. Existing orders stay open to everyone. */
 const MEMBERS_ONLY = new Set(['shop', 'list', 'found', 'item', 'buy', 'ok', 'noel', 'nprod', 'nitem', 'nask']);
-const COMMANDS = [['start', 'Mở shop'], ['muahang', 'Chọn gói'], ['donhang', 'Đơn của tôi'], ['hotro', 'Nhắn với shop']]
+const COMMANDS = [['start', 'Mở shop'], ['muahang', 'Chọn gói'], ['donhang', 'Đơn của tôi'], ['hotro', 'Nhắn với shop'], ['ctv', 'Hoa hồng CTV, đăng ký CTV']]
   .map(([command, description]) => ({ command, description }));
 const OWNER_COMMANDS = [...COMMANDS, { command: 'don', description: 'Đơn chờ bạn giao' }, { command: 'thongbao', description: 'Đăng thông báo bằng bot' }];
 const ABOUT = 'Discord, AI, thiết kế, giải trí, game, cùng giá với website Cenar Store. Chọn gói, quét QR và nhận hàng ngay trong chat. Cần giúp thì nhắn shop tại đây.\n\nBấm Bắt đầu để mở shop.';
@@ -337,8 +339,28 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
   }
 
   // ── Routing ─────────────────────────────────────────────────────────────
-  const home = ctx => screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl, groupUrl, waiting: desk.is(ctx.userId) ? store.waitingCount() : null, channel: channel.status(),
-    noelFrom: noelSale(now()) ? noelLowest(noelSale(now())) : null }));
+  /** The collaborator page belongs to the Discord account this buyer linked. */
+  const collaborator = async ctx => {
+    const link = links.of(ctx.userId);
+    return link && await hasLiveCtvRole(STORE_ONE_GUILD_ID, link.discordId) ? ctvPage(STORE_ONE_GUILD_ID, link.discordId, { hasRole: true, now: now() }) : null;
+  };
+  const ctv = async (ctx, index = 0) => {
+    const page = await collaborator(ctx);
+    return page ? screen(ctx, ui => views.ctvView(ui, page, { index: Math.min(999, Number(index) || 0), websiteUrl, shopUrl: username ? `https://t.me/${username}?start=ctv_${page.code}` : null }))
+      : screen(ctx, ui => views.ctvJoinView(ui, { linked: Boolean(links.of(ctx.userId)), websiteUrl }));
+  };
+  /** A collaborator's link only remembers who referred the buyer; the price stays the same. */
+  function referred(ctx, code) {
+    const result = bindReferral({ guildId: STORE_ONE_GUILD_ID, customerId: ctx.customerId, code, source: 'TELEGRAM', now: now() });
+    const text = result.ok || result.reason === 'ALREADY_BOUND' ? null : { SELF: 'Đây là link của chính bạn, nên đơn bạn tự mua không tính hoa hồng.', BUYER_CTV: 'Bạn đang là CTV nên không dùng mã của CTV khác.' }[result.reason]
+      ?? 'Link giới thiệu này không đúng hoặc đã ngừng. Bạn vẫn mua hàng bình thường.';
+    return text ? screen(ctx, ui => views.messageView(ui, 'info', 'Link giới thiệu', text, { icon: 'cart', text: 'Xem các gói', data: 'shop' })) : membersOnly(ctx, shop);
+  }
+  const home = async ctx => {
+    const isCtv = Boolean(await collaborator(ctx));
+    return screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl, groupUrl, waiting: desk.is(ctx.userId) ? store.waitingCount() : null, channel: channel.status(),
+    noelFrom: noelSale(now()) ? noelLowest(noelSale(now())) : null, ctv: isCtv }));
+  };
   const shop = async ctx => { const groups = views.groupOffers(await offers()); return screen(ctx, ui => views.groupsView(ui, groups)); };
   /** Runs `open` for channel members. Anyone else is asked to join, then continues where they stopped. */
   async function membersOnly(ctx, open, fresh = false) {
@@ -387,7 +409,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     nitem: (ctx, index, variant) => noel(ctx, index, variant, (pack, sale) => screen(ctx, ui => saleItemView(ui, sale, pack, index, variant))),
     nask: (ctx, index, variant) => noel(ctx, index, variant, pack => askNoel(ctx, pack, index, variant)),
     web: (ctx, page) => linkedOrders(ctx, Math.min(999, Number(page) || 0)), unweb: ctx => { links.remove(ctx.userId); return linkedOrders(ctx); },
-    home, shop, help, joined, find: ctx => screen(ctx, views.findView),
+    home, shop, help, joined, ctv, find: ctx => screen(ctx, views.findView),
     list: async (ctx, id, page) => {
       const group = views.groupOffers(await offers()).find(item => item.id === id);
       return group ? screen(ctx, ui => views.listView(ui, group, Number(page) || 0)) : shop(ctx);
@@ -446,11 +468,13 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
       if (desk.is(ctx.userId)) { void pack.prepare(username, { force: true }); void ownerCommands(); await channel.connect({ force: true }); }
       const target = /^\/start(?:@\w+)?\s+(\S+)\s*$/i.exec(text)?.[1] ?? '';
       if (target.startsWith('l_')) return redeem(ctx, target.slice(2));
+      if (/^ctv_/i.test(target)) return referred(ctx, target.slice(4));
       return target.toLowerCase() === 'shop' ? membersOnly(ctx, shop) : home(ctx);
     }
     if (command === 'muahang') return membersOnly(ctx, shop);
     if (command === 'donhang') return orders(ctx);
     if (command === 'hotro') return help(ctx);
+    if (command === 'ctv') return ctv(ctx);
     if (command === 'don' && desk.is(ctx.userId)) return desk.list();
     if (command === 'thongbao' && desk.is(ctx.userId)) { desk.idle(); return news.act(ctx, 'news', []); }
     // A photo or file is a question for the shop, not a search.
