@@ -2,6 +2,7 @@ import { db } from '../database/db.js';
 import { config } from '../config.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { SUPPLIER_PROVIDERS } from '../utils/supplierProvider.js';
+import { listShopProducts } from '../services/shopCatalogService.js';
 import { getSupplierOffers, supplierSalesConfigured } from '../services/supplierAutobuyCatalogService.js';
 import { acknowledgeSupplierDeliveryRetrieval, getSupplierDeliveryForCustomer, getSupplierOrderForCustomer, handOverTelegramOrder,
   listSupplierOrdersForCustomer, prepareSupplierCheckout } from '../services/supplierAutobuyOrderService.js';
@@ -18,6 +19,7 @@ const httpsUrl = value => { try { return new URL(value).protocol === 'https:' ? 
 export function telegramShopServices(client, guildId) {
   const scoped = operation => args => operation({ client, guildId, ...args });
   return {
+    products: () => listShopProducts({ websiteUrl: httpsUrl(config.storeWebsiteUrl) }),
     async offers() {
       const sources = SUPPLIER_PROVIDERS.filter(provider => supplierSalesConfigured(process.env, guildId, provider));
       const results = await Promise.allSettled(sources.map(provider => getSupplierOffers({ provider })));

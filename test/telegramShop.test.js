@@ -23,6 +23,7 @@ import { createSupplierAutobuyCheckout } from '../src/services/supplierAutobuyCh
 import { createSupplierPaymentNoticeService } from '../src/services/supplierAutobuyPaymentNoticeService.js';
 import { readSupplierBacklog } from '../src/services/supplierAutobuyAlertService.js';
 import { createDopermindClient } from '../src/services/dopermindClient.js';
+import { listShopProducts, readPublishedProducts } from '../src/services/shopCatalogService.js';
 import { getLeaderboardRows } from '../src/services/leaderboardService.js';
 import { queueCustomerRoleSync } from '../src/services/customerRoleSyncService.js';
 import { buildOrderLogV2Update } from '../src/utils/embeds.js';
@@ -45,7 +46,7 @@ let sequence = 0;
 const json = data => new Response(JSON.stringify({ success: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });
 const visible = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
-function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, groupUrl = null } = {}) {
+function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, groupUrl = null, products = () => [] } = {}) {
   const n = ++sequence, userId = 5000 + n, customerId = telegramCustomerId(userId);
   let clock = NOW, messageId = 100;
   const posts = [];
@@ -76,7 +77,7 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, 
     guildConfig: () => ({ order_log_channel_id: '1514607026247045121' }), customerFlag: () => ({}), ticketMute: () => ({}), publishOrder: async () => null });
   const at = args => ({ client, guildId: STORE_ONE_GUILD_ID, ...args });
   const services = {
-    offers: async () => (await catalog.getOffers()).offers, quote: args => engine.prepareSupplierCheckout(at(args)), confirm: args => checkout.confirm(at(args)),
+    products, offers: async () => (await catalog.getOffers()).offers, quote: args => engine.prepareSupplierCheckout(at(args)), confirm: args => checkout.confirm(at(args)),
     pay: args => checkout.payment(at({ ...args, method: 'PAYOS' })), status: args => checkout.status(at(args)), order: async args => engine.getSupplierOrderForCustomer(at(args)),
     orders: async args => engine.listSupplierOrdersForCustomer(at(args)), goods: async args => engine.getSupplierDeliveryForCustomer(at(args)),
     delivered: vi.fn(async args => engine.acknowledgeSupplierDeliveryRetrieval(at(args))),
@@ -419,6 +420,48 @@ describe('Telegram shop with the real order engine', () => {
     expect(t.calls.every(c => c.method === 'answerCallbackQuery')).toBe(true);
     for (let i = 0; i < 40; i++) await t.say('/start');
     expect(t.calls.filter(c => c.method === 'sendAnimation').length).toBeLessThan(21);
+  });
+
+  it('shows and runs the owner tools for the owner only', async () => {
+    const t = fixture(), tools = /chờ bạn giao|Đăng thông báo/, texts = () => t.buttons().map(button => button.text).join('|');
+    await t.owner.say('/start');
+    expect(t.owner.last().params.reply_markup.inline_keyboard.flat().filter(button => tools.test(button.text))).toHaveLength(2);
+    await t.say('/start');
+    expect(texts()).not.toMatch(tools);
+    const before = t.calls.length;
+    const actions = ['dlist', 'news', 'npost:1:kenh', 'ndrop:1', ...['dopen', 'dgive', 'dtalk', 'dask', 'ddone', 'dsend', 'ddrop'].map(name => `${name}:CN_123456:1`)];
+    for (const data of actions) await t.tap(data);
+    expect(t.calls.slice(before).map(entry => entry.method)).toEqual(actions.map(() => 'answerCallbackQuery'));
+    t.advance(11_000);
+    for (const command of ['/don', '/thongbao']) { await t.say(command); expect(t.shown()).toContain('mua hàng chỉ 3 bước'); expect(texts()).not.toMatch(tools); }
+    expect(t.services.handOver).not.toHaveBeenCalled();
+  });
+
+  it('reads the website and Discord price list live, and sends the buyer to the website to pay', async () => {
+    const products = () => listShopProducts({ websiteUrl: 'https://cenarstore.xyz' }), t = fixture({ products });
+    const published = new Map(readPublishedProducts().map(product => [`shop:${product.id}`, product.price]));
+    expect(products().length).toBeGreaterThan(30);
+    expect(products().every(product => published.get(product.productKey) === product.unitPriceVnd)).toBe(true);
+    expect(products().some(product => /decor|spotify/i.test(product.name))).toBe(false);
+
+    const { productKey, name } = products().find(product => /netflix/i.test(product.name)), id = Number(productKey.slice(5));
+    const saved = db.prepare('SELECT price FROM product_catalog WHERE id=?').get(id).price;
+    try {
+      db.prepare('UPDATE product_catalog SET price=71234 WHERE id=?').run(id);
+      await t.say('netflix');
+      const ref = t.buttons().find(button => button.text.includes('71.234đ')).callback_data.split(':')[1];
+      await t.press('71.234đ');
+      expect(visible(t.shown())).toContain(name);
+      expect(t.shown()).toContain('<b>71.234đ</b>');
+      expect(t.buttons().find(button => button.text.includes('Mua trên website')).url).toBe(`https://cenarstore.xyz/products/${id}`);
+      expect(t.buttons().some(button => /^(buy|ok):/.test(button.callback_data ?? ''))).toBe(false);
+      await t.tap(`buy:${ref}:3`);
+      expect(t.buttons().some(button => button.text.includes('Mua trên website'))).toBe(true);
+      expect(t.code()).toBeUndefined();
+      db.prepare('UPDATE product_catalog SET is_active=0 WHERE id=?').run(id);
+      await t.tap(`item:${ref}:1`);
+      expect(t.shown()).toContain('vừa hết hàng');
+    } finally { db.prepare('UPDATE product_catalog SET price=?,is_active=1 WHERE id=?').run(saved, id); }
   });
 
   it('finds packs from typed text and escapes customer text', async () => {
@@ -876,7 +919,7 @@ describe('Telegram message limits', () => {
     const order = { orderCode: 'CN_12345678901234567890', productName: long, quantity: 10, totalAmount: 99999999, termLabel: long, warrantyLabel: long, status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID' };
     const groups = views.groupOffers(Array.from({ length: 30 }, (_, i) => ({ ...offer, name: `ChatGPT ${i} ${long}` })));
     const all = [views.homeView(ui, { firstName: long, waiting: 999, channel: 'BOT_NOT_ADMIN', groupUrl: 'https://t.me/CenarChat', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/CenarNews' }),
-      views.noticeView(ui, { productName: long, listed: 1, quantity: 10, source: 'web', paidAt: new Date(NOW).toISOString() }, { shopUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.groupsView(ui, groups), views.listView(ui, groups[0], 1), views.searchView(ui, long, groups[0].offers, 2), views.itemView(ui, offer, 5),
+      views.noticeView(ui, { productName: long, listed: 1, quantity: 10, source: 'web', paidAt: new Date(NOW).toISOString() }, { shopUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.groupsView(ui, groups), views.listView(ui, groups[0], 1), views.searchView(ui, long, groups[0].offers, 2), views.itemView(ui, offer, 5), views.itemView(ui, { ...offer, onWebsite: true, originalPriceVnd: 99999999, description: long, url: 'https://a.vn' }),
       views.quoteView(ui, { ...offer, quoteId: 'a'.repeat(36), productName: long, totalPriceVnd: 1, quantity: 10 }, offer), views.cancelView(ui, order), views.helpView(ui, {}), views.helpView(ui, { canTalk: true, websiteUrl: 'https://a.vn', groupUrl: 'https://t.me/CenarChat' }),
       ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, { ...order, hasDelivery: true }, state)),
       views.paymentView(ui, order, { orderCode: order.orderCode, totalAmount: 1, expiresAt: new Date(NOW).toISOString() }), views.ordersView(ui, Array(5).fill(order), 1, true),
@@ -893,7 +936,7 @@ describe('Telegram message limits', () => {
     const products = ['cdkVietnamAutobuyPricingPolicy', 'supplierAutobuyPricingPolicy'].flatMap(file => JSON.parse(fs.readFileSync(`src/data/${file}.json`, 'utf8')).products)
       .filter(product => product.enabled).map(product => ({ name: product.expectedName, category: product.category, unitPriceVnd: 1 }));
     expect(products.length).toBeGreaterThan(40);
-    expect(views.groupOffers(products).some(group => group.id === 'etc')).toBe(false);
+    expect(views.groupOffers([...products, ...listShopProducts()]).some(group => group.id === 'etc')).toBe(false);
   });
 });
 

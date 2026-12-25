@@ -32,11 +32,13 @@ const GROUPS = [
   { id: 'ppl', icon: 'perplexity', name: 'Perplexity', test: offer => /perplexity/i.test(offer.name) },
   { id: 'cap', icon: 'capcut', name: 'CapCut', test: offer => /cap\s*cut/i.test(offer.name) },
   { id: 'ado', icon: 'adobe', name: 'Adobe', test: offer => /adobe/i.test(offer.name) },
+  { id: 'svc', icon: 'tools', name: 'Bot, website', test: offer => offer.category === 'Dịch vụ' },
   { id: 'dis', icon: 'discord', name: 'Discord', test: offer => /discord|nitro/i.test(offer.name) },
   { id: 'vpn', icon: 'vpn', name: 'VPN', test: offer => /vpn/i.test(`${offer.name} ${offer.category}`) },
-  { id: 'wrk', icon: 'book', name: 'Học tập, làm việc', test: offer => /học tập|làm việc/i.test(offer.category || '') },
+  { id: 'wrk', icon: 'book', name: 'Học tập, làm việc', test: offer => /học tập|làm việc|office/i.test(`${offer.name} ${offer.category}`) },
   { id: 'art', icon: 'spark', name: 'Sáng tạo', test: offer => /sáng tạo|thiết kế/i.test(offer.category || '') },
-  { id: 'fun', icon: 'star', name: 'Giải trí', test: offer => /giải trí/i.test(offer.category || '') },
+  { id: 'fun', icon: 'star', name: 'Giải trí', test: offer => /giải trí|netflix|youtube|spotify|locket/i.test(`${offer.name} ${offer.category}`) },
+  { id: 'gam', icon: 'rocket', name: 'Game', test: offer => /game|gearup|exitlag/i.test(`${offer.name} ${offer.category}`) },
   { id: 'etc', icon: 'brain', name: 'Gói khác', test: () => true },
 ];
 export const groupOf = offer => GROUPS.find(group => group.test(offer));
@@ -104,7 +106,7 @@ export function groupsView(ui, groups) {
   for (let i = 0; i < buttons.length; i += 2) keyboard.push(buttons.slice(i, i + 2));
   const total = groups.reduce((sum, group) => sum + group.offers.length, 0);
   return { media: 'home', caption: lines(`${ui.e('cart')} <b>Bạn muốn mua gì?</b>`, '',
-    `${ui.e('package')} ${total} gói đang sẵn hàng`,
+    `${ui.e('package')} ${total} gói đang bán, cùng giá với website và Discord`,
     `${ui.e('search')} Gõ tên gói để tìm nhanh hơn`), keyboard: [...keyboard, homeRow(ui)] };
 }
 
@@ -143,7 +145,18 @@ keyboard: [[ui.button('cart', 'Xem tất cả gói', go('shop'), 'success')], ho
 const maxQuantity = offer => (offer.unlimited ? 10 : Math.max(1, Math.min(10, offer.stock)));
 export const clampQuantity = (offer, quantity) => Math.min(Math.max(1, quantity || 1), maxQuantity(offer));
 
+/** A pack from the website and Discord price list. Its payment page is on the website. */
+const websiteItemView = (ui, offer, group) => ({ media: 'home', caption: lines(`${ui.e(group.icon)} <b>${clip(offer.name, 110)}</b>`,
+  box(`${ui.e('price')} ${offer.originalPriceVnd ? `<s>${money(offer.originalPriceVnd)}</s> ` : ''}<b>${money(offer.unitPriceVnd)}</b>`,
+    offer.termLabel && `${ui.e('clock')} Thời hạn: ${clip(offer.termLabel, 80)}`,
+    offer.warrantyLabel && `${ui.e('shield')} ${clip(offer.warrantyLabel, 170)}`),
+  offer.description && clip(offer.description, 380), '',
+  `${ui.e('info')} <i>${offer.url ? 'Gói này đặt và thanh toán trên website, cùng giá với Discord.' : 'Bấm Hỏi shop để đặt gói này.'}</i>`),
+keyboard: [...(offer.url ? [[ui.button('cart', `Mua trên website · ${money(offer.unitPriceVnd)}`, { url: offer.url }, 'success')]] : []),
+  [ui.button('support', 'Hỏi shop', go('help'))], [ui.button('back', group.name, go(`list:${group.id}:0`)), ...homeRow(ui)]] });
+
 export function itemView(ui, offer, quantity = 1) {
+  if (offer.onWebsite) return websiteItemView(ui, offer, groupOf(offer));
   const group = groupOf(offer), max = maxQuantity(offer);
   quantity = clampQuantity(offer, quantity);
   return { media: 'home', caption: lines(`${ui.e(group.icon)} <b>${clip(offer.name, 110)}</b>`,
