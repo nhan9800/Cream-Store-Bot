@@ -38,6 +38,7 @@ import { bookingPortal } from './bookingStoreSetupService.js';
 import { buildBookingReceiptCard } from '../utils/bookingReceiptViews.js';
 import { sendPaymentWithUploadFallback } from '../utils/paymentUploadFallback.js';
 import { withOrderPaymentLock } from '../utils/orderPaymentLock.js';
+import { isTelegramCustomer } from '../utils/telegramCustomer.js';
 import { repriceUnpaidOrder, recordRetiredQrReceipt } from './paymentRepriceService.js';
 
 export { getPayOSReceivedAmount };
@@ -871,6 +872,19 @@ export async function finalizePaidOrder(client, order, paymentData, transactionI
     try { startSupplierPaymentEffects({ client, order: payment.updated, freshReceipt: !payment.duplicate }); }
     catch { /* The paid order and existing durable workers remain authoritative. */ }
     return { updated: payment.updated, duplicate: payment.duplicate, repairedNotification: false };
+  }
+  // A Telegram buyer has no Discord roles, ticket channel or DMs. The Telegram shop
+  // tells the buyer and the owner itself, and the owner hands the goods over.
+  if (isTelegramCustomer(payment.updated.customer_id)) {
+    const { updated, duplicate } = payment;
+    if (duplicate && hasPaymentConfirmationLog(updated.order_code)) return { updated, duplicate: true };
+    const guild = await client.guilds.fetch(updated.guild_id).catch(() => null);
+    if (guild) await updateOrderLogMessage(guild, updated).catch(() => null);
+    const late = updated.status === 'CANCELLED';
+    await emitStaffLog(client, { guildId: updated.guild_id, relatedOrderCode: updated.order_code,
+      action: late ? 'PAYMENT_RECEIVED_AFTER_CANCEL' : 'PAYMENT_CONFIRMED_PENDING_DELIVERY',
+      detail: late ? `Khách Telegram trả tiền sau khi đơn đã hủy, cần đối soát: ${transactionContent}` : `Khách Telegram đã trả tiền, chờ giao trong bot Telegram: ${transactionContent}` });
+    return { updated, duplicate, repairedNotification: duplicate };
   }
   // Role recovery is independent of delivery/DM logs and duplicate webhooks.
   await syncCustomerRolesNow(client, payment.updated.guild_id, payment.updated.customer_id).catch((error) => {

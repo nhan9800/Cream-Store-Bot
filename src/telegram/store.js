@@ -1,9 +1,13 @@
+import { ensureTelegramPackTable } from '../services/telegramPackOrderService.js';
 import { telegramCustomerSql, telegramIdFrom } from '../utils/telegramCustomer.js';
 
 const ORDER_STATES = `o.status AS status,o.payment_status AS paymentStatus,i.status AS deliveryStatus,i.last_error AS errorCode,
   i.encrypted_payload IS NOT NULL AS hasGoods,o.customer_id AS customerId,o.ticket_id AS ticketId`;
-const TELEGRAM_ORDERS = `FROM orders o JOIN supplier_autobuy_intents i ON i.order_code=o.order_code LEFT JOIN telegram_shop_orders t ON t.order_code=o.order_code
-  WHERE ${telegramCustomerSql('o.customer_id')} AND o.fulfillment_mode='SUPPLIER'`;
+// The shop's own packs, and the supplier packs sold here before 2026-12-25.
+const HAND_OVER_ROWS = ['supplier_autobuy_intents', 'telegram_pack_orders']
+  .map(table => `SELECT order_code,status,last_error,encrypted_payload,product_name,term_text,warranty_text FROM ${table} WHERE ${telegramCustomerSql('customer_id')}`).join(' UNION ALL ');
+const TELEGRAM_ORDERS = `FROM orders o JOIN (${HAND_OVER_ROWS}) i ON i.order_code=o.order_code LEFT JOIN telegram_shop_orders t ON t.order_code=o.order_code
+  WHERE ${telegramCustomerSql('o.customer_id')}`;
 const HAND_OVER = `o.order_code AS code,${ORDER_STATES},i.product_name AS productName,o.quantity AS quantity,o.total_amount AS totalAmount,o.paid_at AS paidAt,
   i.term_text AS termLabel,i.warranty_text AS warrantyLabel,t.owner_message_id AS ownerMessageId`;
 const WAITING = "o.status='PROCESSING' AND o.payment_status='PAID' AND i.status='PENDING' AND i.encrypted_payload IS NULL";
@@ -27,6 +31,7 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     CREATE TABLE IF NOT EXISTS telegram_shop_talk_links (
       side TEXT NOT NULL, chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, telegram_id TEXT NOT NULL, reply_to INTEGER, created_at TEXT NOT NULL,
       PRIMARY KEY(side,chat_id,message_id));`);
+  ensureTelegramPackTable(db);
   const track = code => db.prepare('INSERT INTO telegram_shop_orders(order_code,updated_at) VALUES(?,?) ON CONFLICT(order_code) DO NOTHING').run(code, stamp());
   return {
     touchUser(user) {
@@ -40,8 +45,8 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     saveMedia: (name, fingerprint, fileId) => db.prepare(`INSERT INTO telegram_shop_media VALUES(?,?,?)
       ON CONFLICT(name) DO UPDATE SET fingerprint=excluded.fingerprint,file_id=excluded.file_id`).run(name, fingerprint, fileId),
     forgetMedia: name => db.prepare('DELETE FROM telegram_shop_media WHERE name=?').run(name),
-    openUnpaid: customerId => db.prepare(`SELECT o.order_code AS code FROM orders o JOIN supplier_autobuy_intents i ON i.order_code=o.order_code
-      WHERE o.customer_id=? AND o.status='PENDING_PAYMENT' ORDER BY o.id DESC`).all(customerId).map(row => row.code),
+    openUnpaid: customerId => db.prepare("SELECT order_code AS code FROM orders WHERE customer_id=? AND status='PENDING_PAYMENT' ORDER BY id DESC").all(customerId).map(row => row.code),
+    user: id => db.prepare('SELECT first_name AS firstName,username FROM telegram_shop_users WHERE telegram_id=?').get(String(id)),
     order: code => db.prepare('SELECT * FROM telegram_shop_orders WHERE order_code=?').get(code),
     saveOrderCard(code, messageId, state) {
       track(code);
@@ -49,7 +54,7 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     },
     /**
      * Paid or closed orders whose card is not final. Unpaid ones are left out so
-     * abandoned QR codes cannot crowd out a paid order; the supplier invoice
+     * abandoned QR codes cannot crowd out a paid order; the PayOS
      * reconciler already covers a missed payment webhook. Orders the buyer and
      * the owner both know are waiting for a hand-over are left out as well.
      */

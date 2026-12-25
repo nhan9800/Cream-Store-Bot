@@ -3,9 +3,18 @@ import { config } from '../config.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { listShopProducts } from '../services/shopCatalogService.js';
 import { acknowledgeSupplierDeliveryRetrieval, getSupplierDeliveryForCustomer, getSupplierOrderForCustomer, handOverTelegramOrder,
-  listSupplierOrdersForCustomer, prepareSupplierCheckout } from '../services/supplierAutobuyOrderService.js';
-import { cancelSupplierCheckout, confirmSupplierCheckoutWithTicket, createSupplierPayment, getSupplierCheckoutStatus } from '../services/supplierAutobuyCheckoutService.js';
-import { closeTicketIfOpen } from '../services/ticketService.js';
+  prepareSupplierCheckout } from '../services/supplierAutobuyOrderService.js';
+import { cancelSupplierCheckout, confirmSupplierCheckoutWithTicket, createSupplierPayment, getSupplierCheckoutStatus, privatePaymentMetadata } from '../services/supplierAutobuyCheckoutService.js';
+import { closeTicketIfOpen, createTicket } from '../services/ticketService.js';
+import { createTelegramPackOrders } from '../services/telegramPackOrderService.js';
+import { noelPack } from '../services/noelOffers.js';
+import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, saveDelivery, saveOrderLogMessage } from '../services/orderService.js';
+import { createOrLoadPayOSLink, syncPaymentStatusFromPayOS, verifyUnpaidPayOSCancellation } from '../services/paymentService.js';
+import { getCustomerFlag, getTicketMuteStatus } from '../services/blacklistService.js';
+import { getGuildConfig } from '../services/guildConfigService.js';
+import { updateOrderLogMessage } from '../services/notificationService.js';
+import { decrypt, encrypt } from '../utils/crypto.js';
+import { buildOrderLogV2Update } from '../utils/embeds.js';
 import { probeTelegramTransport } from '../services/backupTelegramTransport.js';
 import { createTelegramApi } from './api.js';
 import { channelTarget, groupLink } from './channel.js';
@@ -14,20 +23,50 @@ import { createTelegramShop } from './shop.js';
 let shop = null, state = 'OFF';
 const httpsUrl = value => { try { return new URL(value).protocol === 'https:' ? value : null; } catch { return null; } };
 
+async function publishOrder(client, order) {
+  const guild = await client.guilds.fetch(order.guild_id), channel = await guild.channels.fetch(order.order_log_channel_id);
+  const sent = await channel.send({ ...buildOrderLogV2Update(order), allowedMentions: { parse: [] }, nonce: `tg-${order.order_code}`, enforceNonce: true });
+  saveOrderLogMessage(order.order_code, sent.id);
+}
+const refreshOrder = async (client, order) => updateOrderLogMessage(await client.guilds.fetch(order.guild_id), order);
+
+/** The shop's own packs and Noel prices, on the live order book. Tests replace only the outside calls. */
+export const createPackOrders = ({ products, now, ...outside }) => createTelegramPackOrders({ db, createOrder, readOrder: getOrderByCode, markOrderCompleted, saveDelivery, cancelOrder, createTicket,
+  payosLink: createOrLoadPayOSLink, syncPayos: syncPaymentStatusFromPayOS, verifyCancellation: verifyUnpaidPayOSCancellation, paymentMetadata: privatePaymentMetadata,
+  encrypt, decrypt, guildConfig: getGuildConfig, customerFlag: getCustomerFlag, ticketMute: getTicketMuteStatus, publishOrder, refreshOrder, ...(now ? { now } : {}), ...outside,
+  findPack: key => (key.startsWith('noel:') ? noelPack(key, now?.()) : products().find(pack => pack.productKey === key && pack.buyInChat)) });
+
+/** Every Telegram order is in one order book, but supplier packs (sold here before 2026-12-25) keep their own engine. */
+export function routeTelegramOrders(packs, supplier) {
+  const byOrder = name => args => (packs.has(args.orderCode) ? packs : supplier)[name](args);
+  return {
+    quote: args => (/^(?:shop|noel):/.test(args.productKey) ? packs : supplier).quote(args),
+    confirm: args => (packs.readQuote(args.quoteId) ? packs : supplier).confirm(args),
+    readQuote: packs.readQuote,
+    orders: ({ guildId, customerId, limit, offset }) => Promise.all(db.prepare('SELECT order_code AS orderCode FROM orders WHERE guild_id=? AND customer_id=? ORDER BY id DESC LIMIT ? OFFSET ?')
+      .all(guildId, customerId, limit, offset).map(({ orderCode }) => byOrder('order')({ guildId, customerId, orderCode }))),
+    ...Object.fromEntries(['pay', 'status', 'order', 'cancel', 'goods', 'delivered', 'handOver'].map(name => [name, byOrder(name)])),
+  };
+}
+
 export function telegramShopServices(client, guildId) {
   const scoped = operation => args => operation({ client, guildId, ...args });
-  return {
-    // The shop's own packs only (owner request 2026-12-25). Supplier AutoBuy packs stay on Discord;
-    // the services below keep serving the Telegram orders that already exist.
-    products: () => listShopProducts({ websiteUrl: httpsUrl(config.storeWebsiteUrl) }),
-    quote: scoped(prepareSupplierCheckout), confirm: scoped(confirmSupplierCheckoutWithTicket),
-    pay: args => createSupplierPayment({ client, guildId, ...args, method: 'PAYOS' }),
-    status: scoped(getSupplierCheckoutStatus), order: scoped(getSupplierOrderForCustomer), orders: scoped(listSupplierOrdersForCustomer),
+  // Without PayOS there is no QR to show, so the packs go back to the website button.
+  const payos = Boolean(config.payosClientId && config.payosApiKey && config.payosChecksumKey);
+  const products = () => listShopProducts({ websiteUrl: httpsUrl(config.storeWebsiteUrl) }).map(pack => ({ ...pack, buyInChat: pack.buyInChat && payos }));
+  const orders = routeTelegramOrders(createPackOrders({ products }), {
+    quote: prepareSupplierCheckout, confirm: confirmSupplierCheckoutWithTicket, pay: args => createSupplierPayment({ ...args, method: 'PAYOS' }),
+    status: getSupplierCheckoutStatus, order: getSupplierOrderForCustomer, goods: getSupplierDeliveryForCustomer,
+    delivered: acknowledgeSupplierDeliveryRetrieval, handOver: handOverTelegramOrder,
     async cancel(args) {
-      const { provider } = await getSupplierOrderForCustomer({ guildId, ...args });
-      return cancelSupplierCheckout({ client, guildId, ...args, provider });
+      const { provider } = await getSupplierOrderForCustomer(args);
+      return cancelSupplierCheckout({ ...args, provider });
     },
-    goods: scoped(getSupplierDeliveryForCustomer), delivered: scoped(acknowledgeSupplierDeliveryRetrieval), handOver: scoped(handOverTelegramOrder),
+  });
+  return {
+    // The shop's own packs only (owner request 2026-12-25). Supplier AutoBuy packs stay on Discord.
+    products,
+    ...Object.fromEntries(Object.entries(orders).map(([name, operation]) => [name, name === 'readQuote' ? operation : scoped(operation)])),
     closeTicket: ticketId => closeTicketIfOpen(ticketId, client.user.id),
   };
 }
@@ -52,4 +91,6 @@ export function startTelegramShop(client, env = process.env) {
     return true;
   } catch (error) { shop = null; state = 'INVALID_SETTINGS'; console.warn('[TELEGRAM-SHOP]', error.code || error.name); return false; }
 }
+/** Null until Telegram has answered, so no link can point to a bot that is off. */
+export const getTelegramShopUsername = () => shop?.username() ?? null;
 export const getTelegramShopHealth = () => shop?.health() ?? { status: state };

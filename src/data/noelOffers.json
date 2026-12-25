@@ -1,0 +1,103 @@
+{
+  "title": "Noel cùng Cenar",
+  "datesLabel": "01/12/2026 – 01/01/2027",
+  "startsAt": "2026-12-01T00:00:00+07:00",
+  "endsAt": "2027-01-02T00:00:00+07:00",
+  "ticketUrl": "https://discord.com/channels/1282637033340403754/1514607020098191393",
+  "delivery": "Gửi tên gói và thời hạn bạn muốn mua. Shop sẽ kiểm tra điều kiện và xác nhận giá trong ticket trước khi bạn thanh toán.",
+  "security": "Nếu gói cần xác minh, bạn chuẩn bị 2FA theo hướng dẫn của shop và giữ kín mã dự phòng, OTP và mật khẩu.",
+  "groups": [
+    {
+      "id": "discord",
+      "title": "Discord",
+      "products": [
+        {
+          "id": "nitro",
+          "title": "Nitro Boost",
+          "variants": [
+            { "label": "2 tháng", "price": 99000 },
+            { "label": "12 tháng", "price": 580000, "note": "Gia hạn tự động 2 tháng một lần" },
+            { "label": "12 tháng", "price": 800000, "note": "Mua 1 lần" },
+            { "label": "Trial 3 tháng", "price": 50000, "note": "Tài khoản Discord tạo trên 1 tháng và chưa từng sử dụng Nitro" }
+          ]
+        },
+        {
+          "id": "boost",
+          "title": "Boost Server",
+          "note": "14 lượt nâng cấp máy chủ mỗi gói",
+          "variants": [
+            { "label": "1 tháng", "price": 110000 },
+            { "label": "3 tháng", "price": 200000 },
+            { "label": "4 tháng", "price": 260000 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "giai-tri",
+      "title": "Giải trí",
+      "products": [
+        {
+          "id": "netflix",
+          "title": "Netflix Premium",
+          "note": "Private 4K · Cấp tài khoản",
+          "variants": [{ "label": "1 tháng", "price": 65000 }]
+        },
+        {
+          "id": "youtube",
+          "title": "YouTube Premium",
+          "variants": [
+            { "label": "3 tháng", "price": 90000 },
+            { "label": "6 tháng", "price": 230000 },
+            { "label": "12 tháng", "price": 380000 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hoc-tap",
+      "title": "Học tập & làm việc",
+      "products": [
+        {
+          "id": "office",
+          "title": "Office 365 + 1 TB OneDrive",
+          "variants": [
+            { "label": "12 tháng", "price": 200000, "note": "Chính chủ" },
+            { "label": "12 tháng", "price": 130000, "note": "Cấp tài khoản" }
+          ]
+        },
+        {
+          "id": "chatgpt",
+          "title": "ChatGPT",
+          "variants": [{ "label": "1 tháng", "price": 100000, "note": "Cấp tài khoản · Bảo hành 1 tuần" }]
+        }
+      ]
+    },
+    {
+      "id": "sang-tao",
+      "title": "Sáng tạo",
+      "products": [
+        {
+          "id": "canva",
+          "title": "Canva Pro",
+          "variants": [{ "label": "12 tháng", "price": 150000 }]
+        },
+        {
+          "id": "capcut",
+          "title": "CapCut Pro",
+          "variants": [{ "label": "1 tháng", "price": 55000 }]
+        },
+        {
+          "id": "adobe",
+          "title": "Adobe Premium",
+          "variants": [{ "label": "1 tháng", "price": 130000, "note": "Cấp tài khoản" }]
+        },
+        {
+          "id": "meitu",
+          "title": "Meitu VIP",
+          "variants": [{ "label": "1 tháng", "price": 85000, "note": "2 thiết bị · Cấp tài khoản" }]
+        }
+      ]
+    }
+  ]
+}
