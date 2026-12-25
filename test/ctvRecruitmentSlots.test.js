@@ -6,6 +6,7 @@ import {
   addCtvApplication,
   approveCtvApplication,
   getCtvRecruitmentSnapshot,
+  openCtvRecruitment,
   rejectCtvApplication,
   startCtvRecruitmentCampaign,
 } from '../src/services/ctvService.js';
@@ -118,6 +119,22 @@ describe('CTV recruitment slots', () => {
     expect(fullButton.style).toBe(ButtonStyle.Secondary);
     expect(openText).not.toMatch(DEFAULT_EMOJI);
     expect(openText).toMatch(/<a?:cenar_[a-zA-Z0-9_]+:\d+>/);
+  });
+
+  it('opens without a limit after a full round, and approvals never lock the form', () => {
+    expect(getCtvRecruitmentSnapshot(GUILD_ID).isFull).toBe(true);
+    expect(openCtvRecruitment(GUILD_ID)).toMatchObject({ active: false, isFull: false, remaining: null });
+    for (let i = 0; i < 60; i += 1) {
+      const submission = addCtvApplication(GUILD_ID, `open_${i}`, 'Discord', 'A complete and serious sales plan.');
+      expect(approveCtvApplication(GUILD_ID, submission.application.id, 'admin_1')).toMatchObject({ approved: true, becameFull: false });
+    }
+    expect(getCtvRecruitmentSnapshot(GUILD_ID).isFull).toBe(false);
+
+    const payload = buildCtvRecruitmentPayload(GUILD_ID), text = allDisplayText(payload);
+    const button = payload.components[2].toJSON().components[0];
+    expect(text).toContain('KHÔNG GIỚI HẠN SỐ LƯỢNG');
+    expect(text).not.toMatch(/00\/00|slot|trừ|TUYỂN THÊM/);
+    expect(button).toMatchObject({ label: 'Ứng tuyển CTV', style: ButtonStyle.Success, disabled: false });
   });
 
   it('mentions only the large Store 1 community role', () => {

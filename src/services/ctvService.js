@@ -1,8 +1,6 @@
 import { db, nowIso } from '../database/db.js';
 import { decrypt, encrypt, isEncrypted } from '../utils/crypto.js';
 
-export const CTV_RECRUITMENT_DEFAULT_OPENINGS = 3;
-
 function recruitmentSnapshot(settings) {
   const active = Boolean(settings?.recruitment_campaign_started_at);
   const capacity = Math.max(0, Number(settings?.recruitment_capacity || 0));
@@ -96,7 +94,8 @@ export function getCtvRecruitmentSnapshot(guildId) {
   return recruitmentSnapshot(getCtvSettings(guildId));
 }
 
-export function startCtvRecruitmentCampaign(guildId, capacity = CTV_RECRUITMENT_DEFAULT_OPENINGS) {
+/** Recruiting with a limit: the form locks once this many people are approved. */
+export function startCtvRecruitmentCampaign(guildId, capacity) {
   const normalizedCapacity = Math.max(1, Math.min(50, Math.trunc(Number(capacity) || 0)));
   const startedAt = nowIso();
   getCtvSettings(guildId);
@@ -110,9 +109,17 @@ export function startCtvRecruitmentCampaign(guildId, capacity = CTV_RECRUITMENT_
   return getCtvRecruitmentSnapshot(guildId);
 }
 
-export function ensureCtvRecruitmentCampaign(guildId, capacity = CTV_RECRUITMENT_DEFAULT_OPENINGS) {
-  const current = getCtvRecruitmentSnapshot(guildId);
-  return current.active ? current : startCtvRecruitmentCampaign(guildId, capacity);
+/** Recruiting without a limit: no round is counted, so the form never locks. */
+export function openCtvRecruitment(guildId) {
+  getCtvSettings(guildId);
+  db.prepare(`
+    UPDATE ctv_settings
+    SET recruitment_capacity = 0, recruitment_filled = 0,
+        recruitment_campaign_started_at = NULL, recruitment_full_notice_message_id = NULL,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE guild_id = ?
+  `).run(guildId);
+  return getCtvRecruitmentSnapshot(guildId);
 }
 
 export function setCtvRecruitmentMessage(guildId, messageId) {
@@ -331,6 +338,9 @@ export async function hasLiveCtvRole(guildId, customerId, client = global.discor
   if (!stored()) setCustomerCtvStatus(guildId, String(customerId), true);
   return true;
 }
+
+/** Everyone the bot counts as a collaborator, including people who left the server. */
+export const listCtvIds = guildId => db.prepare('SELECT customer_id AS id FROM customer_profiles WHERE guild_id=? AND is_ctv=1').all(guildId).map(row => String(row.id));
 
 export function setCustomerCtvStatus(guildId, customerId, isCtv) {
   const timestamp = nowIso();

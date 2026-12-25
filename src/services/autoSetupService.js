@@ -16,7 +16,7 @@ import { roleColorsFor } from '../config/roleColors.js';
 import { storeRoleIconUrl } from '../config/storeRolePresentation.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { getPartnerSettings, upsertPartnerSettings } from './partnerService.js';
-import { ensureCtvRecruitmentCampaign, getCtvSettings, upsertCtvSettings } from './ctvService.js';
+import { getCtvSettings, upsertCtvSettings } from './ctvService.js';
 import { accentFor } from '../utils/uiKit.js';
 import { publishCtvPricePanel } from './ctvPriceService.js';
 import { publishCtvRecruitmentPanel } from './ctvRecruitmentPanelService.js';
@@ -511,7 +511,6 @@ export async function autoSetupPartnerAndCtv(client) {
       await publishPartnerBroadcastGuide(partnerBroadcast, guild.id, { partner_role_id: partnerRole.id });
       if (ctvChannels) {
         if (storeOne) {
-          ensureCtvRecruitmentCampaign(guild.id, 3);
           await publishCtvRecruitmentPanel(guild);
         } else {
           await postRecruitmentPanel(ctvChannels.recruit, 'ctv', guild.id, { ctvChat: ctvChannels.chat.id, ctvOrderLog: ctvChannels.orderLog.id });

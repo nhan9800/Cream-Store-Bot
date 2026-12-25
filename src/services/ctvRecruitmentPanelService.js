@@ -64,11 +64,11 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
     ].join('\n')));
   } else {
     hero.addTextDisplayComponents(new TextDisplayBuilder().setContent([
-      `# ${sparkle} CENAR STORE · TUYỂN THÊM ${totalLabel} CTV`,
+      `# ${sparkle} CENAR STORE · ${snapshot.active ? `TUYỂN THÊM ${totalLabel} CTV` : 'TUYỂN CỘNG TÁC VIÊN'}`,
       announcementMention,
       snapshot.active
         ? `> ${snapshot.isFull ? blocked : verified} **${snapshot.isFull ? `ĐÃ TUYỂN ĐỦ · ${totalLabel}/${totalLabel} VỊ TRÍ` : `CÒN ${remainingLabel}/${totalLabel} VỊ TRÍ` }**`
-        : `> ${verified} Shop đang tiếp nhận hồ sơ Cộng Tác Viên.`,
+        : `> ${verified} **ĐANG MỞ · KHÔNG GIỚI HẠN SỐ LƯỢNG**`,
       '',
       `### ${gift} QUYỀN LỢI CTV`,
       `${gift} Sử dụng **bảng giá CTV riêng**, chủ động giá bán và hưởng phần chênh lệch trên mỗi đơn.`,
@@ -87,8 +87,10 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
       `${verified} Có nguồn khách hoặc kênh bán hàng rõ ràng; nghiêm túc chăm sóc và phản hồi khách.`,
       `${arrow} Ghi đúng thông tin từng đơn, phối hợp với Staff và chịu trách nhiệm theo sát khách của mình.`,
       `${blocked} Cấm scam, giả mạo Cenar Store, quảng cáo sai sự thật hoặc chia sẻ giá/dữ liệu nội bộ CTV.`,
-      `${warning} Hồ sơ được Admin duyệt thủ công; mỗi hồ sơ được duyệt sẽ tự trừ **01 vị trí** và cập nhật panel ngay.`,
-      `-# Khi đủ ${totalLabel}/${totalLabel}, bot sẽ khóa nút ứng tuyển và thông báo đợt tuyển đã hoàn tất.`,
+      ...(snapshot.active ? [
+        `${warning} Hồ sơ được Admin duyệt thủ công; mỗi hồ sơ được duyệt sẽ tự trừ **01 vị trí** và cập nhật panel ngay.`,
+        `-# Khi đủ ${totalLabel}/${totalLabel}, bot sẽ khóa nút ứng tuyển và thông báo đợt tuyển đã hoàn tất.`,
+      ] : [`${warning} Hồ sơ cần họ tên, số điện thoại, Zalo và được Admin duyệt thủ công.`]),
     ].join('\n')));
   }
 
@@ -96,7 +98,7 @@ export function buildCtvRecruitmentPayload(guildId, references = {}, suppliedSna
     .setCustomId('ctv:apply:start')
     .setLabel(snapshot.isFull
       ? (international ? 'Recruitment filled' : 'Đã tuyển đủ CTV')
-      : (international ? 'Apply as Affiliate' : `Ứng tuyển CTV · Còn ${snapshot.remaining ?? totalLabel} slot`))
+      : (international ? 'Apply as Affiliate' : snapshot.active ? `Ứng tuyển CTV · Còn ${snapshot.remaining} slot` : 'Ứng tuyển CTV'))
     .setStyle(snapshot.isFull ? ButtonStyle.Secondary : ButtonStyle.Success)
     .setDisabled(snapshot.isFull);
   const buttonEmoji = E.component(snapshot.isFull ? 'status_cross' : 'cenar_verified');
@@ -143,6 +145,13 @@ export async function publishCtvRecruitmentPanel(guild, settings = getCtvSetting
     duplicate.delete('Remove duplicate CTV recruitment panel').catch(() => null)
   )));
   return message;
+}
+
+/** The "recruitment is full" post is wrong once the form is open again. */
+export async function removeCtvRecruitmentFullNotice(guild, { recruit_channel_id: channelId, recruitment_full_notice_message_id: messageId } = {}) {
+  if (!channelId || !messageId) return;
+  const channel = await guild.channels.fetch(channelId).catch(() => null);
+  await channel?.messages?.delete(messageId).catch(() => null);
 }
 
 export async function publishCtvRecruitmentFullNotice(guild, settings = getCtvSettings(guild.id)) {
