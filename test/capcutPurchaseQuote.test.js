@@ -74,6 +74,12 @@ describe('CapCut purchase quoted-price guard', () => {
     expect(user.guild.channels.create).not.toHaveBeenCalled();
     expect(user.editReply).toHaveBeenCalledWith(expect.stringContaining('chưa tạo đơn hoặc trừ ví'));
   });
+  it.each([['CapCut Pro 7 Ngày (2 Thiết Bị - Cấp Acc)', 7], ['CapCut Pro 1 Tháng', null]])('orders %s with its real length', async (name, durationDays) => {
+    mocks.product.name = name;
+    mocks.createOrder.mockImplementation(() => { throw new Error('fixture stops here'); });
+    await handleProductPurchaseFlow(interaction(), '1', '100000');
+    expect(mocks.createOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ productName: name, durationMonths: 1, durationDays }));
+  });
   it('rechecks after Discord I/O, closes only its empty ticket record and preserves channel history', async () => {
     const user = interaction();
     user.guild.channels.create.mockImplementation(async () => { mocks.livePrice = 120000; return user.channelFixture; });

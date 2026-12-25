@@ -3,6 +3,7 @@ import { isClaudeProProduct } from '../config/claudeProTerms202611.js';
 import { isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
 import { isNitroRenewalProduct } from '../config/nitroPricing202611.js';
 import { getPriceBoardProducts, priceBoardFacts } from './autoSetupPriceBoardService.js';
+import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import { isCatalogProductPaused } from './productCatalogService.js';
 import { readWebCatalog } from './webCatalog.js';
 
@@ -24,15 +25,13 @@ const CATEGORY = { service: 'Dịch vụ', ai: 'AI & công cụ', game: 'Game', 
 export function listShopProducts({ websiteUrl = null } = {}) {
   return readPublishedProducts()
     .filter(product => !isLegacyDecor(product) && !isGeminiSalePaused(product) && Number.isSafeInteger(product.price) && product.price > 0)
-    .map(product => [product, priceBoardFacts(product)]).map(([product, facts]) => ({
+    .map(product => ({
       productKey: `shop:${product.id}`, name: product.name, unitPriceVnd: product.price,
       originalPriceVnd: product.original_price > product.price ? product.original_price : null,
       category: CATEGORY[String(product.service_type || '').toLowerCase()] ?? 'Tiện ích',
-      ...facts, description: product.description || null, onWebsite: true,
+      ...priceBoardFacts(product), description: product.description || null, onWebsite: true,
       buyInChat: !isClaudeProProduct(product) && !isNitroRenewalProduct(product),
-      productId: product.id, serviceType: product.service_type || null, durationMonths: product.duration_months ?? null,
-      // The catalogue stores months only, so a seven-day pack would otherwise end after a month.
-      durationDays: Number(/^(\d+) ngày$/.exec(facts.termLabel ?? '')?.[1]) || null,
+      productId: product.id, serviceType: product.service_type || null, durationMonths: product.duration_months ?? null, durationDays: aiProductSubscriptionDuration(product).days,
       url: websiteUrl ? new URL(`/products/${product.id}`, websiteUrl).href : null,
     }));
 }

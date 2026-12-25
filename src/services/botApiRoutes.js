@@ -25,6 +25,7 @@ import { config } from '../config.js';
 import { getAiKnowledge } from './aiKnowledgeService.js';
 import { applyCors } from '../utils/cors.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
+import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import { safeEqual } from '../utils/crypto.js';
 import { getAccountSecurity, getWebStaffMfaError, isWebAccountBanned, rejectBannedWebAccount } from './accountSecurityService.js';
 import { runtimeCommitSha } from '../utils/revision.js';
@@ -1872,6 +1873,7 @@ export function registerBotApiRoutes(app) {
                     quantity,
                     totalAmount,
                     durationMonths,
+                    durationDays: aiProductSubscriptionDuration(firstItem).days,
                     note: note || '',
                     orderLogChannelId: guildConfig?.order_log_channel_id || placeholderChannelId || 'default_log',
                     createdById: customerId,

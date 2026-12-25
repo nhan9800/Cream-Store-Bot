@@ -23,6 +23,7 @@ import { assertCapcutPurchaseQuote } from '../services/capcutPricingService.js';
 import { db } from '../database/db.js';
 import { hasPriorNitroPurchase, isNitroRenewalProduct, NITRO_RENEWAL_NOT_ELIGIBLE } from '../config/nitroPricing202611.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
+import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import { CLAUDE_PRO_PRODUCT_KEY, acceptClaudeProTerms, clearClaudeProTermsAcceptance, claudeProTermsText, hasAcceptedClaudeProTerms, isClaudeProProduct } from '../config/claudeProTerms202611.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { getCustomerFlag, getTicketMuteStatus } from '../services/blacklistService.js';
@@ -336,6 +337,7 @@ export async function handleProductPurchaseFlow(interaction, productId, expected
         quantity,
         totalAmount: totalPrice,
         durationMonths: product.duration_months,
+        durationDays: aiProductSubscriptionDuration(product).days,
         orderLogChannelId: guildConfig.order_log_channel_id ?? null,
         createdById: interaction.client.user.id,
       });
