@@ -25,8 +25,9 @@ export async function openStudio(modules) {
     await page.goto(`${ORIGIN}/`);
     await page.waitForFunction(() => window.studio, null, { timeout: 20_000 }).catch(() => { throw new Error(`Studio did not start: ${problems.join('; ')}`); });
     const brands = Object.fromEntries(fs.readdirSync(BRANDS).filter(file => file.endsWith('.svg')).map(file => [file.slice(0, -4), fs.readFileSync(path.join(BRANDS, file), 'utf8')]));
+    const logo = `data:image/png;base64,${fs.readFileSync(path.join(BRANDS, 'cenar-logo.png'), 'base64')}`;
     const font = JSON.parse(fs.readFileSync(path.join(three, 'examples/fonts/helvetiker_bold.typeface.json'), 'utf8'));
-    await page.evaluate(input => window.studio.init(input), { brands, font });
+    await page.evaluate(input => window.studio.init(input), { brands, logo, font });
     return {
       icon: (slot, px) => page.evaluate(([name, size]) => window.studio.openIcon(name, size), [slot, px]),
       scene: name => page.evaluate(value => window.studio.openScene(value), name),

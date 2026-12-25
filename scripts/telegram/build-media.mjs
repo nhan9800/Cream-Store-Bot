@@ -17,7 +17,7 @@ const TAU = Math.PI * 2, FPS = 30, LOOP = 2.4, PAGES = 4;
 
 // slot: [ordinary emoji shown when animation is unavailable, search keywords]
 export const EMOJI = {
-  logo: ['💚', 'cenar'], spark: ['✨', 'spark'], cart: ['🛒', 'cart shop'], package: ['📦', 'package'], search: ['🔎', 'search'],
+  logo: ['💖', 'cenar'], spark: ['✨', 'spark'], cart: ['🛒', 'cart shop'], package: ['📦', 'package'], search: ['🔎', 'search'],
   receipt: ['🧾', 'orders'], shield: ['🛡', 'warranty'], support: ['💬', 'support'], home: ['🏠', 'home'], back: ['⬅️', 'back'], next: ['➡️', 'next'],
   clock: ['⏰', 'time'], price: ['💰', 'price'], qr: ['📱', 'qr'], card: ['💳', 'pay'], check: ['✅', 'done'], cross: ['❌', 'cancel'], loading: ['⏳', 'loading'],
   gift: ['🎁', 'gift'], key: ['🔑', 'key'], info: ['💡', 'info'], alert: ['⚠️', 'warning'], rocket: ['🚀', 'fast'], star: ['⭐️', 'star'], party: ['🎉', 'party'],
@@ -67,6 +67,7 @@ async function buildEmoji(studio, slot) {
 
 // ── Banners: background, 3D layer, lettering ─────────────────────────────────
 const W = 960, H = 540;
+const LOGO = `data:image/png;base64,${(await sharp(path.join(OUT, 'brands/cenar-logo.png')).resize(960, 960, { kernel: 'lanczos3' }).sharpen({ sigma: 1.2 }).png().toBuffer()).toString('base64')}`;
 const FONT = 'font-family="Segoe UI, Arial, sans-serif"';
 const svg = (body, width = W, height = H) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${body}</svg>`);
 const pool = (cx, cy, rx, opacity = 0.42) => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${rx * 0.17}" fill="url(#pool)" opacity="${opacity}"/>`;
@@ -106,15 +107,19 @@ const VIDEOS = {
       <text x="54" y="218" font-size="80" font-weight="800" fill="#FFF7EA">Đơn mới</text>
       <text x="57" y="278" font-size="27" font-weight="600" fill="#DCEBE4">Website, Discord, Telegram</text>
       <text x="57" y="318" font-size="27" font-weight="600" fill="#DCEBE4">Cảm ơn bạn đã chọn shop!</text></g>` },
-  avatar: { seconds: LOOP, width: 640, height: 640, back: t => `<g transform="scale(1.19)">${backdrop(t, '#1FA883', '#EF5B45')}</g>
-      <circle cx="320" cy="320" r="${234 + 8 * Math.sin(TAU * t)}" fill="none" stroke="#FFD27A" stroke-opacity=".4" stroke-width="4" stroke-dasharray="14 18" stroke-dashoffset="${-64 * t}"/>${pool(320, 540, 150)}`, front: () => '' },
+  // The bot's profile picture is the shop logo itself, breathing slowly under a few sparkles.
+  avatar: { seconds: LOOP * 2, width: 640, height: 640, flat: true, front: () => '', back: t => {
+    const size = 640 * (1.02 + 0.02 * Math.sin(TAU * t)), at = (640 - size) / 2;
+    return `<image href="${LOGO}" x="${at}" y="${at}" width="${size}" height="${size}"/>${[[430, 92, 26, 0], [120, 168, 20, 0.3], [548, 252, 22, 0.55], [92, 372, 18, 0.75], [520, 470, 24, 0.15]].map(([x, y, r, from]) => {
+      const p = (t * 2 - from + 2) % 1, k = p < 0.45 ? Math.sin(Math.PI * p / 0.45) * r : 0;
+      return k > 0.5 ? `<path transform="translate(${x} ${y}) scale(${k})" d="M0 -1Q.12 -.12 1 0Q.12 .12 0 1Q-.12 .12 -1 0Q-.12 -.12 0 -1Z" fill="#fff"/>` : ''; }).join('')}`; } },
 };
 async function buildVideo(studios, name) {
-  const { seconds, back, front, width = W, height = H } = VIDEOS[name], count = Math.round(seconds * FPS), lettering = svg(front(), width, height);
-  await Promise.all(studios.map(studio => studio.scene(name)));
+  const { seconds, back, front, flat = false, width = W, height = H } = VIDEOS[name], count = Math.round(seconds * FPS), lettering = svg(front(), width, height);
+  if (!flat) await Promise.all(studios.map(studio => studio.scene(name)));
   const render = async i => {
-    const t = i / count, layer = await sharp(await studios[i % studios.length].frame(t)).resize(width, height, { kernel: 'lanczos3' }).png({ compressionLevel: 1 }).toBuffer();
-    return sharp(svg(back(t), width, height)).extract({ left: 0, top: 0, width, height }).composite([{ input: layer }, { input: lettering }]).flatten({ background: '#0C1712' }).removeAlpha().raw().toBuffer();
+    const t = i / count, layers = flat ? [] : [{ input: await sharp(await studios[i % studios.length].frame(t)).resize(width, height, { kernel: 'lanczos3' }).png({ compressionLevel: 1 }).toBuffer() }];
+    return sharp(svg(back(t), width, height)).extract({ left: 0, top: 0, width, height }).composite([...layers, { input: lettering }]).flatten({ background: '#0C1712' }).removeAlpha().raw().toBuffer();
   };
   async function* frames() {
     const queue = [];
