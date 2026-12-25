@@ -5,6 +5,12 @@ const go = data => ({ callback_data: data });
 const DRAFT_MS = 30 * 60_000;
 const NOTIFY_RETRY_MS = 60_000;
 const PREVIEW_CHARS = 2500;
+const OVERDUE_MS = 30 * 60_000;
+const REMIND_AGAIN_MS = 3 * 3600_000;
+/** 23:00 to 07:00 in Vietnam: the reminder still arrives, without a sound. */
+const atNight = time => { const hour = new Date(time + 7 * 3600_000).getUTCHours(); return hour >= 23 || hour < 7; };
+const waited = ms => { const minutes = Math.floor(ms / 60_000), hours = Math.floor(minutes / 60);
+  return hours >= 48 ? `${Math.floor(hours / 24)} ngày` : hours ? `${hours} giờ${minutes % 60 && hours < 10 ? ` ${minutes % 60} phút` : ''}` : `${minutes} phút`; };
 
 const ERRORS = {
   ALREADY_HANDED_OVER: 'Đơn này đã được giao rồi.',
@@ -59,16 +65,22 @@ const queueView = (ui, orders, total) => (orders.length ? { text: lines(`${ui.e(
 keyboard: orders.map(order => [ui.button('receipt', `${order.code} · ${order.productName.length > 30 ? `${order.productName.slice(0, 29).trimEnd()}…` : order.productName}`, go(`dopen:${order.code}`))]) }
   : { text: `${ui.e('check')} <b>Không có đơn nào chờ giao</b>`, keyboard: [] });
 
+/** No order code in the text: a reply to a list must never be read as goods for its first order. */
+export const reminderView = (ui, orders, time) => ({ text: lines(`${ui.e('alert')} <b>${orders.length} đơn đã trả tiền mà chưa giao</b>`, '',
+  ...orders.slice(0, 10).map(order => `${ui.e('clock')} ${clip(order.productName, 70)} × ${order.quantity} · chờ <b>${waited(time - Date.parse(order.paidAt))}</b>`),
+  orders.length > 10 && `và ${orders.length - 10} đơn khác, gõ /don để xem.`, '', 'Bấm vào đơn để giao.'),
+keyboard: orders.slice(0, 10).map(order => [ui.button('gift', `Giao ${order.code}`, go(`dopen:${order.code}`), 'success')]) });
+
 /**
  * The owner's side of the shop. Payment is automatic; every hand-over is a
  * decision made here. Drafts stay in memory and are never logged.
  */
 export function createOwnerDesk({ ownerId, store, services, call, present, settle, write, now = Date.now, log = console }) {
   const drafts = new Map();
-  let nextNotice = 0, status = ownerId ? 'WAITING_FIRST_ORDER' : 'OWNER_NOT_SET', awaiting = null, draftId = 0;
+  let nextNotice = 0, nextReminder = 0, status = ownerId ? 'WAITING_FIRST_ORDER' : 'OWNER_NOT_SET', awaiting = null, draftId = 0;
 
   const content = view => ({ text: view.text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: view.markup ?? { inline_keyboard: view.keyboard ?? [] } });
-  const send = build => present(build, view => call('sendMessage', { chat_id: ownerId, ...content(view) }));
+  const send = (build, extra = {}) => present(build, view => call('sendMessage', { chat_id: ownerId, ...content(view), ...extra }));
   const edit = (messageId, build) => present(build, view => call('editMessageText', { chat_id: ownerId, message_id: messageId, ...content(view) }))
     .catch(error => { if (error.code !== 400) throw error; });
   const find = code => { const row = store.handOver(code); return row && { ...row, telegramId: telegramIdFrom(row.customerId) }; };
@@ -98,6 +110,23 @@ export function createOwnerDesk({ ownerId, store, services, call, present, settl
       nextNotice = now() + NOTIFY_RETRY_MS;
       status = [400, 403].includes(error.code) ? 'OWNER_MUST_OPEN_BOT' : 'RETRYING';
       log.warn('[TELEGRAM-SHOP] OWNER_NOTICE_PENDING', error.code || error.name);
+    }
+  }
+  /** One message for all late orders, replaced each time and removed once everything is handed over. */
+  async function remind() {
+    if (!ownerId || now() < nextReminder) return;
+    try {
+      const late = store.overdue(OVERDUE_MS);
+      let old = [];
+      if (!late.length) old = store.replaceReminders();
+      else if (late.some(order => !order.remindedAt || Date.parse(order.remindedAt) <= now() - REMIND_AGAIN_MS)) {
+        const sent = await send(ui => reminderView(ui, late, now()), { disable_notification: atNight(now()) });
+        old = store.replaceReminders(late.map(order => order.code), sent.message_id);
+      }
+      for (const id of old) void call('deleteMessage', { chat_id: ownerId, message_id: id }).catch(() => {});
+    } catch (error) {
+      nextReminder = now() + NOTIFY_RETRY_MS;
+      log.warn('[TELEGRAM-SHOP] REMINDER_PENDING', error.code || error.name);
     }
   }
   async function closed(row) {
@@ -178,7 +207,7 @@ export function createOwnerDesk({ ownerId, store, services, call, present, settl
   }
 
   return {
-    announce, closed, list,
+    announce, remind, closed, list,
     /** The next message is no longer goods, for example because the owner started an announcement. */
     idle: () => { awaiting = null; },
     is: userId => Boolean(ownerId) && String(userId) === String(ownerId),

@@ -324,6 +324,44 @@ describe('Telegram shop with the real order engine', () => {
     expect(t.shop.health()).toMatchObject({ handOver: 'READY', waitingHandOver: expect.any(Number) });
   });
 
+  it('reminds the owner about late orders in one message, and cleans up after the hand-over', async () => {
+    const a = fixture({ start: Date.parse('2026-11-11T05:00:00Z') }), one = await buyToQr(a), two = await buyToQr(a);
+    const paidAt = (code, minutes) => db.prepare('UPDATE orders SET paid_at=? WHERE order_code=?').run(new Date(Date.parse('2026-11-11T05:00:00Z') + minutes * 60_000).toISOString(), code);
+    const reminders = () => a.owner.messages().filter(entry => entry.params.text.includes('mà chưa giao'));
+    pay(one); paidAt(one, 0);
+    await a.shop.tick();
+    a.advance(28 * 60_000); await a.shop.tick();
+    expect(reminders()).toHaveLength(0);
+    a.advance(2 * 60_000); await a.shop.tick(); await a.shop.tick();
+    expect(reminders()).toHaveLength(1);
+    expect(visible(reminders()[0].params.text)).toContain('1 đơn đã trả tiền');
+    expect(reminders()[0].params).toMatchObject({ disable_notification: false });
+    // A reply to the list must not become goods for an order.
+    expect(reminders()[0].params.text).not.toMatch(/CN_/);
+    expect(a.calls.filter(entry => String(entry.params.chat_id) === String(a.userId)).some(entry => JSON.stringify(entry.params).includes('chưa giao'))).toBe(false);
+
+    // A second late order joins in; a restart alone sends nothing.
+    const first = db.prepare('SELECT message_id AS id FROM telegram_shop_reminders').get().id;
+    await a.restart().tick();
+    expect(reminders()).toHaveLength(1);
+    pay(two); paidAt(two, 0.1);
+    await a.shop.tick();
+    expect(reminders()).toHaveLength(2);
+    expect(reminders()[1].params.reply_markup.inline_keyboard.flat().map(button => button.callback_data)).toEqual([`dopen:${one}`, `dopen:${two}`]);
+    expect(a.calls.some(entry => entry.method === 'deleteMessage' && entry.params.message_id === first)).toBe(true);
+    a.advance(3 * 3600_000 + 60_000); await a.shop.tick();
+    expect(reminders()).toHaveLength(3);
+    a.advance(9 * 3600_000); await a.shop.tick();
+    expect(reminders()[3].params.disable_notification).toBe(true);
+
+    const last = db.prepare('SELECT message_id AS id FROM telegram_shop_reminders').get().id;
+    for (const code of [one, two]) await a.owner.tap(`ddone:${code}`);
+    await a.shop.tick();
+    expect(a.calls.some(entry => entry.method === 'deleteMessage' && entry.params.message_id === last)).toBe(true);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM telegram_shop_reminders').get().n).toBe(0);
+    expect(reminders()).toHaveLength(4);
+  });
+
   it('keeps telling the owner until the notice arrives, without holding up the buyer', async () => {
     let closedChat = true;
     const t = fixture({ telegram: (method, params) => (closedChat && method === 'sendMessage' && params.chat_id === 777 ? new TelegramError(403) : undefined) });

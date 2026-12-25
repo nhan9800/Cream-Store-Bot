@@ -35,6 +35,8 @@ When a payment arrives, the bot sends the owner one card per order. `/don`, or t
 - **Photos and files** work the same way. The bot copies them to the buyer but does not store them.
 - **"Đã giao riêng"** closes an order that was delivered outside the bot, after a confirmation.
 
+An order that is paid but not handed over after 30 minutes gets a reminder, then again every three hours. All late orders share one message with a button each; a new reminder replaces the old one, and it disappears when nothing is late. From 23:00 to 07:00 it arrives without a sound.
+
 ## The bot is the only voice
 
 Buyers, the channel and the group only ever see the bot, never the owner's Telegram account. Nothing in the shop links to, names or forwards from it, and the owner's own cards have no link that would open a chat from that account.

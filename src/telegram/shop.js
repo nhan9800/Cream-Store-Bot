@@ -327,6 +327,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
           log.warn('[TELEGRAM-SHOP] ORDER_UPDATE_PENDING', error.code || error.name);
         }
       }
+      await desk.remind();
       await channel.announce();
     })().finally(() => { ticking = null; });
     return ticking;
