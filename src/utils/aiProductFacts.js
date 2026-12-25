@@ -1,5 +1,6 @@
 import { API_CREDIT_DURATION, isApiCreditProduct } from '../config/apiCreditCatalog.js';
 
+/** Length of the pack itself. The catalogue has no day column, so every new order reads days from here. */
 export function aiProductSubscriptionDuration(product) {
   const service = String(product.service_type || '').toLowerCase();
   // These rows store historical placeholder months, not subscription terms.

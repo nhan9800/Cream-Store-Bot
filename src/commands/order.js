@@ -1,4 +1,5 @@
 import { createEmojiResolver } from '../utils/emojiHelper.js';
+import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { emitStaffLog } from '../services/staffLogService.js';
@@ -74,8 +75,9 @@ export async function execute(interaction) {
         : 0;
     const linkedDurationMonths = selectedDurationCount === 0 && catalogProduct
       ? Number(catalogProduct.duration_months || 0) : durationMonths;
-    const linkedDurationDays = selectedDurationCount === 0 && catalogProduct
-      ? (catalogProduct.duration_days ?? null) : durationDays;
+    // A name typed by hand may not match the catalogue, but "7 ngày" in it still counts.
+    const linkedDurationDays = selectedDurationCount === 0
+      ? aiProductSubscriptionDuration(catalogProduct ?? { name: productName }).days : durationDays;
     const ticketChannel = interaction.options.getChannel('ticket') ?? interaction.channel;
 
     const ticket = getTicketByChannelId(ticketChannel.id);
@@ -148,8 +150,8 @@ export async function execute(interaction) {
         total_amount: amount,
         ticket_channel_id: ticketChannel.id,
         service_type: order.service_type || 'other',
-        duration_months: durationMonths,
-        duration_days: durationDays,
+        duration_months: linkedDurationDays ? 0 : linkedDurationMonths,
+        duration_days: linkedDurationDays,
         payment_provider: amount > 0 ? 'PAYOS' : 'FREE',
       }).catch(e => console.error('[HUB] Lỗi tạo đơn trên web:', e.message));
     }

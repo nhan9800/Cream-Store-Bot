@@ -12,7 +12,7 @@ import { config } from '../src/config.js';
 import { registerBotApiRoutes } from '../src/services/botApiRoutes.js';
 import { getEditableCapcutProducts, updateCapcutPrice } from '../src/services/capcutPricingService.js';
 import { addWalletBalance, getWalletBalance } from '../src/services/walletService.js';
-import { getOrderByCode } from '../src/services/orderService.js';
+import { getOrderByCode, markOrderCompleted } from '../src/services/orderService.js';
 import { updateRewards } from '../src/services/memberRewards.js';
 
 const customerId = '1555555555555555555';
@@ -155,6 +155,18 @@ describe('CapCut website quote confirmation and original-invoice retries', () =>
       expect(getWalletBalance(process.env.GUILD_ID, customerId)).toBe(500000);
     } finally { spy.mockRestore(); }
   });
+});
+
+it('stores a day pack at its real length and leaves month packs alone', async () => {
+  const month = await request({ expectedPrice: 100000 });
+  expect(getOrderByCode(month.body.data.order_code)).toMatchObject({ duration_months: 1, duration_days: null });
+  product = db.prepare("SELECT * FROM product_catalog WHERE guild_id='WEB' AND name LIKE 'CapCut Pro 7 Ngày%'").get();
+  const week = await request({ expectedPrice: product.price });
+  expect(week.status).toBe(200);
+  const code = week.body.data.order_code;
+  expect(getOrderByCode(code)).toMatchObject({ duration_months: 0, duration_days: 7 });
+  const done = markOrderCompleted(code, 'fixture');
+  expect((Date.parse(done.expiry_at) - Date.parse(done.completed_at)) / 86400_000).toBeCloseTo(7, 3);
 });
 
 describe('Discord Decor quote at the payment API', () => {
