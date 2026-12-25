@@ -37,7 +37,9 @@ export function handOverView(ui, order) {
       `${ui.e('price')} ${money(order.totalAmount)}${order.paidAt ? ` · trả lúc ${when(order.paidAt)}` : ''}`,
       order.termLabel && `${ui.e('clock')} ${clip(order.termLabel, 80)}`,
       order.warrantyLabel && `${ui.e('shield')} ${clip(order.warrantyLabel, 170)}`,
-      `${ui.e('support')} Khách: ${buyer(order)}`),
+      `${ui.e('support')} Khách: ${buyer(order)}`,
+      // After this order's own code: a reply to the card is matched by its first code.
+      order.earlier && `${ui.e('refresh')} Khách mua lại gói của đơn <code>${esc(order.earlier.code)}</code>, hạn ${when(order.earlier.expiryAt)}`),
     state === 'waiting' && 'Trả lời tin này bằng nội dung hàng (chữ, ảnh hoặc file). Bot cho bạn xem lại trước khi gửi.'),
   keyboard: [...(state === 'waiting' ? [[ui.button('gift', 'Giao hàng', go(`dgive:${order.code}`), 'success'),
     ui.button('check', 'Đã giao riêng', go(`dask:${order.code}`))]] : []), [ui.button('support', 'Nhắn khách', go(`dtalk:${order.code}`))]] };

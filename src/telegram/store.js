@@ -12,6 +12,13 @@ const HAND_OVER = `o.order_code AS code,${ORDER_STATES},i.product_name AS produc
   i.term_text AS termLabel,i.warranty_text AS warrantyLabel,t.owner_message_id AS ownerMessageId`;
 const WAITING = "o.status='PROCESSING' AND o.payment_status='PAID' AND i.status='PENDING' AND i.encrypted_payload IS NULL";
 
+// Packs with a real length only: "Trọn gói", "Vĩnh viễn" and API credit never end on a date.
+const TIMED = ['ngày', 'tháng', 'năm'].map(unit => `p.term_text GLOB '[0-9]* ${unit}*'`).join(' OR ');
+const DAY = 86400;
+/** 3 = the early reminder, 1 = the last day. Short packs only get the last one. */
+const RENEWAL_STAGE = `CASE WHEN unixepoch(o.expiry_at)-@now<=${DAY} THEN 1
+  WHEN unixepoch(o.expiry_at)-@now<=${3 * DAY} AND unixepoch(o.expiry_at)-unixepoch(o.completed_at)>${7 * DAY} THEN 3 END`;
+
 const TALK_LINK_MS = 90 * 24 * 3600_000;
 
 /** Telegram presentation state only. Orders, payments and goods stay in the shared tables. */
@@ -28,6 +35,7 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     CREATE TABLE IF NOT EXISTS telegram_shop_channel (chat_id TEXT PRIMARY KEY, since TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_notices (order_code TEXT PRIMARY KEY, message_id INTEGER, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_reminders (order_code TEXT PRIMARY KEY, message_id INTEGER NOT NULL, sent_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_renewals (order_code TEXT PRIMARY KEY, stage INTEGER NOT NULL, expiry_at TEXT, sent_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_talks (telegram_id TEXT PRIMARY KEY, until TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_talk_links (
       side TEXT NOT NULL, chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, telegram_id TEXT NOT NULL, reply_to INTEGER, created_at TEXT NOT NULL,
@@ -69,8 +77,38 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     },
     handOver(code) {
       const row = db.prepare(`SELECT ${HAND_OVER} ${TELEGRAM_ORDERS} AND o.order_code=?`).get(code);
-      return row && { ...row, ...db.prepare('SELECT first_name AS firstName,username FROM telegram_shop_users WHERE telegram_id=?').get(telegramIdFrom(row.customerId)) };
+      return row && { ...row, ...db.prepare('SELECT first_name AS firstName,username FROM telegram_shop_users WHERE telegram_id=?').get(telegramIdFrom(row.customerId)),
+        earlier: db.prepare(`SELECT o.order_code AS code,o.expiry_at AS expiryAt FROM telegram_pack_orders c JOIN telegram_pack_orders p ON p.customer_id=c.customer_id AND p.pack_key=c.pack_key
+          JOIN orders o ON o.order_code=p.order_code JOIN orders n ON n.order_code=c.order_code
+          WHERE c.order_code=? AND o.id<n.id AND o.status='COMPLETED' AND (${TIMED}) AND unixepoch(o.expiry_at)>unixepoch(n.created_at)-${7 * DAY}
+          ORDER BY unixepoch(o.expiry_at) LIMIT 1`).get(code) };
     },
+    /**
+     * Delivered packs that end soon and whose buyer has not been told yet. A pack bought
+     * again in its last week is left out. A new end date set by staff starts over.
+     */
+    renewalsDue: (limit = 10) => db.prepare(`SELECT * FROM (SELECT o.order_code AS code,o.customer_id AS customerId,p.pack_key AS packKey,p.product_name AS productName,
+          o.quantity AS quantity,o.expiry_at AS expiryAt,${RENEWAL_STAGE} AS stage,r.stage AS sentStage,r.expiry_at AS sentExpiry
+        FROM telegram_pack_orders p JOIN orders o ON o.order_code=p.order_code LEFT JOIN telegram_shop_renewals r ON r.order_code=o.order_code
+        WHERE o.status='COMPLETED' AND o.payment_status='PAID' AND (${TIMED}) AND unixepoch(o.expiry_at)>@now
+          AND unixepoch(o.expiry_at)-unixepoch(o.completed_at)>${2 * DAY}
+          AND NOT EXISTS (SELECT 1 FROM telegram_pack_orders q JOIN orders n ON n.order_code=q.order_code
+            WHERE q.customer_id=p.customer_id AND q.pack_key=p.pack_key AND n.id>o.id AND n.payment_status='PAID' AND n.status NOT IN ('CANCELLED','REFUNDED')
+              AND unixepoch(n.created_at)>unixepoch(o.expiry_at)-${7 * DAY}))
+      WHERE stage IS NOT NULL AND (sentStage IS NULL OR (sentStage>0 AND (sentExpiry<>expiryAt OR sentStage>stage)))
+      ORDER BY unixepoch(expiryAt) LIMIT @limit`).all({ now: Math.floor(now() / 1000), limit })
+      .map(row => ({ ...row, telegramId: telegramIdFrom(row.customerId) })),
+    /** Returns an undo for a message Telegram certainly refused for now. */
+    saveRenewal(order) {
+      const save = (stage, expiryAt) => db.prepare(`INSERT INTO telegram_shop_renewals VALUES(?,?,?,?)
+        ON CONFLICT(order_code) DO UPDATE SET stage=excluded.stage,expiry_at=excluded.expiry_at,sent_at=excluded.sent_at WHERE stage>0`).run(order.code, stage, expiryAt, stamp());
+      save(order.stage, order.expiryAt);
+      return () => (order.sentStage ? save(order.sentStage, order.sentExpiry)
+        : db.prepare('DELETE FROM telegram_shop_renewals WHERE order_code=? AND stage>0').run(order.code));
+    },
+    /** Stage 0: no more reminders for this order. Only its own buyer can ask for that. */
+    muteRenewal: (code, customerId) => db.prepare(`INSERT INTO telegram_shop_renewals SELECT order_code,0,NULL,? FROM telegram_pack_orders WHERE order_code=? AND customer_id=?
+      ON CONFLICT(order_code) DO UPDATE SET stage=0`).run(stamp(), code, customerId).changes > 0,
     waitingHandOver: limit => db.prepare(`SELECT ${HAND_OVER} ${TELEGRAM_ORDERS} AND ${WAITING} ORDER BY o.paid_at,o.id LIMIT ?`).all(limit),
     waitingCount: () => db.prepare(`SELECT COUNT(*) AS n ${TELEGRAM_ORDERS} AND ${WAITING}`).get().n,
     /** Paid at least `ms` ago and still not handed over, oldest first. */
