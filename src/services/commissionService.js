@@ -89,12 +89,18 @@ export function bindReferral({ guildId, customerId, code, source, now = Date.now
   }).immediate();
 }
 
+/** Why staff's code was not recorded, ready to show. */
+export const REFERRAL_REFUSED = Object.freeze({ UNKNOWN_CODE: 'mã CTV không đúng', SELF: 'khách không dùng được mã của chính mình', BUYER_CTV: 'khách đã là CTV nên không tính hoa hồng',
+  RATE_OFF: 'gói này không có hoa hồng', NOT_FIRST_ORDER: 'mã này chỉ thưởng cho đơn đầu tiên từ 100.000đ', ALREADY_SET: 'đơn này đã có người giới thiệu',
+  NOT_ELIGIBLE: 'đơn 0đ không tính hoa hồng' });
+
 /**
- * Called once, right after an order is created. `code` is what staff typed for
- * this order; otherwise the buyer's own link is used. Never throws: an order must
- * not fail because of a referral.
+ * Called once, right after an order is created, or when staff add a forgotten code.
+ * `code` is what staff typed for this order; otherwise the buyer's own link is used.
+ * `productId` finds the pack rate for orders that do not store their pack, such as
+ * renewals. Never throws: an order must not fail because of a referral.
  */
-export function attachReferral(order, { code = null, source = 'LINK', now = Date.now() } = {}) {
+export function attachReferral(order, { code = null, source = 'LINK', productId = order?.product_id, now = Date.now() } = {}) {
   try {
     if (!order || order.guild_id !== STORE_ONE_GUILD_ID || !(Number(order.total_amount) > 0)) return { ok: false, reason: 'NOT_ELIGIBLE' };
     const guildId = order.guild_id, buyerId = String(order.customer_id);
@@ -112,7 +118,7 @@ export function attachReferral(order, { code = null, source = 'LINK', now = Date
     const kind = isCustomerCtv(guildId, referrerId) ? 'CTV' : 'FRIEND';
     let rate = 0;
     if (kind === 'CTV') {
-      rate = db.prepare('SELECT rate_bp FROM ctv_commission_rates WHERE guild_id=? AND product_id=?').get(guildId, order.product_id ?? -1)?.rate_bp ?? commissionSettings(guildId).rate_bp;
+      rate = db.prepare('SELECT rate_bp FROM ctv_commission_rates WHERE guild_id=? AND product_id=?').get(guildId, productId ?? -1)?.rate_bp ?? commissionSettings(guildId).rate_bp;
       if (rate <= 0) return { ok: false, reason: 'RATE_OFF' };
     } else if (Number(order.total_amount) < FRIEND_MIN_ORDER
       || db.prepare("SELECT 1 FROM orders WHERE guild_id=? AND customer_id=? AND order_code<>? AND payment_status IN ('PAID','REFUNDED') LIMIT 1").get(guildId, buyerId, order.order_code)) {

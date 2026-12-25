@@ -650,13 +650,13 @@ export async function handleCtvApplicationApprove(interaction, applicationId) {
     lines: [
       `${E('cenar_ctv')} **CTV:** <@${applicantId}>`,
       `${E('cenar_admin')} **Admin duyệt:** <@${interaction.user.id}>`,
-      `${roleGranted ? E('cenar_verified') : E('cenar_cooldown')} **Role CTV:** ${roleGranted ? 'Đã cấp tự động' : 'Chưa thể cấp tự động'}`,
+      `${roleGranted ? E('cenar_verified') : E('cenar_cooldown')} **Role CTV:** ${roleGranted ? 'Đã cấp tự động' : 'Chưa cấp được, hãy gắn role bằng tay thì giá và trang CTV mới mở'}`,
       decision.alreadyCtv
         ? `${E('cenar_cooldown')} Ứng viên đã có trạng thái CTV từ trước nên **không trừ thêm slot**.`
         : decision.snapshot.active
           ? `${decision.snapshot.isFull ? E('status_cross') : E('cenar_price')} **Slot còn lại:** ${decision.snapshot.remaining}/${decision.snapshot.capacity}`
           : null,
-      `${E('cenar_price')} Giá CTV đã được kích hoạt trong catalog và luồng mua hàng.`,
+      roleGranted ? `${E('cenar_price')} Giá CTV đã được kích hoạt trong catalog và luồng mua hàng.` : null,
     ],
   }));
 
@@ -743,8 +743,8 @@ export async function handleCtvApprove(interaction, applicantId) {
     lines: [
       `${E('cenar_ctv')} **CTV:** <@${applicantId}>`,
       `${E('cenar_admin')} **Admin duyệt:** <@${interaction.user.id}>`,
-      `${roleGranted ? E('cenar_verified') : E('cenar_cooldown')} **Role CTV:** ${roleGranted ? 'Đã cấp tự động' : 'Chưa thể cấp tự động'}`,
-      `${E('cenar_price')} Giá CTV đã được kích hoạt trong catalog và luồng mua hàng.`,
+      `${roleGranted ? E('cenar_verified') : E('cenar_cooldown')} **Role CTV:** ${roleGranted ? 'Đã cấp tự động' : 'Chưa cấp được, hãy gắn role bằng tay thì giá và trang CTV mới mở'}`,
+      roleGranted ? `${E('cenar_price')} Giá CTV đã được kích hoạt trong catalog và luồng mua hàng.` : null,
     ],
   }));
 

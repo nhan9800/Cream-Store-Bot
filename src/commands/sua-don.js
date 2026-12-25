@@ -14,6 +14,7 @@ import { syncOrderFeedbackMessages } from '../services/feedbackService.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { assertStaffCapability } from '../utils/permissions.js';
 import { syncOrderCreatedMessage } from '../services/orderCreatedMessageService.js';
+import { attachReferral, REFERRAL_REFUSED } from '../services/commissionService.js';
 
 export const data = new SlashCommandBuilder()
   .setName('sua-don')
@@ -30,6 +31,7 @@ export const data = new SlashCommandBuilder()
     .setRequired(false)
     .addChoices({ name: 'Vĩnh viễn', value: 'permanent' }))
   .addIntegerOption((o) => o.setName('gia_tien').setDescription('Giá mới').setRequired(false).setMinValue(0))
+  .addStringOption((o) => o.setName('ma_ctv').setDescription('Thêm mã CTV quên nhập lúc tạo đơn, ví dụ REF_1A2B3C').setRequired(false).setMaxLength(20))
   .addBooleanOption((o) => o.setName('dong_bo').setDescription('Đồng bộ lại thẻ/feedback, không cần đổi dữ liệu đơn').setRequired(false));
 
 export async function execute(interaction) {
@@ -85,13 +87,29 @@ export async function execute(interaction) {
     }
     if (amount !== null) payload.total_amount = amount;
 
+    const ctvCode = interaction.options.getString('ma_ctv');
+    const addReferral = (order) => {
+      if (!ctvCode) return '';
+      const referral = attachReferral(order, { code: ctvCode, source: 'STAFF' });
+      if (!referral.ok) return `\n${E('status_warn')} Chưa ghi mã CTV: ${REFERRAL_REFUSED[referral.reason] ?? 'có lỗi, hãy thử lại'}.`;
+      insertStaffLogRaw({ guildId: interaction.guildId, actorId: interaction.user.id, action: 'ORDER_REFERRAL_SET', orderCode, targetCustomerId: order.customer_id,
+        afterJson: JSON.stringify({ referrer_id: referral.referrerId, kind: referral.kind, rate_bp: referral.rateBp }) });
+      return `\n${E('status_check')} Đã ghi mã CTV cho đơn này.`;
+    };
+
     const hasChanges = Object.keys(payload).length > 0;
+    // Adding a code changes nothing the buyer sees, so no card is touched.
+    if (!hasChanges && ctvCode && !interaction.options.getBoolean('dong_bo')) {
+      await interaction.editReply(`Đơn \`${orderCode}\`:${addReferral(before)}`);
+      return;
+    }
     if (!hasChanges && !interaction.options.getBoolean('dong_bo')) {
       await interaction.editReply(`${E('status_warn')} Bạn chưa nhập trường nào để sửa.`);
       return;
     }
 
     const after = hasChanges ? updateOrderFieldsRaw(orderCode, payload) : before;
+    const referralText = addReferral(after);
     const syncIssues = [];
     try {
       await updateOrderLogMessage(interaction.guild, after);
@@ -162,7 +180,7 @@ export async function execute(interaction) {
       : '';
     const feedbackText = feedbackSync.count > 0 ? `\n${E('status_check')} Đã đồng bộ **bài feedback**, giữ nguyên số sao và nhận xét.` : '';
     const retryText = syncIssues.length ? `\nThử lại bằng \`/sua-don ma_don:${after.order_code} dong_bo:true\`; nếu vẫn lỗi, kiểm tra quyền bot và DM của khách.` : '';
-    await interaction.editReply(`${E('status_check')} Đã ${hasChanges ? 'cập nhật' : 'đồng bộ'} đơn \`${after.order_code}\`.${expiryText}${cardText}${completionText}${feedbackText}${issueText}${retryText}`);
+    await interaction.editReply(`${E('status_check')} Đã ${hasChanges ? 'cập nhật' : 'đồng bộ'} đơn \`${after.order_code}\`.${expiryText}${referralText}${cardText}${completionText}${feedbackText}${issueText}${retryText}`);
   } catch (error) {
     console.error('[ORDER/EDIT] Lỗi:', error);
     await interaction.editReply(`${E('status_cross')} Không thể sửa đơn: ${error.message ?? 'Lỗi không xác định'}`);

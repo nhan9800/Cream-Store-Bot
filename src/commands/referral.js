@@ -58,7 +58,7 @@ export async function execute(interaction) {
         '',
         `${E('icon_announce')} Chia sẻ mã này với bạn bè!`,
         ...(isCustomerCtv(interaction.guildId, interaction.user.id)
-          ? ['Bạn là CTV, nên mã này tính hoa hồng cho mọi đơn của khách. Xem link và số tiền bằng lệnh `/ctv`.']
+          ? ['Bạn là CTV, nên mã này tính hoa hồng cho đơn của khách, trừ đơn AutoBuy và booking. Xem link và số tiền bằng lệnh `/ctv`.']
           : [`Bạn bè gõ \`/referral use ma:${ref.code}\` trước khi mua.`,
             `Khi họ mua đơn đầu tiên từ **${vnd(FRIEND_MIN_ORDER)}**, bạn nhận **${vnd(REFERRAL_REWARD_AMOUNT)}** vào ví, ${holdDays} ngày sau khi đơn hoàn thành.`]),
       ].join('\n'))

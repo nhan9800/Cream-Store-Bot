@@ -283,19 +283,18 @@ export function memberHasCtvRole(member, roleId) {
 }
 
 export function isCustomerCtv(guildId, customerId, member = null) {
-  const row = db.prepare('SELECT is_ctv FROM customer_profiles WHERE guild_id = ? AND customer_id = ?').get(guildId, customerId);
-  if (row?.is_ctv === 1) return true;
-
-  const settings = getCtvSettings(guildId);
+  const stored = db.prepare('SELECT is_ctv FROM customer_profiles WHERE guild_id = ? AND customer_id = ?').get(guildId, customerId)?.is_ctv === 1;
+  const roleId = getCtvSettings(guildId)?.ctv_role_id;
   const cachedMember = member
     || global.discordClient?.guilds?.cache?.get(String(guildId))?.members?.cache?.get(String(customerId))
     || null;
-  if (!memberHasCtvRole(cachedMember, settings?.ctv_role_id)) return false;
+  if (!roleId || !cachedMember) return stored;
 
-  // Role Discord cũng là nguồn dữ liệu hợp lệ. Trường hợp role được cấp thủ
-  // công vẫn phải nhận giá CTV và xuất hiện trong log đơn hàng.
-  setCustomerCtvStatus(guildId, customerId, true);
-  return true;
+  // The Discord role decides whenever Discord can show it: a role given by hand
+  // counts at once, and taking it away ends the CTV price and new commission.
+  const hasRole = memberHasCtvRole(cachedMember, roleId);
+  if (hasRole !== stored) setCustomerCtvStatus(guildId, customerId, hasRole);
+  return hasRole;
 }
 
 export async function resolveCustomerCtvStatus(guildId, customerId, client = global.discordClient) {
