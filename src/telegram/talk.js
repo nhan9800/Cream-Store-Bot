@@ -25,10 +25,10 @@ export function createTalk({ ownerId, store, call, present, now = Date.now, log 
   let ownerAlbum = null;
 
   const quote = messageId => (messageId ? { reply_parameters: { message_id: messageId, allow_sending_without_reply: true } } : {});
-  const say = (chatId, text, replyTo) => call('sendMessage', { chat_id: chatId, text, ...quote(replyTo) }).catch(() => {});
+  const say = (chatId, icon, text, replyTo) => present(ui => ({ text: `${ui.e(icon)} ${text}` }), view => call('sendMessage', { chat_id: chatId, text: view.text, parse_mode: 'HTML', ...quote(replyTo) })).catch(() => {});
   /** A reaction is the receipt, so the chat does not fill up with confirmations. */
   const receipt = (chatId, messageId) => call('setMessageReaction', { chat_id: chatId, message_id: messageId, reaction: [{ type: 'emoji', emoji: '👍' }] })
-    .catch(() => say(chatId, 'Đã gửi.', messageId));
+    .catch(() => say(chatId, 'check', 'Đã gửi.', messageId));
   const sendCard = (build, extra) => present(build, view => call('sendMessage', { chat_id: ownerId, text: view.text, parse_mode: 'HTML',
     link_preview_options: { is_disabled: true }, ...(view.markup ? { reply_markup: view.markup } : {}), ...extra }));
 
@@ -44,7 +44,7 @@ export function createTalk({ ownerId, store, call, present, now = Date.now, log 
   async function toShop(from, message) {
     const userId = String(from.id), group = message.media_group_id ?? null, previous = albums.get(userId);
     const album = group && previous?.group === group ? previous : null;
-    if (!album && !allowed(userId)) return say(from.id, 'Shop đã nhận nhiều tin của bạn. Bạn chờ vài phút rồi gửi tiếp nhé.', message.message_id);
+    if (!album && !allowed(userId)) return say(from.id, 'clock', 'Shop đã nhận nhiều tin của bạn. Bạn chờ vài phút rồi gửi tiếp nhé.', message.message_id);
     const answered = message.reply_to_message && store.talkLink('buyer', userId, message.reply_to_message.message_id)?.replyTo;
     const text = typeof message.text === 'string' && message.text.length <= CARD_CHARS ? message.text : null;
     const link = messageId => store.saveTalkLink('shop', ownerId, messageId, userId, message.message_id);
@@ -61,7 +61,7 @@ export function createTalk({ ownerId, store, call, present, now = Date.now, log 
       log.warn('[TELEGRAM-SHOP] TALK_NOT_DELIVERED', error.code || error.name);
       const refused = error.code === 400 && card;
       if (refused && !album) void call('deleteMessage', { chat_id: ownerId, message_id: card }).catch(() => {});
-      return say(from.id, refused ? REFUSED : 'Tin này có thể chưa tới shop. Bạn gửi lại sau ít phút nhé.', message.message_id);
+      return say(from.id, 'alert', refused ? REFUSED : 'Tin này có thể chưa tới shop. Bạn gửi lại sau ít phút nhé.', message.message_id);
     }
     return receipt(from.id, message.message_id);
   }
@@ -74,7 +74,7 @@ export function createTalk({ ownerId, store, call, present, now = Date.now, log 
       store.saveTalkLink('buyer', chatId, copy.message_id, link.telegramId, message.message_id);
     } catch (error) {
       log.warn('[TELEGRAM-SHOP] ANSWER_NOT_DELIVERED', error.code || error.name);
-      return say(ownerId, error.code === 403 ? 'Khách đang chặn bot nên chưa nhận được tin này.' : error.code === 400 ? REFUSED
+      return say(ownerId, 'alert', error.code === 403 ? 'Khách đang chặn bot nên chưa nhận được tin này.' : error.code === 400 ? REFUSED
         : 'Chưa rõ tin này đã tới khách chưa. Bạn chờ một chút rồi gửi lại nếu cần.', message.message_id);
     }
     return receipt(ownerId, message.message_id);

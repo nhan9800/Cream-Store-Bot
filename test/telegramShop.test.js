@@ -755,7 +755,7 @@ describe('animated emoji and media', () => {
   it('ships artwork that meets Telegram limits', () => {
     const emojis = Object.values(EMOJI).map(item => item.emoji.replace(/\uFE0F/g, ''));
     expect(new Set(emojis).size).toBe(emojis.length);
-    expect(emojis.length).toBeLessThanOrEqual(50);
+    expect(emojis.length).toBeLessThanOrEqual(200);
     for (const slot of Object.keys(EMOJI)) {
       const file = fs.readFileSync(`assets/telegram/emoji/${slot}.webm`);
       expect(file.subarray(0, 4).toString('hex')).toBe('1a45dfa3');
@@ -765,14 +765,20 @@ describe('animated emoji and media', () => {
 
   it('creates the pack once, then shows animated icons and coloured buttons', async () => {
     let created = null;
+    const added = [];
     const t = fixture({ telegram: (method, params) => {
-      if (method === 'getStickerSet') return created ? { stickers: stickers() } : new TelegramError(400);
+      if (method === 'getStickerSet') return created ? { stickers: stickers().slice(0, 50 + added.length) } : new TelegramError(400);
       if (method === 'createNewStickerSet') { created = params; return true; }
+      if (method === 'addStickerToSet') { added.push(params); return true; }
       return undefined;
     } });
     await t.shop.preparePack('CenarShopBot');
     expect(created).toMatchObject({ user_id: 777, sticker_type: 'custom_emoji', name: expect.stringMatching(/^cenar_[a-f0-9]{10}_by_CenarShopBot$/) });
     expect(created.stickers.every(s => s.format === 'video')).toBe(true);
+    // Telegram takes 50 at once; the others follow into the same pack.
+    expect(created.stickers).toHaveLength(50);
+    expect(added.map(item => item.sticker.emoji_list[0])).toEqual(Object.values(EMOJI).slice(50).map(item => item.emoji));
+    expect(added.every(item => item.name === created.name && item.user_id === 777)).toBe(true);
     await t.say('/start');
     // The shop name is spelled with its own ten letters, in order.
     const letter = n => 9000 + Object.keys(EMOJI).indexOf(`name_${n}`);
@@ -797,6 +803,37 @@ describe('animated emoji and media', () => {
     expect(t.shown()).toMatch(/^<b>CENAR STORE<\/b>\n/);
     expect(t.buttons()[0].text).toBe('🛒 Mua hàng');
     expect(t.shop.health().customEmoji).toBe(rejects ? 'REJECTED' : 'OWNER_NEEDS_PREMIUM');
+  });
+
+  it('tries again soon after a lost connection, and adds only what is missing', async () => {
+    let clock = 0, online = false, count = 51;
+    const added = [], call = vi.fn(async (method, params) => {
+      if (!online) throw new TelegramError('NETWORK');
+      if (method === 'addStickerToSet') { added.push(params.sticker.sticker); count++; return true; }
+      return { stickers: stickers().slice(0, count) };
+    });
+    const pack = createEmojiPack({ call, ownerId: 5, now: () => clock, log: { log() {}, warn() {} }, readFile: () => Buffer.from('x') });
+    await pack.prepare('Bot');
+    expect(pack.status()).toBe('FAILED');
+    clock = 19_000; await pack.prepare('Bot');
+    expect(call).toHaveBeenCalledTimes(1);
+    online = true; clock = 21_000; await pack.prepare('Bot');
+    expect(added).toEqual([`attach://${Object.keys(EMOJI)[51]}`]);
+    expect(pack.status()).toBe('READY');
+  });
+
+  it('leaves no ordinary emoji in the private chat once the pack is ready', () => {
+    const ui = createUi({ id: slot => (EMOJI[slot] ? '1' : undefined) }, true), left = text => text.replace(/<tg-emoji.*?<\/tg-emoji>/g, '').match(/\p{Extended_Pictographic}/gu);
+    const offer = { ref: 'a'.repeat(12), name: NAME, unitPriceVnd: 1000, stock: 9, category: 'Sáng tạo', termLabel: '30 ngày', warrantyLabel: 'BH', accountForm: 'x', comparisonDisclosure: 'y' };
+    const order = { orderCode: 'CN_123456', productName: NAME, quantity: 1, totalAmount: 1000, status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID', hasDelivery: true };
+    const all = [views.homeView(ui, { waiting: 1, channel: 'NOT_SET', groupUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/a' }), views.groupsView(ui, views.groupOffers([offer])), views.searchView(ui, 'x', []),
+      views.itemView(ui, offer, 5), views.quoteView(ui, { ...offer, quoteId: 'a', productName: NAME, totalPriceVnd: 1, quantity: 1 }, offer), views.helpView(ui, { canTalk: true, websiteUrl: 'https://a.vn', groupUrl: 'https://t.me/a' }),
+      ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, order, state)), views.cancelView(ui, order), views.ordersView(ui, [order], 1, true)];
+    for (const view of all) {
+      expect(left(view.caption)).toBeNull();
+      for (const button of view.keyboard.flat()) expect(left(button.text)).toBeNull();
+    }
+    expect(views.itemView(ui, offer, 5).keyboard[0].map(button => Boolean(button.icon_custom_emoji_id))).toEqual([true, false, true]);
   });
 
   it('retries the pack after the owner opens the bot', async () => {

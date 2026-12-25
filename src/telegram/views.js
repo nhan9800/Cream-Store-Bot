@@ -154,9 +154,9 @@ export function itemView(ui, offer, quantity = 1) {
       `${ui.e('package')} ${offer.unlimited ? 'Luôn sẵn hàng' : `Còn ${offer.stock} gói`}`),
     offer.comparisonDisclosure && `${ui.e('info')} <i>${clip(offer.comparisonDisclosure, 260)}</i>`),
   keyboard: [
-    ...(max > 1 ? [[...(quantity > 1 ? [ui.button(null, '➖', go(`item:${offer.ref}:${quantity - 1}`))] : []),
+    ...(max > 1 ? [[...(quantity > 1 ? [ui.button('minus', 'Bớt', go(`item:${offer.ref}:${quantity - 1}`))] : []),
       ui.button(null, `Số lượng: ${quantity}`, go('noop')),
-      ...(quantity < max ? [ui.button(null, '➕', go(`item:${offer.ref}:${quantity + 1}`))] : [])]] : []),
+      ...(quantity < max ? [ui.button('plus', 'Thêm', go(`item:${offer.ref}:${quantity + 1}`))] : [])]] : []),
     [ui.button('cart', `Mua ngay · ${money(offer.unitPriceVnd * quantity)}`, go(`buy:${offer.ref}:${quantity}`), 'success')],
     [ui.button('back', group.name, go(`list:${group.id}:0`)), ...homeRow(ui)],
   ] };
@@ -259,7 +259,7 @@ export const helpView = (ui, { canTalk, websiteUrl, groupUrl = null }) => ({ med
     `${ui.e('receipt')} Hỏi về đơn thì kèm mã <code>CN_…</code>`,
     `${ui.e('shield')} Bảo hành theo điều kiện ghi trên từng đơn`,
     `${ui.e('alert')} Che mã và mật khẩu trước khi gửi ảnh`),
-  canTalk ? 'Bot thả 👍 là shop đã nhận tin. Shop trả lời ngay trong chat này.' : 'Mở website để liên hệ shop.'),
+  canTalk ? `Bot thả ${ui.e('like')} là shop đã nhận tin. Shop trả lời ngay trong chat này.` : 'Mở website để liên hệ shop.'),
 keyboard: [
   [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])], [...groupButton(ui, groupUrl), ...homeRow(ui)]] });
 

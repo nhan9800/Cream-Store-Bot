@@ -60,7 +60,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
   const channel = createShopChannel({ target: channelId, call, store, now, log, publish: (...args) => publishNotice(...args) });
   const groupName = /^https:\/\/t\.me\/(\w+)$/.exec(groupUrl || '')?.[1];
   const news = createNews({ ownerId, call, now, log, channel, present: (...args) => present(...args), group: groupName ? { id: `@${groupName}`, url: groupUrl } : null,
-    buttons: () => views.shopButtons(createUi(null, false), shopLinks(username)) });
+    buttons: (ui = createUi(null, false)) => views.shopButtons(ui, shopLinks(username)) });
   const wanted = new Map(), turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), media = new Map();
   let running = false, username = null, status = 'STOPPED', animatedFrom = 0, animatedState = 'UNKNOWN', ticking = null, timer = null;
 
@@ -398,7 +398,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     talk.end(ctx.userId);
     const text = String(message.text ?? '');
     const command = /^\/([a-z]+)(?:@\w+)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase();
-    if (command === 'id') return call('sendMessage', { chat_id: ctx.chatId, text: `ID Telegram của bạn: <code>${ctx.userId}</code>`, parse_mode: 'HTML' });
+    if (command === 'id') return present(ui => ({ text: `${ui.e('key')} ID Telegram của bạn: <code>${ctx.userId}</code>` }), view => call('sendMessage', { chat_id: ctx.chatId, text: view.text, parse_mode: 'HTML' }));
     if (command === 'start' || command === 'menu') {
       store.retryNow(ctx.customerId);
       if (desk.is(ctx.userId)) { void pack.prepare(username, { force: true }); void ownerCommands(); await channel.connect({ force: true }); }

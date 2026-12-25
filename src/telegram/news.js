@@ -28,6 +28,7 @@ export function draftView(ui, { id, album }, places) {
 /**
  * Announcements written by the owner and posted by the bot. Nothing becomes
  * public without a preview and a press, and one press can never post twice.
+ * Telegram shows a bot's animated emoji in groups but not in channels.
  */
 export function createNews({ ownerId, call, present, channel, group = null, buttons, now = Date.now, log = console }) {
   let awaiting = null, draft = null, lastId = 0;
@@ -67,9 +68,12 @@ export function createNews({ ownerId, call, present, channel, group = null, butt
     const value = draft;
     return send(ui => draftView(ui, value, places(value)));
   }
-  const copy = (chatId, messageId) => call('copyMessage', { chat_id: chatId, from_chat_id: ownerId, message_id: messageId, reply_markup: { inline_keyboard: buttons() } });
+  const copy = (chatId, messageId, animated = true) => {
+    const send = view => call('copyMessage', { chat_id: chatId, from_chat_id: ownerId, message_id: messageId, reply_markup: { inline_keyboard: view.keyboard } });
+    return animated ? present(ui => ({ keyboard: buttons(ui) }), send) : send({ keyboard: buttons() });
+  };
   const post = (chatId, value) => (value.album ? call('copyMessages', { chat_id: chatId, from_chat_id: ownerId, message_ids: value.ids }).then(sent => sent[0])
-    : copy(chatId, value.ids[0]));
+    : copy(chatId, value.ids[0], chatId !== channel.chatId()));
 
   async function publish(ctx, id, target) {
     const value = draft;

@@ -7,6 +7,9 @@ export const EMOJI = Object.freeze(JSON.parse(fs.readFileSync(path.join(DIR, 'em
 const SLOTS = Object.keys(EMOJI);
 const bare = value => String(value || '').replace(/\uFE0F/g, '');
 const RETRY_MS = 10 * 60_000;
+const SOON_MS = 20_000;
+/** Telegram takes this many emoji when a pack is created; the rest are added one by one. */
+const FIRST_BATCH = 50;
 const SHOP_NAME = 'CENAR STORE';
 // name_1 to name_10, skipping the space.
 const NAME_SLOTS = [...SHOP_NAME].map((char, i, all) => (char === ' ' ? null : `name_${all.slice(0, i + 1).filter(c => c !== ' ').length}`));
@@ -16,15 +19,22 @@ export const mediaFile = name => fs.readFileSync(path.join(DIR, name));
 /**
  * Publishes the Cenar artwork as one Telegram custom-emoji pack owned by the
  * shop owner. The name contains the artwork hash, so a restart finds the same
- * pack and new artwork gets a new one.
+ * pack and new artwork gets a new one. An interrupted upload continues where it
+ * stopped, because only the missing emoji are added.
  */
 export function createEmojiPack({ call, ownerId, now = Date.now, log = console, readFile = mediaFile }) {
-  let ids = new Map(), flight = null, nextTry = 0, status = 'NOT_READY';
+  let ids = new Map(), flight = null, nextTry = 0, failures = 0, status = 'NOT_READY';
+  const idsIn = set => {
+    const byEmoji = new Map((set?.stickers || []).map(sticker => [bare(sticker.emoji), sticker.custom_emoji_id]));
+    return new Map(SLOTS.map(slot => [slot, byEmoji.get(bare(EMOJI[slot].emoji))]).filter(([, id]) => /^\d+$/.test(id || '')));
+  };
 
   async function load(username) {
-    const files = SLOTS.map(slot => readFile(`emoji/${slot}.webm`));
+    const files = new Map(SLOTS.map(slot => [slot, readFile(`emoji/${slot}.webm`)]));
     const hash = createHash('sha256');
-    for (const file of files) hash.update(file);
+    for (const file of files.values()) hash.update(file);
+    const sticker = slot => ({ sticker: `attach://${slot}`, format: 'video', emoji_list: [EMOJI[slot].emoji], keywords: EMOJI[slot].keywords.split(' ') });
+    const upload = slots => ({ files: Object.fromEntries(slots.map(slot => [slot, { data: files.get(slot), name: `${slot}.webm`, type: 'video/webm' }])), timeoutMs: 180_000 });
     const name = `cenar_${hash.digest('hex').slice(0, 10)}_by_${username}`;
     let set = await call('getStickerSet', { name }).catch(error => {
       if (error.code === 400) return null;
@@ -32,15 +42,14 @@ export function createEmojiPack({ call, ownerId, now = Date.now, log = console, 
     });
     if (!set) {
       if (!ownerId) { status = 'OWNER_NOT_SET'; return; }
-      await call('createNewStickerSet', {
-        user_id: ownerId, name, title: 'Cenar Store', sticker_type: 'custom_emoji',
-        stickers: SLOTS.map(slot => ({ sticker: `attach://${slot}`, format: 'video',
-          emoji_list: [EMOJI[slot].emoji], keywords: EMOJI[slot].keywords.split(' ') })),
-      }, { files: Object.fromEntries(SLOTS.map((slot, i) => [slot, { data: files[i], name: `${slot}.webm`, type: 'video/webm' }])), timeoutMs: 180_000 });
+      const first = SLOTS.slice(0, FIRST_BATCH);
+      await call('createNewStickerSet', { user_id: ownerId, name, title: 'Cenar Store', sticker_type: 'custom_emoji', stickers: first.map(sticker) }, upload(first));
       set = await call('getStickerSet', { name });
     }
-    const byEmoji = new Map((set.stickers || []).map(sticker => [bare(sticker.emoji), sticker.custom_emoji_id]));
-    ids = new Map(SLOTS.map(slot => [slot, byEmoji.get(bare(EMOJI[slot].emoji))]).filter(([, id]) => /^\d+$/.test(id || '')));
+    ids = idsIn(set);
+    const missing = ownerId ? SLOTS.filter(slot => !ids.has(slot)) : [];
+    for (const slot of missing) await call('addStickerToSet', { user_id: ownerId, name, sticker: sticker(slot) }, upload([slot]));
+    if (missing.length) ids = idsIn(await call('getStickerSet', { name }));
     status = ids.size === SLOTS.length ? 'READY' : 'PARTIAL';
     log.log('[TELEGRAM-SHOP] EMOJI_PACK', status, ids.size);
   }
@@ -48,8 +57,10 @@ export function createEmojiPack({ call, ownerId, now = Date.now, log = console, 
   function prepare(username, { force = false } = {}) {
     if (status === 'READY' || !username || (!force && now() < nextTry)) return Promise.resolve();
     nextTry = now() + RETRY_MS;
-    flight ||= load(username).catch(error => {
+    flight ||= load(username).then(() => { failures = 0; }, error => {
       status = 'FAILED';
+      // A refusal needs the owner; a lost connection, common right after a restart, only needs another try.
+      if (error.code !== 400) nextTry = now() + Math.max((error.retryAfter ?? 0) * 1000, Math.min(RETRY_MS, SOON_MS * 2 ** failures++));
       log.warn('[TELEGRAM-SHOP] EMOJI_PACK_PENDING', error.code);
     }).finally(() => { flight = null; });
     return flight;
