@@ -27,6 +27,7 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
       attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, finished INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_channel (chat_id TEXT PRIMARY KEY, since TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_notices (order_code TEXT PRIMARY KEY, message_id INTEGER, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_reminders (order_code TEXT PRIMARY KEY, message_id INTEGER NOT NULL, sent_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_talks (telegram_id TEXT PRIMARY KEY, until TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_talk_links (
       side TEXT NOT NULL, chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, telegram_id TEXT NOT NULL, reply_to INTEGER, created_at TEXT NOT NULL,
@@ -72,6 +73,16 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     },
     waitingHandOver: limit => db.prepare(`SELECT ${HAND_OVER} ${TELEGRAM_ORDERS} AND ${WAITING} ORDER BY o.paid_at,o.id LIMIT ?`).all(limit),
     waitingCount: () => db.prepare(`SELECT COUNT(*) AS n ${TELEGRAM_ORDERS} AND ${WAITING}`).get().n,
+    /** Paid at least `ms` ago and still not handed over, oldest first. */
+    overdue: ms => db.prepare(`SELECT ${HAND_OVER},(SELECT sent_at FROM telegram_shop_reminders r WHERE r.order_code=o.order_code) AS remindedAt ${TELEGRAM_ORDERS}
+      AND ${WAITING} AND o.paid_at<=? ORDER BY o.paid_at,o.id`).all(stamp(now() - ms)),
+    /** Replaces every earlier reminder and returns their message IDs. No codes means nothing is waiting any more. */
+    replaceReminders: (codes = [], messageId = null) => db.transaction(() => {
+      const old = db.prepare('SELECT DISTINCT message_id AS id FROM telegram_shop_reminders').all().map(row => row.id);
+      db.prepare('DELETE FROM telegram_shop_reminders').run();
+      for (const code of codes) db.prepare('INSERT INTO telegram_shop_reminders VALUES(?,?,?)').run(code, messageId, stamp());
+      return old;
+    })(),
     saveOwnerMessage(code, messageId) {
       track(code);
       db.prepare('UPDATE telegram_shop_orders SET owner_message_id=?,updated_at=? WHERE order_code=?').run(messageId, stamp(), code);
