@@ -210,17 +210,19 @@ const STATE_TEXT = {
 
 /** The buyer never sees supplier names, balances or internal error codes. */
 export function orderView(ui, order, state = orderState(order)) {
+  const refunding = order.status === 'REFUND_PENDING';
   const head = {
     unpaid: `${ui.e('clock')} <b>Đơn đang chờ thanh toán</b>`,
     working: `${ui.e('check')} <b>Shop đã nhận tiền, đang chuẩn bị hàng</b>`,
     ready: `${ui.e('rocket')} <b>Hàng đã sẵn sàng, đang gửi cho bạn</b>`,
-    review: `${ui.e('tools')} <b>Shop đang kiểm tra đơn của bạn</b>`,
+    review: refunding ? `${ui.e('price')} <b>Đơn đang được hoàn tiền</b>` : `${ui.e('tools')} <b>Shop đang kiểm tra đơn của bạn</b>`,
     done: `${ui.e('party')} <b>Đơn đã giao xong</b>`,
     closed: `${ui.e('cross')} <b>${order.status === 'REFUNDED' ? 'Đơn đã hoàn tiền' : 'Đơn đã hủy'}</b>`,
   }[state];
   const note = {
     working: 'Shop sẽ gửi hàng vào chat này, cần thêm thông tin thì shop hỏi bạn tại đây. Bạn không cần chuyển thêm hay đặt lại.', ready: 'Hàng đang được gửi vào chat này.',
-    review: 'Tiền và đơn của bạn đã được ghi nhận. Cần gấp thì bấm Hỗ trợ và gửi mã đơn.',
+    review: !refunding ? 'Tiền và đơn của bạn đã được ghi nhận. Cần gấp thì bấm Hỗ trợ và gửi mã đơn.'
+      : order.refundCaseId ? 'Shop đã gửi bảng tính vào chat này. Chưa thấy thì bấm Xem bảng tính.' : 'Shop sẽ gửi bảng tính vào chat này để bạn xem trước.',
     done: order.hasDelivery ? 'File hàng nằm ngay trong chat. Bạn có thể lấy lại bất cứ lúc nào.' : 'Shop đã giao hàng cho bạn. Chưa thấy hàng thì bấm Hỗ trợ và gửi mã đơn.',
     closed: order.paymentStatus === 'UNPAID' || order.paymentStatus === 'CANCELLED' ? 'Mã QR cũ không còn dùng được. Vui lòng không chuyển tiền vào mã đó.' : 'Cần đối chiếu thì bấm Hỗ trợ và gửi mã đơn.',
   }[state];
@@ -229,8 +231,9 @@ export function orderView(ui, order, state = orderState(order)) {
     unpaid: [[ui.button('qr', 'Lấy mã QR', go(`pay:${code}`), 'success')], [ui.button('cross', 'Hủy đơn', go(`stop:${code}`), 'danger')]],
     done: order.hasDelivery ? [[ui.button('gift', 'Nhận lại file', go(`file:${code}`), 'success'), ui.button('key', 'Hiện mã', go(`show:${code}`))]] : [],
     closed: [[ui.button('cart', 'Mua gói khác', go('shop'), 'success')]],
+    ...(order.refundCaseId ? { review: [[ui.button('receipt', 'Xem bảng tính', go(`rview:${order.refundCaseId}`), 'success')]] } : {}),
   }[state] ?? [[ui.button('refresh', 'Cập nhật', go(`view:${code}`), 'primary')]];
-  return { media: STATE_MEDIA[state] === 'qr' ? 'home' : STATE_MEDIA[state], caption: lines(head,
+  return { media: refunding || STATE_MEDIA[state] === 'qr' ? 'home' : STATE_MEDIA[state], caption: lines(head,
     box(`${ui.e('receipt')} Mã đơn: <code>${esc(code)}</code>`,
       `${ui.e('package')} ${clip(order.productName, 110)} × ${order.quantity}`,
       `${ui.e('price')} <b>${money(order.totalAmount)}</b>`,

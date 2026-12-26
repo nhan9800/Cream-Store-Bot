@@ -14,7 +14,9 @@ import { getCustomerFlag, getTicketMuteStatus } from '../services/blacklistServi
 import { attachReferral } from '../services/commissionService.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { updateOrderLogMessage } from '../services/notificationService.js';
+import { emitStaffLog } from '../services/staffLogService.js';
 import { decrypt, encrypt } from '../utils/crypto.js';
+import { formatCurrency } from '../utils/formatters.js';
 import { buildOrderLogV2Update } from '../utils/embeds.js';
 import { probeTelegramTransport } from '../services/backupTelegramTransport.js';
 import { createTelegramApi } from './api.js';
@@ -68,6 +70,8 @@ export function telegramShopServices(client, guildId) {
     // The shop's own packs only (owner request 2026-12-25). Supplier AutoBuy packs stay on Discord.
     products,
     ...Object.fromEntries(Object.entries(orders).map(([name, operation]) => [name, name === 'readQuote' ? operation : scoped(operation)])),
+    refundConfirmed: ({ orderCode, amount }) => emitStaffLog(client, { guildId, action: 'ORDER_REFUND_DETAILS', relatedOrderCode: orderCode,
+      detail: `Khách Telegram xác nhận nhận hoàn ${formatCurrency(amount)}. Dùng /hoantien qr để chuyển.` }),
     closeTicket: ticketId => closeTicketIfOpen(ticketId, client.user.id),
   };
 }
@@ -94,4 +98,6 @@ export function startTelegramShop(client, env = process.env) {
 }
 /** Null until Telegram has answered, so no link can point to a bot that is off. */
 export const getTelegramShopUsername = () => shop?.username() ?? null;
+/** Sends a refund case to its Telegram buyer. The answer is a sentence for the staff member who opened it. */
+export const sendTelegramRefund = async id => (shop ? shop.sendRefund(id) : { ok: false, message: 'Bot Telegram đang tắt nên khách chưa nhận được bảng tính. Bật lại bot rồi chạy lại lệnh này.' });
 export const getTelegramShopHealth = () => shop?.health() ?? { status: state };

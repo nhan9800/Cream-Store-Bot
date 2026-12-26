@@ -16,6 +16,8 @@ import { buildRefundPayout } from '../services/refundPresentation.js';
 import { publishStandardRefundCase } from '../services/refundTicketNoticeService.js';
 import { caseStatusCard, ledgerCard, noticeCard, quoteCard, statsCard } from '../services/refundManagerCards.js';
 import { formatCurrency } from '../utils/formatters.js';
+import { isTelegramCustomer } from '../utils/telegramCustomer.js';
+import { sendTelegramRefund } from '../telegram/index.js';
 
 const reasonChoices = Object.entries(REFUND_REASONS)
   .map(([value, reason]) => ({ name: `${reason.label} (${reason.defaultFeePercent}%)`.slice(0, 100), value }));
@@ -45,7 +47,7 @@ export const data = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .addSubcommand((sub) => withCosts(sub.setName('tinh').setDescription('Xem bảng tính hoàn tiền (chưa gửi khách, chưa ghi nhận)')
     .addStringOption(orderOption).addStringOption(reasonOption(false)).addNumberOption(feeOption).addIntegerOption(otherOption)))
-  .addSubcommand((sub) => withCosts(sub.setName('mo-ho-so').setDescription('Mở hồ sơ và gửi bảng tính vào ticket để khách nhập STK')
+  .addSubcommand((sub) => withCosts(sub.setName('mo-ho-so').setDescription('Mở hồ sơ, gửi bảng tính vào ticket hoặc chat Telegram của khách')
     .addStringOption(orderOption).addStringOption(reasonOption(true)).addNumberOption(feeOption).addIntegerOption(otherOption)
     .addStringOption((option) => option.setName('ghi_chu').setDescription('Ghi chú nội bộ').setMaxLength(200))))
   .addSubcommand((sub) => withCosts(sub.setName('chao-lai').setDescription('Hủy mức hoàn cũ (kể cả khi khách đã nhập STK) và gửi mức mới')
@@ -134,7 +136,8 @@ export async function execute(interaction) {
       const note = reoffer ? `Chào lại: ${reoffer.note}` : interaction.options.getString('ghi_chu')?.trim() || null;
       const row = openStandardRefundCase(db, { orderCode, guildId, actorId: interaction.user.id, reasonCode: useReason, feePercent: useFee,
         otherDeduction, otherItems, note, reoffer });
-      const opened = await publishStandardRefundCase(db, { id: row.id, guild: interaction.guild, guildConfig });
+      const opened = isTelegramCustomer(row.customer_id) ? await sendTelegramRefund(row.id)
+        : await publishStandardRefundCase(db, { id: row.id, guild: interaction.guild, guildConfig });
       // Show the persisted quote that was sent to the customer. Re-offers retain the
       // previous warranty cutoff; a fresh generic preview may deduct later waiting time.
       await reply(quoteCard({ guildId, order, quote: row.quote, opened, reoffer: row.quote.reoffer }));

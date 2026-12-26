@@ -57,6 +57,7 @@ Mỗi lý do kèm một đoạn giải thích cho khách (`REFUND_REASONS[*].exp
    - chuyển đơn sang `REFUND_PENDING`;
    - tạo `order_refund_cases` với `kind='STANDARD'`;
    - gửi thẻ hồ sơ vào ticket riêng của khách. Nếu tính lại trước khi khách xác nhận, bot sửa đúng thẻ đó và không tag lại khách.
+   - Đơn mua trên Telegram: bảng tính vào thẳng chat của khách với bot, bước 2 và 3 cũng làm trong chat đó. Xem [Refunds](telegram-shop.md#refunds).
 2. **Khách nhập tài khoản.** Khách bấm **Xác nhận & nhập tài khoản** và điền ngân hàng, STK và tên chủ tài khoản.
    - Bot từ chối: ngân hàng không nhận ra hoặc mơ hồ, dãy số giống số thẻ, và tên có ký tự không phải chữ.
    - Dữ liệu khách nhập được lưu dạng nháp mã hóa (`draft_bank_encrypted`), hết hạn sau 30 phút.

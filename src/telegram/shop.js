@@ -13,6 +13,7 @@ import { createEmojiPack, createUi, mediaFile } from './emoji.js';
 import { createNews, KINDS } from './news.js';
 import { createNoelDesk, noelLowest, saleItemView, saleProductView, saleView } from './noel.js';
 import { createOwnerDesk } from './owner.js';
+import { createRefunds } from './refunds.js';
 import { createRenewals } from './renewals.js';
 import { createTelegramStore } from './store.js';
 import { createTalk } from './talk.js';
@@ -76,6 +77,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
   const noelDesk = createNoelDesk({ ownerId, store, services, call, talk, log, maxUnpaid: MAX_UNPAID, present: (...args) => present(...args), showPayment: (...args) => showPayment(...args) });
   const links = createTelegramLinks(db, { now });
   const renewals = createRenewals({ store, now, log, offers: () => offers(), send: (...args) => sendNew(...args), edit: (...args) => editTo(...args) });
+  const refunds = createRefunds({ db, ownerId, store, call, now, log, websiteUrl, present: (...args) => present(...args), confirmed: services.refundConfirmed });
   const wanted = new Map(), turns = new Map(), recent = new Map(), quoteTimes = new Map(), searches = new Map(), media = new Map();
   let running = false, username = null, status = 'STOPPED', animatedFrom = 0, animatedState = 'UNKNOWN', ticking = null, timer = null;
 
@@ -197,9 +199,10 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
 
   // ── Orders ──────────────────────────────────────────────────────────────
   const rowState = row => views.orderState({ ...row, hasGoods: Boolean(row.hasGoods) });
+  const withRefund = order => (order.status === 'REFUND_PENDING' ? { ...order, refundCaseId: refunds.openCase(order.orderCode) } : order);
   const orderStateFrom = order => views.orderState({ ...order, hasGoods: order.hasDelivery });
   async function showOrder(ctx, code, order) {
-    order ??= await services.order({ ...scope(ctx), orderCode: code });
+    order = withRefund(order ?? await services.order({ ...scope(ctx), orderCode: code }));
     const state = orderStateFrom(order), card = store.order(code);
     const build = ui => views.orderView(ui, order, state);
     if (ctx.messageId && card?.message_id === ctx.messageId) {
@@ -292,10 +295,10 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
       state = 'done';
     }
     if (state !== row.shownState) {
-      const order = await services.order(args);
+      const order = withRefund(await services.order(args));
       const build = ui => views.orderView(ui, order, state);
-      // Goods in the chat already notify the buyer; the other two moments need a new message.
-      const notify = (row.shownState === 'unpaid' && ['working', 'review'].includes(state)) || (state === 'done' && !goodsMessageId);
+      // Goods or a refund sheet in the chat already notify the buyer; the other two moments need a new message.
+      const notify = !order.refundCaseId && (row.shownState === 'unpaid' && ['working', 'review'].includes(state) || (state === 'done' && !goodsMessageId));
       if (row.messageId && !notify) {
         const sameMedia = row.shownState !== 'unpaid' && views.STATE_MEDIA[row.shownState] === views.STATE_MEDIA[state];
         try { await editTo(chatId, row.messageId, build, { currentMedia: sameMedia ? views.STATE_MEDIA[state] : null }); }
@@ -331,6 +334,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
           log.warn('[TELEGRAM-SHOP] ORDER_UPDATE_PENDING', error.code || error.name);
         }
       }
+      await refunds.sync();
       await desk.remind();
       await renewals.remind().catch(error => log.warn('[TELEGRAM-SHOP] RENEWALS_PENDING', error.code || error.name));
       await channel.announce();
@@ -432,9 +436,10 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     file: async (ctx, code) => sendGoods(ctx.chatId, await services.goods({ ...scope(ctx), orderCode: code }), false),
     show: showCodes, quiet: (ctx, code) => renewals.quiet(ctx, code),
   };
-  const TOASTS = { nask: 'Đang gửi cho shop…', nok: 'Đang tạo đơn và gửi QR…', buy: 'Đang kiểm tra giá và kho…', ok: 'Đang tạo đơn và mã QR…', dsend: 'Đang gửi cho khách…', npost: 'Đang đăng…', pay: 'Đang lấy mã QR…', stopok: 'Đang hủy đơn…', file: 'Đang gửi lại file…' };
+  const TOASTS = { nask: 'Đang gửi cho shop…', nok: 'Đang tạo đơn và gửi QR…', buy: 'Đang kiểm tra giá và kho…', ok: 'Đang tạo đơn và mã QR…', dsend: 'Đang gửi cho khách…', npost: 'Đang đăng…', pay: 'Đang lấy mã QR…', stopok: 'Đang hủy đơn…', rok: 'Đang gửi cho shop…', file: 'Đang gửi lại file…' };
   const valid = (action, args) => (['view', 'pay', 'paid', 'stop', 'stopok', 'file', 'show', 'quiet', 'dopen', 'dgive', 'dtalk', 'dask', 'ddone', 'dsend', 'ddrop'].includes(action) ? ORDER_CODE.test(args[0])
-    : ['ok', 'nok'].includes(action) ? QUOTE_ID.test(args[0]) : ['item', 'buy'].includes(action) ? /^[a-f0-9]{12}$/.test(args[0]) && /^\d{1,2}$/.test(args[1])
+    : ['ok', 'nok', 'rview', 'rstop'].includes(action) ? QUOTE_ID.test(args[0]) : ['rbank', 'rset', 'rok'].includes(action) ? QUOTE_ID.test(args[0]) && /^\d{1,4}$/.test(args[1]) && (action === 'rbank' || (args.length === 3 && (action === 'rset' ? /^\d{6}$/ : /^[a-z0-9]{6,10}$/).test(args[2])))
+      : ['item', 'buy'].includes(action) ? /^[a-f0-9]{12}$/.test(args[0]) && /^\d{1,2}$/.test(args[1])
       : /^(?:nprod|nitem|nask)$/.test(action) ? args.length === (action === 'nprod' ? 1 : 2) && args.every(arg => /^\d{1,2}$/.test(arg))
       : args.every(arg => /^[a-z0-9]{1,6}$/.test(arg)));
 
@@ -456,6 +461,8 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     }
   }
   async function onMessage(ctx, message) {
+    // Bank details never reach the support chat or a search.
+    if (await refunds.takes(ctx, message)) return null;
     // A reply to a buyer is matched first, so an order code quoted in it is never read as a hand-over.
     if (desk.is(ctx.userId) && (await talk.answers(message) || await news.takes(message) || await desk.takes(message))) return null;
     if (await talk.takes(message.from, message)) return null;
@@ -488,7 +495,9 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     const answer = (text, alert = false) => call('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text, show_alert: alert } : {}) }).catch(() => {});
     const [action, ...args] = String(query.data || '').split(':');
     const owner = desk.is(ctx.userId) && [desk, news, noelDesk].find(part => part.handles(action));
-    if (action === 'noop' || !(owner || Object.hasOwn(ACTIONS, action)) || !valid(action, args)) return answer();
+    const refund = refunds.handles(action);
+    if (action === 'noop' || !(owner || refund || Object.hasOwn(ACTIONS, action)) || !valid(action, args)) return answer();
+    if (!refund) refunds.leave(ctx.userId);
     if (['paid', 'joined'].includes(action)) {
       const note = await guarded(ctx, () => ACTIONS[action](ctx, ...args));
       return answer(typeof note === 'string' ? note : undefined, true);
@@ -496,6 +505,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     void answer(TOASTS[action]);
     if (owner) { (owner === desk ? news : desk).idle(); return guarded(ctx, () => owner.act(ctx, action, args)); }
     if (action !== 'help') talk.end(ctx.userId);
+    if (refund) return guarded(ctx, () => refunds.act(ctx, action, args));
     const open = next => ACTIONS[action](next, ...args);
     return guarded(ctx, () => (MEMBERS_ONLY.has(action) ? membersOnly(ctx, open, action === 'ok') : open(ctx)));
   }
@@ -566,7 +576,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
       void poll();
     },
     stop() { running = false; status = 'STOPPED'; clearInterval(timer); },
-    username: () => username,
+    username: () => username, sendRefund: refunds.publish,
     handleUpdate, tick, preparePack: name => { username = name; return pack.prepare(name, { force: true }); },
     health: () => ({ status, customEmoji: animatedState, emojiPack: pack.status(), handOver: desk.status(), waitingHandOver: store.waitingCount(), channel: channel.status(), websiteProducts: services.products().length, ...store.health() }),
   };
