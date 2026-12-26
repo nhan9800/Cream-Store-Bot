@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.hoisted(() => Object.assign(process.env, {
   ENV_FILE: '.env.supplier-health-test-absent',
   DATABASE_PATH: `./data/test-supplier-health-${process.pid}-${Date.now()}.sqlite`,
-  GUILD_ID: '1282637033340403754',
+  GUILD_ID: '1282637033340403754', BOT_API_KEY: 'health-test-key',
 }));
 
 import { db, initDatabase } from '../src/database/db.js';
@@ -15,6 +15,7 @@ import { getSupplierAutobuyPanelHealth } from '../src/services/supplierAutobuyPa
 
 let server, base, providerCalls = 0, ready = true;
 const originalFetch = globalThis.fetch;
+const staff = { headers: { 'x-bot-api-key': 'health-test-key' } };
 
 beforeAll(async () => {
   initDatabase();
@@ -49,9 +50,9 @@ afterAll(async () => {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${process.env.DATABASE_PATH}${suffix}`, { force: true });
 });
 
-describe('supplier startup evidence in public bot health', () => {
+describe('supplier startup evidence in bot health', () => {
   it('reports cached sanitized failure without changing ready health or repeating provider calls', async () => {
-    const responses = await Promise.all(['/api/health', '/api/bot/health'].map(path => fetch(base + path)));
+    const responses = await Promise.all(['/api/health', '/api/bot/health'].map(path => fetch(base + path, staff)));
     const payloads = await Promise.all(responses.map(response => response.json()));
     for (let index = 0; index < responses.length; index += 1) {
       expect(responses[index].status).toBe(200);
@@ -72,6 +73,27 @@ describe('supplier startup evidence in public bot health', () => {
     expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_autobuy_delivery_attempts'").get()).toBeUndefined();
     expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_autobuy_payment_notices'").get()).toBeUndefined();
     expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_autobuy_payment_notice_boundary'").get()).toBeUndefined();
+  });
+
+  it('tells the public only whether the store works', async () => {
+    for (const headers of [{}, { 'x-bot-api-key': '' }, { 'x-bot-api-key': 'wrong' }]) {
+      for (const path of ['/api/health', '/api/bot/health']) {
+        const response = await fetch(base + path, { headers });
+        const text = await response.text();
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        // The disk monitor only runs on the Linux hosting.
+        expect(Object.keys(JSON.parse(text)).filter(key => key !== 'hostingDisk').sort()).toEqual(['backup', 'check',
+          'commitSha', 'discordReady', 'ok', 'service', 'telegramShop', 'timestamp', 'uptime']);
+        expect(JSON.parse(text)).toMatchObject({ ok: true, service: 'cenar-store-bot', discordReady: true });
+        expect(JSON.parse(text).check).toMatch(/^disk sample unavailable$|^Discord safeguard inactive$/);
+        expect(text).not.toMatch(/supplier|cdk|dopermind|price|customer|member|\d{17,20}/i);
+      }
+    }
+    const configured = process.env.BOT_API_KEY;
+    delete process.env.BOT_API_KEY;
+    try { expect(await (await fetch(base + '/api/health')).json()).not.toHaveProperty('supplierAutobuy'); }
+    finally { process.env.BOT_API_KEY = configured; }
   });
 
   it('keeps Discord-unavailable health at503 regardless of cached supplier status', async () => {

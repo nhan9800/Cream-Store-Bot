@@ -37,18 +37,24 @@ export async function readProbeSummary(request = fetch, env = process.env) {
     const row = await response.json();
     const checks = ['live','ready','catalog','store1','store2'];
     if (!count(row.sampledAt) || typeof row.stale !== 'boolean' || !row.results) return null;
+    const trouble = row.trouble24h;
     return { checkedAt:row.sampledAt, stale:row.stale, samples:count(row.samples24h),
-      gaps:count(row.gaps24h), failed:checks.filter(name => row.results[name] !== 'ok') };
+      gaps:count(row.gaps24h), failed:checks.filter(name => row.results[name] !== 'ok'),
+      trouble: trouble ? { failed:count(trouble.failed), recovered:count(trouble.recovered),
+        slow:count(trouble.slow), lastAt:time(trouble.lastAt) } : null };
   } catch { return null; }
 }
 
 export async function readStoreHealth(request = fetch, env = process.env) {
   const { store1Port, store2Port } = resolveLauncherPorts(env);
+  // Loopback only. Without the key a store answers with the short public summary.
+  const key = env.BOT_API_KEY?.trim();
+  const headers = key ? { 'x-bot-api-key': key } : undefined;
   return Promise.all([store1Port, store2Port].map(async (port, index) => {
     const store = index + 1;
     try {
       const response = await request('http://127.0.0.1:' + port + '/api/health', {
-        signal: AbortSignal.timeout(1500), redirect: 'error',
+        signal: AbortSignal.timeout(1500), redirect: 'error', headers,
       });
       const data = await response.json();
       if (data?.service !== 'cenar-store-bot' || typeof data.discordReady !== 'boolean'

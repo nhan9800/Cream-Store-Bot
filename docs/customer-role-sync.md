@@ -31,7 +31,7 @@ transfers do not count. The configured `customer_role_id` / `vip_role_id` take
 precedence; Store 1's canonical Patron ID is the fallback, and fixed VIP IDs are
 used only in guilds containing those roles. Verification roles remain separate.
 
-Public `/api/health` includes only aggregate `customerRoleSync` diagnostics:
+`/api/health` with the server API key includes only aggregate `customerRoleSync` diagnostics:
 startup counts, latest batch and queue counts. Startup `queued` counts actual new
 or reactivated jobs, `unchanged` counts recent successes, and `pending` counts
 retained retries; a scan no longer reports existing pending jobs as newly queued.

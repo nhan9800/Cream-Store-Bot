@@ -22,6 +22,11 @@ curl http://hcm3.vibehost.vn:20022/store2/api/health
 
 Địa chỉ HTTP này chỉ dùng kiểm tra ban đầu. Production nên dùng custom domain HTTPS.
 
+Không có khóa thì trang này chỉ trả `ok`, `service`, `commitSha`, `discordReady`, `check`, `hostingDisk`, `backup`,
+`telegramShop` (trạng thái và emoji), `uptime`, `timestamp`. `check` là kết luận bot tự rút ra: `ok` hoặc tên lỗi cố định
+trong `src/utils/storeHealth.js`. Phần chi tiết (nguồn hàng, giá, số khách, đồng bộ role, khôi phục thành viên, ID Discord)
+chỉ trả khi có header `x-bot-api-key`; xem nhanh tại `/admin/operations` trên website.
+
 ## Endpoint chính
 
 - `GET /api/bot/health`

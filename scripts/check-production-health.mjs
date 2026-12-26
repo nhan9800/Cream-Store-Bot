@@ -11,6 +11,8 @@ export const endpoints = {
   store2: 'https://api.cenarstore.xyz/store2/api/health',
 };
 
+export const SLOW_MS = 5000;
+
 export async function probe(name, request = fetch, log = () => {}, now = Date.now) {
   const start = now();
   const signal = AbortSignal.timeout(12_000);
@@ -121,12 +123,12 @@ export async function checkProduction({
     for (const name of pending) {
       const start = now();
       const result = await check(name);
-      onResult(name, result);
       const elapsed = now() - start;
+      onResult(name, result, elapsed);
       log(`${name} ${elapsed} ms — ${result}`);
       if (result === 'ok') {
         if (pause) log(`::warning::${name} recovered on retry. Check the earlier failure in this run.`);
-        if (elapsed >= 5000) log(`::warning::${name} slow response (${elapsed} ms).`);
+        if (elapsed >= SLOW_MS) log(`::warning::${name} slow response (${elapsed} ms).`);
       } else if (result === 'HTTP 403') {
         // A denied runner cannot determine health. Do not retry an access
         // denial or let it mask a previous 5xx, timeout or invalid response.

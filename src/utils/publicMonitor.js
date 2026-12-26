@@ -1,17 +1,22 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { checkProduction, endpoints } from '../../scripts/check-production-health.mjs';
+import { checkProduction, endpoints, SLOW_MS } from '../../scripts/check-production-health.mjs';
 
 const period = 15 * 60_000;
 const day = 24 * 60 * 60_000;
 const names = Object.keys(endpoints);
+const kinds = ['failed', 'recovered', 'slow'];
 
 // Keep timestamps only on disk. The last verdict is intentionally not recycled
 // across releases; a new launcher must collect its own evidence.
+// A second file keeps when a sample failed, passed only on retry or was slow, so a fault that
+// heals within a minute is still counted. It is separate because a rollback reads the first one.
 export function startPublicMonitor({
   run = checkProduction, now = Date.now, log = console.log,
   file = '.vibehost/public-probe-times.json',
 } = {}) {
+  const troubleFile = file && file.replace(/(\.json)?$/, '-trouble.json');
   let samples = [];
+  let trouble = [];
   let stopped = false;
   let latest = null;
   let timer;
@@ -25,6 +30,19 @@ export function startPublicMonitor({
     } catch (err) {
       if (err.code !== 'ENOENT') log('[PUBLIC-HEALTH] history unavailable');
     }
+    try {
+      trouble = JSON.parse(readFileSync(troubleFile, 'utf8'))
+        .filter(row => Number.isSafeInteger(row?.at) && row.at > 0 && row.at <= started && kinds.includes(row.kind))
+        .map(({ at, kind }) => ({ at, kind })).slice(-300);
+    } catch (err) {
+      if (err.code !== 'ENOENT') log('[PUBLIC-HEALTH] trouble history unavailable');
+    }
+  }
+  function save(target, value) {
+    try {
+      writeFileSync(target + '.tmp', JSON.stringify(value), { mode: 0o600 });
+      renameSync(target + '.tmp', target);
+    } catch { log('[PUBLIC-HEALTH] history write failed'); }
   }
   function checkGap() {
     if (!gapReported && now() - (samples.at(-1) ?? started) >= 2 * period) {
@@ -43,6 +61,7 @@ export function startPublicMonitor({
         gaps24h++;
       }
     }
+    const recent = trouble.filter(row => row.at > now() - day);
     return {
       coverageStart: coveredSince,
       sampledAt: latest?.sampledAt ?? null,
@@ -50,6 +69,10 @@ export function startPublicMonitor({
       stale: age >= 2 * period,
       samples24h: history.length,
       gaps24h,
+      trouble24h: {
+        ...Object.fromEntries(kinds.map(kind => [kind, recent.filter(row => row.kind === kind).length])),
+        lastAt: recent.at(-1)?.at ?? null,
+      },
     };
   }
   function schedule(ms) {
@@ -60,10 +83,14 @@ export function startPublicMonitor({
     checkGap();
     const begin = now();
     const results = {};
+    const failedOnce = new Set();
+    const slow = new Set();
     try {
-      await run({ log: () => {}, onResult(name, result) {
+      await run({ log: () => {}, onResult(name, result, elapsed) {
         if (!names.includes(name)) return;
         results[name] = result === 'ok' ? 'ok' : result === 'HTTP 403' ? 'denied' : 'failed';
+        if (results[name] === 'failed') failedOnce.add(name);
+        else if (results[name] === 'ok' && elapsed >= SLOW_MS) slow.add(name);
       } });
       if (stopped) return;
       if (names.some(key => !results[key])) throw new Error('incomplete');
@@ -72,12 +99,15 @@ export function startPublicMonitor({
       samples = [...samples.filter(t => t > sampledAt - day), sampledAt].slice(-100);
       gapReported = false;
       const state = names.every(key => results[key] === 'ok') ? 'OK' : 'ALERT';
-      log('[PUBLIC-HEALTH] ' + state + ' ' + names.map(key => key + '=' + results[key]).join(' '));
+      // One entry per sample, the worst of the three.
+      const kind = names.some(key => results[key] === 'failed' || (results[key] === 'denied' && failedOnce.has(key)))
+        ? 'failed' : failedOnce.size ? 'recovered' : slow.size ? 'slow' : null;
+      log('[PUBLIC-HEALTH] ' + state + ' ' + names.map(key => key + '=' + results[key]
+        + (results[key] === 'ok' && failedOnce.has(key) ? '(retry)' : slow.has(key) ? '(slow)' : '')).join(' '));
+      if (kind) trouble = [...trouble.filter(row => row.at > sampledAt - day), { at: sampledAt, kind }];
       if (file) {
-        try {
-          writeFileSync(file + '.tmp', JSON.stringify(samples), { mode: 0o600 });
-          renameSync(file + '.tmp', file);
-        } catch { log('[PUBLIC-HEALTH] history write failed'); }
+        save(file, samples);
+        if (kind) save(troubleFile, trouble);
       }
     } catch {
       if (!stopped) log('[PUBLIC-HEALTH] ALERT monitor run incomplete');
