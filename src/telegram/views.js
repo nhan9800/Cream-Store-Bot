@@ -318,10 +318,12 @@ export const helpView = (ui, { canTalk, websiteUrl, groupUrl = null }) => ({ med
   box(canTalk && `${ui.e('next')} Gõ câu hỏi, gửi ảnh hoặc file như chat bình thường`,
     `${ui.e('receipt')} Hỏi về đơn thì kèm mã <code>CN_…</code>`,
     `${ui.e('shield')} Bảo hành theo điều kiện ghi trên từng đơn`,
+    `${ui.e('price')} Đổi ý khi chưa giao: hoàn 50% hoặc đổi sang gói khác`,
     `${ui.e('alert')} Che mã và mật khẩu trước khi gửi ảnh`),
   canTalk ? `Bot thả ${ui.e('like')} là shop đã nhận tin. Shop trả lời ngay trong chat này.` : 'Mở website để liên hệ shop.'),
 keyboard: [
-  [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])], [...groupButton(ui, groupUrl), ...homeRow(ui)]] });
+  [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])],
+  [...(websiteUrl ? [ui.button('shield', 'Điều khoản', { url: new URL('/terms', websiteUrl).href })] : []), ...groupButton(ui, groupUrl)], homeRow(ui)].filter(row => row.length) });
 
 export const messageView = (ui, icon, title, text, action) => ({ media: 'home', caption: lines(`${ui.e(icon)} <b>${esc(title)}</b>`, '', esc(text)),
   keyboard: [...(action ? [[ui.button(action.icon, action.text, go(action.data), 'success')]] : []), [ui.button('support', 'Hỗ trợ', go('help')), ...homeRow(ui)]] });
