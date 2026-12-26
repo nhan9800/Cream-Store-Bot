@@ -52,6 +52,21 @@ mới dọn bản cũ và tải bản mới lên dịch vụ ngoài. Kết quả
 - `failed`: cấu hình thiếu hoặc thao tác thất bại; bản sao cục bộ đã xác minh vẫn được giữ nếu có.
 - `overallStatus: local_only`: bản cục bộ và phép thử khôi phục thành công nhưng chưa cấu hình nơi lưu từ xa.
 
+`/api/health` của mỗi cửa hàng có mục `backup` (`src/services/backupHealth.js`), chỉ gồm trạng thái và thời điểm. Bản
+tin vận hành 08:00 trong kênh quản lý riêng tư của Store 1 ghi tình trạng của cả hai cửa hàng. Sau 26 giờ không có bản
+mới (lỡ hai lượt liên tiếp), bản tin đổi sang màu cảnh báo và nói rõ bản nào đã ngừng:
+
+- `LOCAL_FAILED`, `LOCAL_LATE`: chưa có bản mới dùng được trên hosting.
+- `OFFSITE_OFF`, `OFFSITE_LATE`: bản ngoài hosting thiếu hoặc đã cũ. Thường do token bot sao lưu Telegram bị thu hồi.
+
+## Khôi phục từ trang quản trị
+
+Trang Cài đặt → Cơ sở dữ liệu tạo và khôi phục bản `backup_<số>.sqlite` ngay khi bot đang chạy
+(`src/services/databaseRestoreService.js`). Trước khi ghi đè, bot kiểm tra tệp còn nguyên vẹn, đúng là dữ liệu của bot
+và đúng cửa hàng, rồi giữ dữ liệu hiện tại thành một bản mới trong cùng danh sách. Chọn nhầm thì khôi phục lại bản mới
+nhất đó. Nếu khôi phục lỗi giữa chừng, bot tự đưa dữ liệu trước đó trở lại. Đơn tạo sau thời điểm của bản sao lưu không
+còn trong dữ liệu đã khôi phục, nên hãy đối chiếu với PayOS. Khởi động lại bot sau khi khôi phục để mọi phần đọc lại dữ liệu.
+
 ## Bản sao lưu ngoài host (mã hóa)
 
 - Bản gửi lên Telegram/Google Drive là file `*.sqlite.gz.cenc`: SQLite nén gzip rồi mã hóa AES-256-GCM, khóa
@@ -65,8 +80,12 @@ mới dọn bản cũ và tải bản mới lên dịch vụ ngoài. Kết quả
   file `.cenc` cùng store trong thư mục đích mà chính ứng dụng đã tạo. Bản cục bộ vẫn giữ theo `BACKUP_RETENTION`.
 - Google Drive: service account không có dung lượng My Drive, nên `GD_FOLDER_ID` phải nằm trong Shared Drive.
 - Khôi phục từ bản ngoài host: tải file `.cenc`, chạy
-  `BACKUP_ENCRYPTION_KEY=... node scripts/decrypt-backup.js <file.cenc> data/restored.sqlite`; script từ chối ghi đè
-  file có sẵn và chạy `PRAGMA integrity_check`. Chỉ đưa bản đã kiểm tra vào `/home/container/data/` khi bot đã dừng.
+  `BACKUP_ENCRYPTION_KEY=... ENCRYPTION_KEY=... node scripts/decrypt-backup.js <file.cenc> data/restored.sqlite`; script
+  từ chối ghi đè file có sẵn, chạy `PRAGMA integrity_check`, in cửa hàng, số đơn và thời điểm đơn mới nhất, và báo
+  `ENCRYPTION_KEY` có mở được thông tin đã mã hóa hay không (mã thoát 3 nếu khóa không khớp). Chỉ đưa bản đã kiểm tra vào
+  `/home/container/data/` khi bot đã dừng.
+- Diễn tập: `npx vitest run test/backupRecoveryDrill.test.js` đi hết đường từ sao lưu, mã hóa, tải về, giải mã tới khi
+  bot mở lại dữ liệu, bằng dữ liệu giả. Diễn tập với tệp thật cần tệp trong kênh Telegram và hai khóa của chủ shop.
 - Lưu `BACKUP_ENCRYPTION_KEY` cùng `ENCRYPTION_KEY` trong kho secret ngoài hosting. Mất khóa thì không mở được bản sao.
 
 ## Cấu hình OAuth bắt buộc

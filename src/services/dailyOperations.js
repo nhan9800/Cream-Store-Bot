@@ -8,6 +8,7 @@ import { restrictedToManagers } from './supplierAutobuyAlertService.js';
 import { getSupplierCatalogHealth } from './supplierAutobuyCatalogService.js';
 import { workSummary } from './followUp.js';
 import { scanNitro } from './nitroCycles.js';
+import { readStoreHealth } from './operationsSnapshot.js';
 
 const dayMs = 86400000;
 const vnDate = ms => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
@@ -59,6 +60,22 @@ export function dailySnapshot(db, now, read = getSupplierCatalogHealth) {
   return { at: now, ...queue, work, sources: providers.map(p => sourceSnapshot(p, read, now)) };
 }
 
+const storeNames = ['Cenar Store', 'Cenar Booking'];
+const backupText = {
+  LOCAL_FAILED: '**Sao lưu đang lỗi**, chưa có bản mới dùng được',
+  LOCAL_LATE: '**Đã quá 26 giờ chưa có bản sao lưu mới**',
+  OFFSITE_OFF: 'Chưa bật gửi bản sao lưu ra ngoài hosting',
+  OFFSITE_LATE: '**Bản gửi ra ngoài hosting đã ngừng**, kiểm tra bot sao lưu Telegram trên VibeHost',
+  UNKNOWN: 'Chưa ghi nhận lần sao lưu nào',
+};
+// Each store reports on itself. A copy that silently stops is only noticed when it is needed.
+function backupLine(backup, index) {
+  const when = backup?.offsiteAt ? 'bản ngoài hosting <t:' + Math.floor(backup.offsiteAt / 1000) + ':f>' : null;
+  const text = !backup ? 'Chưa đọc được tình trạng sao lưu'
+    : backup.state === 'READY' ? 'Đang ổn' : backupText[backup.state];
+  return storeNames[index] + ' · ' + [text, when].filter(Boolean).join(' · ');
+}
+
 export function dailyMessage(report) {
   const E = createEmojiResolver(STORE);
   const display = content => new TextDisplayBuilder().setContent(content);
@@ -90,7 +107,8 @@ export function dailyMessage(report) {
     E('brand_nitro')+' **Nitro 12 tháng** · Còn 7 ngày: '+n.d7+' · 3 ngày: '+n.d3+' · 1 ngày: '+n.d1+
       '\nHôm nay '+n.today+' · Quá hạn '+n.late+' · Cần xác minh '+n.review,
   ].join('\n') : 'Chưa đọc được lịch xử lý. Kiểm tra lại trên trang quản trị.';
-  const alert = !w || w.warrantyLate || w.unassigned || n.late || n.today || n.d1 || report.aged || report.refunds || report.sources.some(s =>
+  const backups = report.backups ?? [];
+  const alert = backups.some(b => b?.state !== 'READY') || !w || w.warrantyLate || w.unassigned || n.late || n.today || n.d1 || report.aged || report.refunds || report.sources.some(s =>
     s.status !== 'READY' || !s.available || s.stockouts || s.blocked || s.changes || s.expiring);
   const card = new ContainerBuilder().setAccentColor(alert ? 0xf2ae55 : 0x48cba1)
     .addTextDisplayComponents(display('## ' + E('icon_chart') + ' Vận hành Cenar · ' + date(vnDate(report.at))),
@@ -100,6 +118,7 @@ export function dailyMessage(report) {
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
     .addTextDisplayComponents(display(summary+'\n[Phân công và xem hạn xử lý](https://cenarstore.xyz/admin/follow-up)'),
       display(lines.join('\n\n')),
+      ...(backups.length ? [display(E('icon_folder') + ' **Sao lưu dữ liệu**\n' + backups.map(backupLine).join('\n'))] : []),
       display('[Xem cảnh báo và xử lý đơn](https://cenarstore.xyz/admin/operations) · <t:' + Math.floor(report.at/1000) + ':t>'));
   return withUniqueCustomEmoji({ components: [card], flags: MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [], users: [], roles: [], repliedUser: false } }, { guildId: STORE, seed: vnDate(report.at) });
@@ -113,7 +132,7 @@ export function readDailyCenter(guildId) {
 
 // One writer per date. A crash/timeout after the claim needs manual review, never a blind resend.
 export function dailyRunner({ db, client, now = Date.now, read = getSupplierCatalogHealth,
-  settings = getGuildConfig, warn = console.warn }) {
+  settings = getGuildConfig, warn = console.warn, readStores = readStoreHealth }) {
   let route = 'STARTING', busy = false, retryAt = 0;
   const last = db.prepare('SELECT day,state,summary FROM admin_daily_ops ORDER BY day DESC LIMIT 7');
   const find = db.prepare('SELECT state FROM admin_daily_ops WHERE day=?');
@@ -143,8 +162,9 @@ export function dailyRunner({ db, client, now = Date.now, read = getSupplierCata
       }
       route = 'READY';
       if (time < due) { retryAt = Math.min(time + 3600000, due); return; }
+      const backups = (await readStores()).map(store => store.backup ?? null);
       if (day !== vnDate(now())) return;
-      const report = dailySnapshot(db, time, read);
+      const report = { ...dailySnapshot(db, time, read), backups };
       const card = dailyMessage(report);
       if (!reserve.run(day, JSON.stringify(report)).changes) return;
       try {

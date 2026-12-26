@@ -14,6 +14,7 @@ import {
   pruneTelegramBackups,
 } from './backupRemoteRetention.js';
 import { telegramSlotKey } from './backupStartupPolicy.js';
+import { backupHealth } from './backupHealth.js';
 import { telegramBackupRequest, probeTelegramTransport } from './backupTelegramTransport.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -179,6 +180,11 @@ export function readLatestBackupStatus() {
   } catch {
     return null;
   }
+}
+
+/** Tình trạng sao lưu của cửa hàng đang chạy, không kèm đường dẫn hay lỗi chi tiết. */
+export function getBackupHealth(now = Date.now()) {
+  return backupHealth(readLatestBackupStatus(), latestTelegramSentAt(), now);
 }
 
 function writeStatusFile(targetPath, report) {

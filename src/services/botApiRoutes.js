@@ -111,6 +111,7 @@ import { getCompactSaleReleaseHealth } from './compactSaleReleaseService.js';
 import { getDiscordRateLimitHealth } from './discordRateLimitHealthService.js';
 import { getDiscordSafetyHealth } from './discordSafetyService.js';
 import { getOAuthRequestGuardHealth } from './oauthBackupRoutes.js';
+import { getBackupHealth } from './backupService.js';
 import { getRefundSummary, getRevenueSummary } from './refundLedgerService.js';
 
 let storeInviteCache = { url: '', expiresAt: 0 };
@@ -582,6 +583,8 @@ export function registerBotApiRoutes(app) {
             ok: discordReady,
             service: 'cenar-store-bot',
             hostingDisk: diskStatus(),
+            // State and times only, so a stopped off-host copy is noticed.
+            backup: getBackupHealth(),
             commitSha: runtimeCommitSha,
             discordReady,
             discordRateLimits: getDiscordRateLimitHealth(req.app.locals.discordClient),
