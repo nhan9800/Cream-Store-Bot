@@ -15,6 +15,7 @@ Check `telegramShop` in the bot health response: `status` should be `READY` and 
 ## Buying in the chat
 
 - "Mua ngay" makes a quote for ten minutes. Pressing "Đồng ý, lấy mã QR" reads the catalogue again; a changed price or term stops the order. Two unpaid orders per buyer, PayOS only.
+- An unpaid order closes by itself once its QR has ended, 24 hours after it was made, and PayOS confirms that no money arrived (`closeExpiredTelegramOrder` in `src/services/ticketAutoCloseService.js`, checked every five minutes). Then the buyer's card changes and the order no longer counts towards the limit. If PayOS reports money or does not answer, the order stays open and is checked again an hour later.
 - **Bought on the website instead:** Claude Pro (its terms are accepted there) and the returning-customer Nitro price (it needs the Discord account that bought before). `buyInChat` in `src/services/shopCatalogService.js` decides this. Without PayOS settings every pack goes back to the website button.
 - Orders are ordinary `MANUAL` orders with the catalogue's product ID. Staff see the usual order log card on Discord. A paid order writes one staff log line, and the owner gets a card in Telegram.
 - Information the shop still needs (an email, a server link) is asked with "Nhắn khách" after payment.
