@@ -934,6 +934,25 @@ describe('shop packs paid inside the chat', () => {
       expect(getRefundCase(db, row.id).bank_encrypted).toBeNull();
     });
 
+    it('shows the changed sheet to a buyer who is still typing, and starts over after a restart', async () => {
+      const t = make(), { code, row } = await refunding(t);
+      t.advance(11_000);
+      await t.tap(`rbank:${row.id}:1`); await t.press('Vietcombank'); await type(t, ACCOUNT, 9401);
+      open(code, { feePercent: 10 }); // The sheet itself did not arrive yet.
+      await type(t, HOLDER, 9402);
+      expect(deleted(t)).toEqual(expect.arrayContaining([9401, 9402]));
+      expect(visible(t.shown())).toContain('Phí xử lý 10%');
+      expect(getRefundCase(db, row.id)).toMatchObject({ stage: 'AWAITING_DETAILS', draft_bank_encrypted: null });
+
+      t.advance(11_000);
+      await t.tap(`rbank:${row.id}:2`);
+      const bank = t.buttons().find(item => item.text.includes('MBBank')).callback_data, from = { id: t.userId, first_name: 'An', is_bot: false };
+      await t.restart().handleUpdate({ callback_query: { id: 'after-restart', from, data: bank, message: { message_id: 700_003, chat: { id: t.userId, type: 'private' } } } });
+      const next = t.calls.findLast(call => /^(sendMessage|editMessageText)$/.test(call.method) && call.params.chat_id === t.userId);
+      expect(visible(next.params.text)).toContain('Bước 2/3');
+      expect(visible(next.params.text)).toContain('MBBank');
+    });
+
     it('refuses another buyer and forged buttons', async () => {
       const a = make(), b = make(), { row } = await refunding(a);
       await a.tap(`rbank:${row.id}:1`);
