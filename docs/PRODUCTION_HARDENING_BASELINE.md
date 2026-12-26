@@ -16,6 +16,9 @@
 - Luôn có backup đã qua integrity check cho cả hai store trước khi deploy.
 - Chỉ mở API cần thiết; endpoint nhạy cảm bắt buộc xác thực bằng `BOT_API_KEY`.
 - Dùng custom domain HTTPS trước khi bật webhook thanh toán production.
+- Không ghi nội dung tin nhắn, thông tin tài khoản hoặc token vào nhật ký. Lỗi của discord.js mang theo nguyên yêu cầu,
+  nên `src/utils/privateDiscordErrors.js` phải là import đầu tiên của `src/bootstrap.js`. Lỗi của dịch vụ khác chỉ ghi mã
+  và thông báo ngắn, không ghi phản hồi thô.
 
 ## CI/CD
 

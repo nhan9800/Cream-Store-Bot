@@ -27,7 +27,7 @@ async function callApi(endpoint, params = {}) {
   
   // ViOTP trả về status_code = 200 khi thành công
   if (data.status_code !== 200) {
-    console.error('[VIOTP_API_ERROR] Raw response:', JSON.stringify(data));
+    console.error('[VIOTP_API_ERROR]', data.status_code ?? data.status ?? 'undefined', String(data.message ?? '').slice(0, 200));
     const code = data.status_code ?? data.status ?? 'undefined';
     const error = new Error(
       code === 401
