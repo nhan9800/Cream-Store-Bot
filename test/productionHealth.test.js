@@ -3,6 +3,11 @@ import { createDiskMonitor } from '../src/services/hostingDiskMonitor.js';
 import { checkProduction, coveredScheduleGap, endpoints, hasScheduleGap, monitorSample, probe } from '../scripts/check-production-health.mjs';
 import { startPublicMonitor } from '../src/utils/publicMonitor.js';
 import { startLauncherMonitor } from '../src/utils/launcherMonitor.js';
+import { publicStoreHealth, storeHealth } from '../src/utils/storeHealth.js';
+import { readProbeSummary } from '../src/services/operationsSnapshot.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const healthy = {
   ok: true, discordReady: true, hostingDisk: 'ok', uptime: 400,
@@ -128,6 +133,18 @@ describe('external probes', () => {
       expect(await probe('store1', json({ ...healthy, hostingDisk }))).toBe(result);
     }
   });
+  it('reaches the same verdict from the short public answer as from the full one', async () => {
+    const old = { ...healthy, supplierAutobuyOrders: { workerRunning: true, lastRunAt: '2020-01-01' } };
+    for (const [name, full] of [['store1', healthy], ['store1', { ...healthy, hostingDisk: 'critical' }], ['store1', old],
+      ['store2', { ...healthy, discordSafety: { complianceHold: true } }], ['store2', { ...healthy, discordRateLimits: null }]]) {
+      const short = publicStoreHealth(name, full);
+      expect(short).not.toHaveProperty('discordSafety');
+      expect(short).not.toHaveProperty('supplierAutobuyOrders');
+      expect(await probe(name, json(short))).toBe(storeHealth(name, full));
+    }
+    expect(await probe('store1', json({ discordReady: true, check: 'private text' }))).toBe('unhealthy');
+    expect(await probe('store1', json({ discordReady: false, check: 'ok' }))).toBe('Discord disconnected');
+  });
   it('rejects outages, invalid pages and timeouts without revealing response data', async () => {
     expect(await probe('catalog', async () => new Response('private', { status: 503 }))).toBe('HTTP 503');
     expect(await probe('catalog', async () => new Response('error'))).toBe('catalog unavailable');
@@ -249,6 +266,43 @@ describe('independent public observations', () => {
       expect(coveredScheduleGap(last, monitor.status())).toBe(false);
       expect(coveredScheduleGap(new Date(resumed).toISOString(), monitor.status())).toBe(true);
     } finally { monitor.stop(); vi.useRealTimers(); }
+  });
+  it('counts faults that heal on the retry and slow answers, also across a release', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse('2026-12-26T00:00:00Z'));
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cenar-probe-'));
+    const file = path.join(folder, 'times.json');
+    const period = 15 * 60_000;
+    const log = vi.fn();
+    let plan = {};
+    const run = async ({ onResult }) => {
+      for (const key of Object.keys(endpoints)) for (const [result, elapsed] of plan[key] ?? [['ok', 300]]) onResult(key, result, elapsed);
+    };
+    let monitor = startPublicMonitor({ file, log, run });
+    try {
+      await vi.advanceTimersByTimeAsync(75_000);
+      expect(monitor.status().trouble24h).toEqual({ failed: 0, recovered: 0, slow: 0, lastAt: null });
+      expect(fs.existsSync(path.join(folder, 'times-trouble.json'))).toBe(false);
+      plan = { live: [['HTTP 522', 19600], ['ok', 200]], ready: [['ok', 6000]] };
+      await vi.advanceTimersByTimeAsync(period);
+      expect(monitor.status().results.live).toBe('ok');
+      expect(log).toHaveBeenLastCalledWith('[PUBLIC-HEALTH] OK live=ok(retry) ready=ok(slow) catalog=ok store1=ok store2=ok');
+      plan = { catalog: [['ok', 5000]] };
+      await vi.advanceTimersByTimeAsync(period);
+      plan = { store2: [['timeout', 12000], ['HTTP 403', 90]] };
+      await vi.advanceTimersByTimeAsync(period);
+      const lastAt = Date.now();
+      expect(monitor.status().trouble24h).toEqual({ failed: 1, recovered: 1, slow: 1, lastAt });
+      monitor.stop();
+      plan = {};
+      monitor = startPublicMonitor({ file, log, run });
+      expect(monitor.status()).toMatchObject({ samples24h: 4, trouble24h: { failed: 1, recovered: 1, slow: 1, lastAt } });
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      const status = monitor.status();
+      expect(status.trouble24h).toEqual({ failed: 0, recovered: 0, slow: 0, lastAt: null });
+      const summary = await readProbeSummary(async () => Response.json(status), {});
+      expect(summary).toMatchObject({ failed: [], trouble: { failed: 0, recovered: 0, slow: 0, lastAt: null } });
+    } finally { monitor.stop(); vi.useRealTimers(); fs.rmSync(folder, { recursive: true, force: true }); }
   });
   it('alerts once if two samples are missed, never overlaps, and stops on drain', async () => {
     vi.useFakeTimers();

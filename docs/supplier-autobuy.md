@@ -314,7 +314,7 @@ of 2,060/10,000 individual override reads. A synthetic quote path with 350ms
 provider time and 250ms member-fetch time renders at 350ms instead of 600ms.
 These are algorithm measurements, not a guarantee of upstream network latency.
 
-`/api/health` and `/store2/api/health` expose the exact commit and cached aggregate `supplierAutobuy`, `supplierAutobuyPanel`, `supplierAutobuyCatalog`, `supplierAutobuyOrders` snapshots. Store2 must stay disabled. Health reads make no provider requests and expose no costs, balances, goods or customer identities. Discord readiness does not prove a paid supplier order.
+`/api/health` and `/store2/api/health` expose the exact commit and, with the server API key, cached aggregate `supplierAutobuy`, `supplierAutobuyPanel`, `supplierAutobuyCatalog`, `supplierAutobuyOrders` snapshots. Store2 must stay disabled. Health reads make no provider requests and expose no costs, balances, goods or customer identities. Discord readiness does not prove a paid supplier order.
 
 Focused suites cover transport/schema/rates; policy caps/margins/freshness; owner/Admin boundaries; ticket uncertainty; wallet/PayOS locks; zero-source-balance prepayment and finite-stock reservations; paid funds-wait/restart/resume; idempotency/leases; malformed receipts; DM retry and completion deduplication. Run affected suites plus required full CI, dependency/security and smoke checks before exact-SHA production promotion. Then verify both live health endpoints and the retained Discord panel. Record any explicitly authorized paid test separately; mocked fulfillment/read diagnostics are not real purchases.
 

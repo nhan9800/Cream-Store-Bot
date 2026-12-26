@@ -51,6 +51,12 @@ it('checks permissions from cache and distinguishes absence of evidence', () => 
   expect(check.missing).toEqual([]);
   expect(check.forumMissing).toContain('SendMessagesInThreads');
 });
+it('asks its own two stores for the details with the shared key and never sends it elsewhere', async () => {
+  const request = vi.fn(async () => { throw Error('down'); });
+  await readStoreHealth(request, { BOT_API_KEY: ' key ' });
+  expect(request.mock.calls.map(([url, { headers, redirect }]) => [new URL(url).hostname, headers, redirect])).toEqual(
+    Array(2).fill(['127.0.0.1', { 'x-bot-api-key': 'key' }, 'error']));
+});
 it('isolates failed stores and never forwards credentials or raw supplier fields', async () => {
   const request = vi.fn(async (url, opts) => {
     expect(opts.headers).toBeUndefined();

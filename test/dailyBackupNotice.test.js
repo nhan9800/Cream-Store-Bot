@@ -25,7 +25,7 @@ const status = (over = {}) => ({ completedAt: new Date(now - 5 * hour).toISOStri
   googleDrive: { status: 'skipped', reason: 'not_configured' }, ...over });
 const sent = (ms) => new Date(now - ms).toISOString();
 
-async function morningCard(stores) {
+async function morningCard(stores, probe = null) {
   const bot = 'bot';
   const channel = { id: STORE_ONE_REMINDER_CHANNEL_ID, guildId: STORE_ONE_GUILD_ID, type: ChannelType.GuildText,
     permissionOverwrites: { cache: new Map([[STORE_ONE_GUILD_ID, { id: STORE_ONE_GUILD_ID,
@@ -34,7 +34,7 @@ async function morningCard(stores) {
   const guild = { id: STORE_ONE_GUILD_ID, ownerId: 'owner', roles: { cache: new Map() }, channels: { fetch: async () => channel } };
   const client = { user: { id: bot }, guilds: { cache: new Map([[guild.id, guild]]) } };
   await dailyRunner({ db, client, now: () => now, read: () => ({ enabled: false }), settings: () => null,
-    readStores: async () => stores }).tick();
+    readStores: async () => stores, readProbe: async () => probe }).tick();
   expect(channel.send).toHaveBeenCalledOnce();
   const [payload] = channel.send.mock.calls[0];
   const card = JSON.parse(JSON.stringify(payload.components[0]));
@@ -82,6 +82,19 @@ describe('the owner hears about backups that stopped', () => {
     expect(text).toContain('Cenar Booking · Đang ổn');
     expect(color).toBe(0xf2ae55);
     expect(payload.allowedMentions).toEqual({ parse: [], users: [], roles: [], repliedUser: false });
+  });
+
+  it('reports faults that healed before anyone looked', async () => {
+    const backup = { state: 'READY', localAt: now, offsiteAt: now };
+    const stores = [{ store: 1, backup }, { store: 2, backup }];
+    const probe = { samples: 96, stale: false, trouble: { failed: 0, recovered: 2, slow: 3, lastAt: now - hour } };
+    const { text } = await morningCard(stores, probe);
+    expect(text).toContain('96 lần đo · 2 lần lỗi ngắn, thử lại thì được · 3 lần chậm từ 5 giây · gần nhất <t:' + (now - hour) / 1000 + ':t>');
+    db.prepare('DELETE FROM admin_daily_ops').run();
+    expect((await morningCard(stores, { ...probe, trouble: { failed: 0, recovered: 0, slow: 0, lastAt: null } })).text)
+      .toContain('96 lần đo · Không ghi nhận lỗi');
+    db.prepare('DELETE FROM admin_daily_ops').run();
+    expect((await morningCard(stores)).text).toContain('Chưa đọc được kết quả đo');
   });
 
   it('still sends the morning card when a store does not answer', async () => {

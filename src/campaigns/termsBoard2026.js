@@ -31,6 +31,8 @@ export const TERMS_BOARD = Object.freeze({
   // V2 approved by the owner on 2026-11-28; same rules as the website /terms page.
   marker: 'CENAR-TERMS-BOARD-V2',
   effectiveDate: '28/11/2026',
+  // Refund choices for a change of mind and proof without an order code; shop Telegram named.
+  amendedDate: '27/12/2026',
   familyRejoinFee: 65_000,
   processingOrderRefundPercent: 50,
   maxRefundFeePercent: 50,
@@ -52,13 +54,13 @@ export function buildTermsBoardPayload() {
 
   const header = section(0x7C3AED, [
     `# ${E('icon_book')} ĐIỀU KHOẢN DỊCH VỤ, BẢO HÀNH & HOÀN TIỀN · V2`,
-    `${E('icon_calendar')} Hiệu lực từ **${policy.effectiveDate}**. Đơn đã thanh toán theo điều khoản lúc mua, trừ khi bản mới có lợi hơn cho bạn.`,
+    `${E('icon_calendar')} Hiệu lực từ **${policy.effectiveDate}**, bổ sung ${policy.amendedDate}, cho website, Discord và Telegram. Đơn đã trả theo điều khoản lúc mua, trừ khi bản mới lợi hơn cho bạn.`,
   ]);
 
   const orderAndWarranty = section(0x2563EB, [
     `## ${E('warranty_shield')} 01 · ĐẶT HÀNG, GIAO HÀNG & BẢO HÀNH`,
-    `${E('order_id')} Giữ mã đơn \`CN_xxxxxx\`; chuyển đúng số tiền và nội dung QR.`,
-    `${E('icon_price')} Giá sale đăng trên Discord áp dụng khi đặt qua ticket.`,
+    `${E('order_id')} Giữ mã đơn \`CN_xxxxxx\`; mất mã: gửi biên lai hoặc ảnh ticket. Chuyển đúng số tiền, nội dung QR.`,
+    '• Giá sale đăng trên Discord áp dụng khi đặt qua ticket.',
     `${E('icon_clock')} Quá **24 giờ** sau thanh toán chưa giao (trừ gói ghi lâu hơn): chờ tiếp hoặc **hoàn 100%**.`,
     `${E('status_check')} Bảo hành theo từng gói. Lỗi shop không sửa được: hoàn phần còn lại, **phí 0%**.`,
     `${E('ticket_open')} Báo sự cố tại <#${policy.supportChannelId}> trước khi tự thao tác.`,
@@ -68,10 +70,9 @@ export function buildTermsBoardPayload() {
   const refund = section(0xF97316, [
     `## ${E('payment_money')} 02 · HỦY ĐƠN & HOÀN TIỀN`,
     `**Số hoàn = Đã trả − Thời gian đã dùng − Phí xử lý (0–${policy.maxRefundFeePercent}%) − Chi phí khác có tên**`,
-    `• Đổi ý khi **đang xử lý**: hoàn tối đa **${policy.processingOrderRefundPercent}%** sau đối soát chi phí. Đã giao đúng mà đổi ý: shop không bắt buộc hoàn.`,
+    `• Đổi ý khi **chưa giao**: hoàn **${policy.processingOrderRefundPercent}%** số tiền đơn (thấp hơn nếu nguồn đã mua không lấy lại được), hoặc **đổi gói khác** nếu shop chưa mua nguồn. Đã giao đúng: shop không bắt buộc hoàn.`,
     `• Hãng ngừng/đổi gói: hoàn phần còn lại, phí thường **${policy.providerChangeFeePercent}%** theo thỏa thuận lúc mua.`,
-    `${E('payment_qr')} Bạn **xem trước** bảng tính, STK, tên, số tiền và QR trong ticket riêng rồi mới xác nhận.`,
-    `${E('icon_cycle')} Trước khi chuyển, shop có thể gửi bảng mới kèm lý do; bạn xác nhận lại.`,
+    `${E('payment_qr')} Bạn **xem trước** bảng tính, STK, QR rồi mới xác nhận; shop gửi bảng mới kèm lý do thì xác nhận lại.`,
     `${E('status_warn')} Chuyển khoản dự kiến **2–3 tuần**. Shop không hỏi mật khẩu, số thẻ, OTP. Vi phạm quy định làm mất gói: không hoàn.`,
   ]);
 
@@ -106,9 +107,9 @@ export function buildTermsBoardPayload() {
 
   const footer = section(0xF59E0B, [
     `## ${E('icon_announce')} 07 · GIA HẠN, ỨNG XỬ & CẬP NHẬT`,
-    `${E('music_refresh')} Bot nhắc gia hạn khoảng **3 ngày** trước khi hết hạn; gia hạn bằng \`/renew\` hoặc ticket.`,
+    `${E('music_refresh')} Bot nhắc gia hạn khoảng **3 ngày** trước khi hết hạn; dùng \`/renew\` hoặc ticket.`,
     `${E('status_info')} Lăng mạ, đe doạ, quấy rối sau khi được nhắc: shop dừng hỗ trợ; đơn đã trả xử lý theo mục 02.`,
-    '• Thay đổi được đăng tại kênh này và website. Quyền người tiêu dùng theo luật luôn được giữ.',
+    '• Thay đổi đăng tại kênh này và website. Quyền người tiêu dùng theo luật luôn được giữ.',
     `-# ${policy.marker}`,
   ]);
 

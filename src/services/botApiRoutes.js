@@ -32,6 +32,7 @@ import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import { safeEqual } from '../utils/crypto.js';
 import { getAccountSecurity, getWebStaffMfaError, isWebAccountBanned, rejectBannedWebAccount } from './accountSecurityService.js';
 import { runtimeCommitSha } from '../utils/revision.js';
+import { publicStoreHealth } from '../utils/storeHealth.js';
 import { discordCollectibleUrl, getDiscordBundleQuote, getDiscordCollectibleShopPrice } from './discordCollectiblePricing.js';
 import { getCustomerDiscordRoleSnapshot, getCustomerMembershipProgress } from './roleService.js';
 import { getPermissionSummary } from './operationsSnapshot.js';
@@ -353,6 +354,11 @@ async function resolveStoreOneInvite(client, configuredUrl) {
     return '';
 }
 
+const hasApiKey = (req) => {
+    const expected = process.env.BOT_API_KEY?.trim();
+    return Boolean(expected) && safeEqual((req.header('x-bot-api-key') || '').trim(), expected);
+};
+
 /**
  * Middleware xác thực API key
  */
@@ -577,9 +583,7 @@ export function registerBotApiRoutes(app) {
     // ── HEALTH (PUBLIC & BOT) ───────────────────────────────────
     app.get(['/api/health', '/api/bot/health'], (req, res) => {
         const discordReady = Boolean(req.app.locals.discordClient?.isReady?.());
-        const permissions = getPermissionSummary(req.app.locals.discordClient, config.guildId);
-        res.set('Cache-Control', 'no-store');
-        res.status(discordReady ? 200 : 503).json({
+        const summary = {
             ok: discordReady,
             service: 'cenar-store-bot',
             hostingDisk: diskStatus(),
@@ -589,6 +593,18 @@ export function registerBotApiRoutes(app) {
             discordReady,
             discordRateLimits: getDiscordRateLimitHealth(req.app.locals.discordClient),
             discordSafety: getDiscordSafetyHealth(req.app.locals.discordClient),
+            supplierAutobuyOrders: getSupplierAutobuyOrderHealth(),
+            telegramShop: getTelegramShopHealth(),
+            uptime: Math.floor(process.uptime()),
+            timestamp: Date.now(),
+        };
+        res.set('Cache-Control', 'no-store').status(discordReady ? 200 : 503);
+        if (!hasApiKey(req)) {
+            return res.json(publicStoreHealth(config.guildId === STORE_ONE_GUILD_ID ? 'store1' : 'store2', summary));
+        }
+        const permissions = getPermissionSummary(req.app.locals.discordClient, config.guildId);
+        return res.json({
+            ...summary,
             permissionChecks: permissions && { missing: permissions.missing.length,
                 forumMissing: permissions.forumMissing?.length ?? null },
             verificationRequests: getOAuthRequestGuardHealth(),
@@ -597,11 +613,9 @@ export function registerBotApiRoutes(app) {
             supplierAutobuy: supplierAutobuyRuntime.getHealth(),
             supplierAutobuyPanel: getSupplierAutobuyPanelHealth(),
             supplierAutobuyCatalog: getSupplierCatalogHealth(),
-            supplierAutobuyOrders: getSupplierAutobuyOrderHealth(),
             supplierAutobuyTicketNotices: getSupplierTicketOrderNoticeHealth(),
             supplierAutobuyDelivery: getSupplierAutobuyDeliveryHealth(),
             supplierAutobuyPaymentNotices: getSupplierPaymentNoticeHealth(),
-            telegramShop: getTelegramShopHealth(),
             nitroPriceUpdate: getNitroPriceUpdateHealth(),
             leaderboard: getVinhDanhHealth(req.app.locals.discordClient),
             supplierAutobuySources: supplierAutobuyRuntime.getAllHealth?.(),
@@ -636,8 +650,6 @@ export function registerBotApiRoutes(app) {
             bookingStore: bookingStoreSetupStatus(req.app.locals.discordClient),
             priceSync: getPriceSyncStatus(),
             marketingAutomation: { ...getMarketingPauseStatus(), priceBoardResendPaused: AUTOMATIC_PRICE_BOARD_PAUSED },
-            uptime: Math.floor(process.uptime()),
-            timestamp: Date.now(),
         });
     });
 

@@ -11,9 +11,12 @@ afterEach(() => db.close());
 
 it('distinguishes unavailable and stale probes and only forwards fixed labels', async () => {
   const body = { sampledAt:123, stale:true, samples24h:78, gaps24h:2,
+    trouble24h:{failed:1, recovered:2, slow:'internal detail', lastAt:99, note:'internal detail'},
     results:{live:'ok', ready:'ok', catalog:'ok', store1:'ok', store2:'internal detail'} };
   const request = async () => ({status:200, json:async()=>body});
-  expect(await readProbeSummary(request,{})).toEqual({checkedAt:123, stale:true, samples:78, gaps:2, failed:['store2']});
+  expect(await readProbeSummary(request,{})).toEqual({checkedAt:123, stale:true, samples:78, gaps:2, failed:['store2'],
+    trouble:{failed:1, recovered:2, slow:null, lastAt:99}});
+  expect((await readProbeSummary(async () => ({status:200, json:async()=>({...body, trouble24h:undefined})}),{})).trouble).toBeNull();
   expect(await readProbeSummary(async()=>({status:503}),{})).toBeNull();
 });
 

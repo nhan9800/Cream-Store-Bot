@@ -11,10 +11,10 @@ const DAY_MS = 86_400_000;
 // customer-facing explanation shown on the refund breakdown.
 export const REFUND_REASONS = Object.freeze({
   CHANGE_OF_MIND: Object.freeze({
-    label: 'Khách đổi ý sau khi đã giao/kích hoạt',
+    label: 'Khách đổi ý',
     defaultFeePercent: 50,
-    explanation: 'Gói đã được kích hoạt riêng trên tài khoản của bạn nên shop không thể thu hồi để bán lại. '
-      + 'Phí xử lý bù phần chi phí nguồn shop đã trả cho nhà cung cấp và không được hoàn lại.',
+    explanation: 'Bạn đổi ý sau khi đã thanh toán. Phí xử lý bù chi phí nguồn và công xử lý shop đã bỏ ra cho đơn của bạn, '
+      + 'theo mục 5 của điều khoản.',
   }),
   SOURCE_COST_SPENT: Object.freeze({
     label: 'Shop đã mua nguồn, nhà cung cấp không hoàn',

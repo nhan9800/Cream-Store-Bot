@@ -25,7 +25,7 @@ Số hoàn = Số đã trả − Tiền thời gian đã dùng − Phí % − Kh
 
 | Mã | Lý do | Phí mặc định |
 |---|---|---|
-| `CHANGE_OF_MIND` | Khách đổi ý sau khi đã giao hoặc kích hoạt | 50% |
+| `CHANGE_OF_MIND` | Khách đổi ý, đơn chưa giao hoặc đã giao | 50% |
 | `SOURCE_COST_SPENT` | Shop đã mua nguồn, nhà cung cấp không hoàn | 40% |
 | `PROVIDER_CHANGE` | Nhà cung cấp đổi chính sách hoặc ngừng dịch vụ | 30% |
 | `SHOP_FAULT` | Lỗi từ shop | 0% |
