@@ -1,6 +1,7 @@
 import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { PermissionFlagsBits } from 'discord.js';
 import { resolveLauncherPorts } from '../utils/ports.js';
+import { BACKUP_STATES } from './backupHealth.js';
 
 const core = ['ViewChannel', 'ReadMessageHistory', 'SendMessages', 'EmbedLinks', 'ManageChannels'];
 export function getPermissionSummary(client, guildId) {
@@ -21,6 +22,9 @@ const SUPPLIER_REASON_KEYS = ['NO_PROFITABLE_PRICE','POLICY_EXCLUDED','NOT_REVIE
 const supplierReasonCounts = value => Object.fromEntries(SUPPLIER_REASON_KEYS
   .filter(key => Number.isSafeInteger(value?.[key]) && value[key] >= 0)
   .map(key => [key, value[key]]));
+const time = value => Number.isSafeInteger(value) && value > 0 ? value : null;
+const backupSummary = value => BACKUP_STATES.includes(value?.state)
+  ? { state: value.state, localAt: time(value.localAt), offsiteAt: time(value.offsiteAt) } : null;
 const safePauseReason = value => typeof value === 'string' && value.length <= 120 ? value : null;
 // The independent launcher records the last public probe. Never trigger a fresh probe here.
 export async function readProbeSummary(request = fetch, env = process.env) {
@@ -54,6 +58,7 @@ export async function readStoreHealth(request = fetch, env = process.env) {
         store, ready: response.status === 200 && data.discordReady,
         uptime: count(Math.floor(data.uptime ?? NaN)),
         revision: /^[a-f0-9]{40}$/.test(data.commitSha || '') ? data.commitSha.slice(0,8) : null,
+        backup: backupSummary(data.backup),
         rateLimits: count(data.discordRateLimits?.eventCount),
         blocked: count(safety?.blockedRequests),
         booking: store === 2 && typeof data.bookingStore?.status === 'string' ? data.bookingStore.status === 'ready' : null,

@@ -11,7 +11,6 @@ import { db } from '../database/db.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
 import { requiresSystemAdmin } from '../utils/adminPermissions.js';
 import {
   sanitizeString, sanitizePositiveInt, sanitizePagination,
@@ -32,6 +31,7 @@ import { sendCompletedFlow, updateOrderLogMessage, refreshCompletedTicketMessage
 import { getLatestTicketTranscriptMetadata } from './transcriptService.js';
 import { archiveTicketConversation } from './ticketClosureService.js';
 import { recordStaffLog } from './staffLogService.js';
+import { createManualBackup, DatabaseRestoreError, manualBackupDirectory, restoreManualBackup } from './databaseRestoreService.js';
 import { syncPublishedFeedbackMessage, syncOrderFeedbackMessages, inspectOrderFeedbackMessages } from './feedbackService.js';
 import { listAdminOrders, listAdminTickets } from './adminHistory.js';
 import { config } from '../config.js';
@@ -1225,22 +1225,10 @@ export function registerAdminRoutes(app) {
   });
 
   // ==== 8. DATABASE BACKUP & OPTIMIZATION ====
-  app.get('/api/bot/admin/data/backup', requireAdminRole, (req, res) => {
+  app.get('/api/bot/admin/data/backup', requireAdminRole, async (req, res) => {
     try {
-      const projectRoot = path.resolve(path.dirname(db.name), '..');
-      const backupDir = path.resolve(projectRoot, 'backups');
-      if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-
-      const filename = `backup_${Date.now()}.sqlite`;
-      const filePath = path.join(backupDir, filename);
-
-      db.backup(filePath)
-        .then(() => {
-          res.download(filePath, filename);
-        })
-        .catch((err) => {
-          console.error('[ADMIN]', err); res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });
-        });
+      const { filename, filePath } = await createManualBackup();
+      res.download(filePath, filename);
     } catch (e) {
       console.error('[ADMIN]', e); res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });
     }
@@ -1248,8 +1236,7 @@ export function registerAdminRoutes(app) {
 
   app.get('/api/bot/admin/data/backups-list', requireAdminRole, (req, res) => {
     try {
-      const projectRoot = path.resolve(path.dirname(db.name), '..');
-      const backupDir = path.resolve(projectRoot, 'backups');
+      const backupDir = manualBackupDirectory();
       if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
 
       const files = fs.readdirSync(backupDir)
@@ -1270,39 +1257,21 @@ export function registerAdminRoutes(app) {
     }
   });
 
-  app.post('/api/bot/admin/data/restore', requireAdminRole, (req, res) => {
+  app.post('/api/bot/admin/data/restore', requireAdminRole, async (req, res) => {
     try {
       if (req.adminRole !== 'admin') {
         return res.status(403).json({ ok: false, error: 'Chỉ Admin mới có quyền phục hồi dữ liệu.' });
       }
-      const { filename } = req.body;
+      const { filename } = req.body ?? {};
       if (!filename) return res.status(400).json({ ok: false, error: 'Thiếu tên file khôi phục' });
 
-      // Chống path traversal: chỉ chấp nhận đúng định dạng file backup do hệ thống tạo ra
-      const safeName = path.basename(String(filename));
-      if (safeName !== filename || !/^backup_\d+\.sqlite$/.test(safeName)) {
-        return res.status(400).json({ ok: false, error: 'Tên file backup không hợp lệ' });
-      }
-
-      const projectRoot = path.resolve(path.dirname(db.name), '..');
-      const backupDir = path.resolve(projectRoot, 'backups');
-      const filePath = path.join(backupDir, safeName);
-
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ ok: false, error: 'Không tìm thấy file backup tương ứng' });
-      }
-
-      const srcDb = new Database(filePath);
-      srcDb.backup(db.name)
-        .then(() => {
-          srcDb.close();
-          res.json({ ok: true, message: 'Khôi phục dữ liệu thành công!' });
-        })
-        .catch(e => {
-          srcDb.close();
-          console.error('[ADMIN]', e); res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });
-        });
+      const { previous } = await restoreManualBackup(filename);
+      recordStaffLog({ guildId: config.guildId, actorId: String(req.user.id), action: 'DATABASE_RESTORED',
+        detail: `Khôi phục từ ${filename}. Dữ liệu trước đó: ${previous}` });
+      res.json({ ok: true, previous,
+        message: `Khôi phục dữ liệu thành công! Dữ liệu ngay trước đó được giữ trong ${previous}.` });
     } catch (e) {
+      if (e instanceof DatabaseRestoreError) return res.status(e.status).json({ ok: false, error: e.message });
       console.error('[ADMIN]', e); res.status(500).json({ ok: false, error: 'Lỗi máy chủ nội bộ.' });
     }
   });
