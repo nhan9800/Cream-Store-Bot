@@ -1,3 +1,4 @@
+import './utils/privateDiscordErrors.js';
 import { Client, Events, PermissionFlagsBits, REST, Routes } from 'discord.js';
 import { assertRuntimeConfig, collectPaymentConfigIssues, config } from './config.js';
 import { db, initDatabase } from './database/db.js';
