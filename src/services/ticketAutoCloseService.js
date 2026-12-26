@@ -1,5 +1,5 @@
 import { db, nowIso } from '../database/db.js';
-import { cancelOrder } from './orderService.js';
+import { cancelOrder, getOrderByCode } from './orderService.js';
 import { closeTicket, closeTicketIfOpen, getTicketById } from './ticketService.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { withUniqueCustomEmoji } from '../utils/uniqueCustomEmoji.js';
@@ -18,6 +18,7 @@ import { getGuildConfig } from './guildConfigService.js';
 import { config } from '../config.js';
 import { getUnpaidOrderTicketRetention } from '../config/unpaidTicketPolicy.js';
 import { isInternationalGuild } from '../utils/locale.js';
+import { isTelegramTicketChannel } from '../utils/telegramCustomer.js';
 
 /**
  * Dựng thông báo Components V2 (Container + TextDisplay) để emoji custom hiển thị
@@ -143,6 +144,38 @@ export function getPendingPaymentTicketPolicy() {
   return { idleHours: config.unpaidOrderTicketHours, activityBasis: 'LATEST_ORDER_OR_HUMAN_TICKET_ACTIVITY', invoiceExpirySeparate: true };
 }
 
+const TELEGRAM_RECHECK_MS = 3600_000;
+const telegramLookups = new Map();
+/**
+ * A Telegram order has a ticket row but no Discord channel, and the PayOS worker
+ * stops looking after 24 hours, just before the QR ends. Without this an
+ * abandoned order stays unpaid forever and counts against the buyer's limit.
+ * The Telegram bot then updates the buyer's card and closes the ticket row.
+ * Returns true when it asked PayOS.
+ */
+async function closeExpiredTelegramOrder(client, order, mayAsk) {
+  const now = Date.now();
+  if (order.status !== 'PENDING_PAYMENT' || order.payment_status !== 'UNPAID'
+    || !(now - Date.parse(order.created_at) >= config.unpaidOrderTicketHours * 3600_000)) return false;
+  if (order.payment_link_id) {
+    if (!mayAsk || Date.parse(order.payment_expired_at) > now
+      || now - (telegramLookups.get(order.order_code) ?? -Infinity) < TELEGRAM_RECHECK_MS) return false;
+    telegramLookups.set(order.order_code, now);
+    // Only PayOS can say that no money arrived. Any other answer keeps the order.
+    await syncPaymentStatusFromPayOS({ client, orderCode: order.order_code }).catch(error => {
+      console.warn(`[PENDING-PAYMENT-TICKETS] ${order.order_code}: ${error?.code || error?.name || 'PAYOS_LOOKUP_FAILED'}`);
+    });
+    if (getOrderByCode(order.order_code)?.status !== 'PENDING_PAYMENT') telegramLookups.delete(order.order_code);
+    return true;
+  }
+  if (hasUnresolvedSupplierInvoice([order])) return false;
+  // The buyer never got a QR. `expectedOrder` stops this if one was made meanwhile.
+  const cancelled = cancelOrder(order.order_code, 'Tự động hủy đơn Telegram chưa thanh toán', { expectedOrder: order });
+  const guild = cancelled && await client.guilds?.fetch(cancelled.guild_id).catch(() => null);
+  if (guild) await updateOrderLogMessage(guild, cancelled).catch(() => null);
+  return false;
+}
+
 let pendingPaymentRun = null;
 export function processPendingPaymentTickets(client) {
   if (pendingPaymentRun) return pendingPaymentRun;
@@ -150,9 +183,13 @@ export function processPendingPaymentTickets(client) {
     const orders = db.prepare(`SELECT * FROM orders WHERE guild_id=?
       AND payment_status IN ('UNPAID','CANCELLED') AND status IN ('PENDING_PAYMENT','CANCELLED')`).all(config.guildId);
     const seen = new Set();
-    let invoiceChecksRemaining = 3;
+    let invoiceChecksRemaining = 3, telegramChecksRemaining = 3;
     for (const order of orders) {
       try {
+        if (isTelegramTicketChannel(order.ticket_channel_id)) {
+          if (await closeExpiredTelegramOrder(client, order, telegramChecksRemaining > 0)) telegramChecksRemaining--;
+          continue;
+        }
         // Preserve the separate legacy no-ticket cleanup; a web pseudo-channel
         // is never a Discord channel and is not part of this policy.
         if (!order.ticket_channel_id) {

@@ -767,6 +767,20 @@ describe('shop packs paid inside the chat', () => {
     expect(t.shown()).toContain('chưa thể đặt hàng');
   });
 
+  it('updates the card and frees the buyer when the worker closes expired orders', async () => {
+    const t = make(), codes = [await buy(t), await buy(t, 'capcut')];
+    for (const code of codes) cancelOrder(code, 'Thanh toán PayOS đã hết hạn');
+    await t.shop.tick();
+    for (const code of codes) {
+      expect(db.prepare('SELECT shown_state AS state,finished FROM telegram_shop_orders WHERE order_code=?').get(code)).toEqual({ state: 'closed', finished: 1 });
+      expect(getTicketById(getOrderByCode(code).ticket_id).status).toBe('CLOSED');
+    }
+    expect(t.shown()).toContain('Mã QR cũ không còn dùng được');
+    expect(codes).not.toContain(await buy(t, 'youtube'));
+    expect(t.shown()).not.toContain('2 đơn chờ thanh toán');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE customer_id=?').get(t.customerId).n).toBe(3);
+  });
+
   it('closes when staff complete the order on Discord, and when the owner delivered it elsewhere', async () => {
     for (const finish of [code => markOrderCompleted(code, 'staff'), null]) {
       const t = make(), code = await buy(t);

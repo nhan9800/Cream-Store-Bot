@@ -17,10 +17,11 @@ vi.mock('../src/services/notificationService.js', async original => ({ ...await 
 import { db, initDatabase } from '../src/database/db.js';
 import { config } from '../src/config.js';
 import { createTicket, getTicketById, getOpenTicketByCustomer, keepTicketOpen, touchTicket } from '../src/services/ticketService.js';
+import { telegramCustomerId, telegramTicketChannel } from '../src/utils/telegramCustomer.js';
 import { processPendingPaymentTickets, getPendingPaymentTicketPolicy, buildPaymentReminderV2 } from '../src/services/ticketAutoCloseService.js';
 
 const customer = '900000000000000051';
-const client = { user: { id: '900000000000000052' }, channels: { fetch: vi.fn() } };
+const client = { user: { id: '900000000000000052' }, channels: { fetch: vi.fn() }, guilds: { cache: new Map(), fetch: async id => ({ id }) } };
 const channels = new Map(); let sequence = 0;
 const hour = 3600000;
 function addOrder(ticket, options = {}) {
@@ -238,5 +239,64 @@ describe('24-hour unpaid Discord ORDER ticket policy', () => {
     expect(content).not.toContain('20 phút');
     const english = buildPaymentReminderV2({ guildId:'1070676180103086132',customerId:customer,orderCode:'CN_123456',deadlineAt:Date.now()+10*60000,stage:'final' });
     expect(JSON.stringify(english.components.map(c=>c.toJSON()))).toContain('QR/payment links may expire earlier');
+  });
+});
+
+describe('unpaid Telegram orders', () => {
+  const read = code => db.prepare('SELECT status,payment_status,payment_cancel_reason FROM orders WHERE order_code=?').get(code);
+  /** As the shop leaves it: a ticket row without a Discord channel, and a QR made two minutes after the order. */
+  function telegramOrder({ ageHours = 25, link = true, supplier = false } = {}) {
+    const buyer = telegramCustomerId(7000 + ++sequence), channelId = telegramTicketChannel(`00000000-0000-4000-8000-${String(sequence).padStart(12, '0')}`);
+    const ticket = createTicket({ guildId: config.guildId, customerId: buyer, channelId, openedById: buyer, ticketType: 'ORDER', supportSource: 'TELEGRAM_SHOP' });
+    const { order_code: code, created_at: created } = addOrder(ticket, { ageHours, paymentLinkId: link ? `link-${sequence}` : null });
+    db.prepare(`UPDATE orders SET customer_id=?,payment_provider='PAYOS',payos_order_code=?,fulfillment_mode=?,payment_expired_at=? WHERE order_code=?`)
+      .run(buyer, 600000 + sequence, supplier ? 'SUPPLIER' : 'MANUAL', link ? new Date(Date.parse(created) + 24 * hour + 120000).toISOString() : null, code);
+    return code;
+  }
+  const payos = answer => {
+    const lookup = vi.fn(async url => {
+      const order = db.prepare('SELECT * FROM orders WHERE payment_link_id=?').get(String(url).split('/').at(-1));
+      return new Response(JSON.stringify({ code: '00', data: { id: order.payment_link_id, orderCode: order.payos_order_code, amount: order.total_amount,
+        amountPaid: 0, status: 'EXPIRED', transactions: [], ...answer?.(order) } }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', lookup);
+    return lookup;
+  };
+  const synthetic = { payosClientId: 'synthetic', payosApiKey: 'synthetic', payosChecksumKey: 'synthetic', publicBaseUrl: 'https://bot.example.invalid' };
+  const real = Object.fromEntries(Object.keys(synthetic).map(key => [key, config[key]]));
+  beforeEach(() => Object.assign(config, synthetic));
+  afterEach(() => { Object.assign(config, real); vi.unstubAllGlobals(); });
+
+  it.each([false, true])('closes the order once PayOS confirms the QR ended unpaid (supplier pack: %s)', async supplier => {
+    const code = telegramOrder({ supplier }), lookup = payos();
+    await processPendingPaymentTickets(client);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(read(code)).toMatchObject({ status: 'CANCELLED', payment_cancel_reason: 'Thanh toán PayOS đã hết hạn' });
+    expect(client.channels.fetch).not.toHaveBeenCalled();
+    expect(fixture.notify).not.toHaveBeenCalled();
+  });
+  it('asks nobody while the QR can still be paid', async () => {
+    const early = telegramOrder({ ageHours: 23 }), lastMinute = telegramOrder({ ageHours: 24.01 }), lookup = payos();
+    await processPendingPaymentTickets(client);
+    expect(lookup).not.toHaveBeenCalled();
+    for (const code of [early, lastMinute]) expect(read(code).status).toBe('PENDING_PAYMENT');
+  });
+  it('closes an order that never got a QR without asking PayOS', async () => {
+    const code = telegramOrder({ link: false }), waiting = telegramOrder({ link: false, ageHours: 23 }), lookup = payos();
+    await processPendingPaymentTickets(client);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(read(code).status).toBe('CANCELLED'); expect(read(waiting).status).toBe('PENDING_PAYMENT');
+    expect(fixture.update).toHaveBeenCalledOnce(); expect(fixture.notify).not.toHaveBeenCalled();
+  });
+  it('keeps orders with money or no answer, asks again after an hour, and still reaches the ones behind them', async () => {
+    const stuck = [telegramOrder(), telegramOrder(), telegramOrder()], behind = telegramOrder();
+    const lookup = payos(order => (stuck.includes(order.order_code) ? { status: 'EXPIRED', amountPaid: 1000 } : {}));
+    await processPendingPaymentTickets(client);
+    expect(lookup).toHaveBeenCalledTimes(3); expect(read(behind).status).toBe('PENDING_PAYMENT');
+    await vi.advanceTimersByTimeAsync(300000); await processPendingPaymentTickets(client);
+    expect(lookup).toHaveBeenCalledTimes(4); expect(read(behind).status).toBe('CANCELLED');
+    await vi.advanceTimersByTimeAsync(hour); await processPendingPaymentTickets(client);
+    expect(lookup).toHaveBeenCalledTimes(7);
+    for (const code of stuck) expect(read(code)).toMatchObject({ status: 'PENDING_PAYMENT', payment_status: 'UNPAID' });
   });
 });
