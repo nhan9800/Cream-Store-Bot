@@ -1,5 +1,6 @@
 import { db } from '../database/db.js';
 import { getCustomerActivitySummary, getCustomerPurchaseSummary } from './customerActivityService.js';
+import { orderRefundStatus } from './orderRefundStatus.js';
 import { getCustomerMembershipProgress } from './roleService.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 
@@ -47,21 +48,7 @@ const fields = `SELECT o.order_code AS code, o.product_name AS product, o.total_
       AND t.channel_id=o.ticket_channel_id AND t.status='OPEN') AS channel
   FROM orders o WHERE ${filter}`;
 
-/** Where the refund of an order stands, in the customer's own list. Reads only; both tables may not exist yet. */
-function memberRefund(args, { code, status }) {
-  const has = table => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
-  if (status === 'REFUNDED' && has('order_refunds')) {
-    return db.prepare(`SELECT 'PAID' AS stage, refund_amount AS amount, unixepoch(refunded_at) AS at FROM order_refunds
-      WHERE order_code=@code AND guild_id=@guildId AND customer_id=@userId AND voided_at IS NULL AND needs_review=0`).get({ ...args, code }) ?? null;
-  }
-  if (status === 'REFUND_PENDING' && has('order_refund_cases')) {
-    const row = db.prepare(`SELECT c.stage, c.quote_json, c.pending_quote_json FROM order_refund_cases c JOIN orders o ON o.order_code=c.order_code
-      WHERE c.order_code=@code AND c.guild_id=@guildId AND c.customer_id=@userId AND c.pending_status_at=o.status_changed_at`).get({ ...args, code });
-    return row ? { stage: row.pending_quote_json ? 'AWAITING_DETAILS' : row.stage, amount: JSON.parse(row.pending_quote_json || row.quote_json).refund } : null;
-  }
-  return null;
-}
-const withRefund = (args, row) => ({ ...row, refund: memberRefund(args, row) });
+const withRefund = ({ userId }, row) => ({ ...row, refund: orderRefundStatus({ order_code: row.code, customer_id: userId, status: row.status }) });
 
 export function memberOrders(guildId, userId, { page = 0, code } = {}) {
   const args = scope(guildId, userId);

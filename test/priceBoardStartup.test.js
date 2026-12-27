@@ -92,6 +92,9 @@ vi.mock('../src/services/autoSetupDiscountBoardService.js', () => ({ autoSetupDi
 vi.mock('../src/utils/internationalCommands.js', () => ({ localizeCommandsForInternationalStore: (commands) => commands }));
 vi.mock('../src/services/musicPlayerService.js', () => ({ initializeMusicPlayer: state.music }));
 vi.mock('../src/services/autoSetupPriceBoardService.js', () => ({ autoSetupPriceBoard: state.publish }));
+// Loading these for real takes about a second, long enough to miss a wait or land in the next test.
+vi.mock('../src/services/priceSync.js', () => ({ startPriceMonitor: vi.fn() }));
+vi.mock('../src/services/retailSync.js', () => ({ startRetailWorker: vi.fn() }));
 vi.mock('../src/services/coreEmojiPackService.js', () => ({
   startCoreEmojiMaintenance: state.icons, getCoreEmojiPackStatus: state.iconStatus,
 }));
@@ -152,6 +155,8 @@ describe('independent price-board publication at startup', () => {
     state.load.mockReturnValueOnce(imports.promise);
     state.login.mockReturnValueOnce(login.promise);
     vi.stubEnv('IS_CHILD_BOT', 'true');
+    // Publication is not checked here: left running, it would land in whichever test is next.
+    state.icons.mockImplementation(() => new Promise(() => {}));
     const onListening = vi.fn();
     const boot = startBot({ onListening });
     await vi.waitFor(() => expect(state.login).toHaveBeenCalledTimes(1));

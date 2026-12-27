@@ -203,7 +203,7 @@ export async function handleTicketCreate(interaction, ticketType = 'ORDER', gmai
       if (parentChannel?.type !== ChannelType.GuildText) {
         parentChannel = interaction.channel?.type === ChannelType.GuildText ? interaction.channel : null;
       }
-      if (!parentChannel) throw new Error('Vui lòng mở yêu cầu riêng từ kênh hỗ-trợ.');
+      if (!parentChannel) throw new Error('Vui lòng mở yêu cầu riêng từ kênh tạo-ticket.');
 
       ticket = createTicket({
         guildId: interaction.guildId,

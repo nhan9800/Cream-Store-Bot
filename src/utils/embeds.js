@@ -1176,7 +1176,7 @@ export function buildOrderCompletedMainEmbed(order) {
       ? `> ${E('icon_calendar')} ${fmt.b('Hết hạn:')} ${T.full(order.expiry_at)} (${T.rel(order.expiry_at)})`
       : null,
     '',
-    subtext(`${E('icon_heart_purple')} Hãy đánh giá đơn hàng giúp shop để được giảm giá đơn tiếp nhé!`),
+    subtext(`${E('icon_heart_purple')} Hãy đánh giá đơn hàng giúp shop phục vụ tốt hơn nhé!`),
   );
 
   return applyBranding(
@@ -1275,7 +1275,7 @@ export function buildOrderCompletedV2(order, staffId, supportId = null, customer
         : (international ? 'SHARE YOUR EXPERIENCE' : 'CHIA SẺ TRẢI NGHIỆM CỦA BẠN')}`,
       `> ${E('icon_sparkle')} ${order.feedback_submitted_at
         ? (international ? 'Thank you! Your original review is preserved.' : 'Cảm ơn bạn! Số sao và nhận xét đã được lưu nguyên vẹn.')
-        : (international ? 'Your feedback helps us improve global service quality.' : 'Feedback giúp shop cải thiện dịch vụ — và bạn được **giảm giá đơn sau**.')}`,
+        : (international ? 'Your feedback helps us improve global service quality.' : 'Đánh giá của bạn giúp shop cải thiện dịch vụ và giúp khách sau yên tâm hơn.')}`,
       `> ${E('panel_warranty')} ${international ? 'Need warranty support? Use the warranty option linked to this purchase.' : 'Cần **bảo hành**? Dùng nút bên dưới bất cứ lúc nào.'}`,
     ))
   );

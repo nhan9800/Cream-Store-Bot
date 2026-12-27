@@ -1,5 +1,7 @@
 import { db } from '../database/db.js';
+import { orderRefundView, orderWarrantyView } from './orderCustomerView.js';
 import { ORDER_PROGRESS_STAGES } from './orderProgressService.js';
+import { orderRefundStatus } from './orderRefundStatus.js';
 
 // Customer-owned rows only. Never forward notes, IDs, ticket contents or emails.
 // The first warranty responder is not necessarily the original salesperson.
@@ -14,6 +16,8 @@ export function attachMemberCare(rows, client) {
     LEFT JOIN ticket_response_metrics m ON m.ticket_id=t.id AND m.guild_id=t.guild_id
     WHERE o.order_code=? AND o.customer_id=? AND o.guild_id=?`);
   for (const row of rows) {
+    row.warranty = orderWarrantyView(row);
+    row.refund = orderRefundView(orderRefundStatus(row));
     const info = lookup.get(row.order_code,row.customer_id,row.guild_id);
     if (!info) continue;
     const open = ['WARRANTY_OPEN','WARRANTY'].includes(row.status);
