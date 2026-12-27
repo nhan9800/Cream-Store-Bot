@@ -109,7 +109,7 @@ export function caseStatusCard({ guildId, order, caseRow }) {
   return wrap(card);
 }
 
-export function statsCard({ guildId, label, revenue, refunds }) {
+export function statsCard({ guildId, label, revenue, refunds, cancelled = null }) {
   const d = refundDecorations(guildId, ['usage', 'paid', 'brand', 'total', 'fee', 'reason', 'shield', 'ledger']);
   const head = new ContainerBuilder().setAccentColor(COLORS.stats)
     .addTextDisplayComponents(T(`# ${d.usage} HOÀN TIỀN & DOANH THU`), T(`-# ${label} · hoàn tiền trừ vào doanh thu của ngày hoàn`))
@@ -130,6 +130,16 @@ export function statsCard({ guildId, label, revenue, refunds }) {
       ...(refunds.byProduct.length ? ['', `### ${d.ledger} Sản phẩm hoàn nhiều nhất`, ...refunds.byProduct.slice(0, 5)
         .map((p) => `**${p.productName || 'Không rõ'}** · ${p.count} đơn · hoàn ${money(p.refunded)}`)] : []),
       '-# Chi tiết từng đơn và xuất CSV: website admin → Hoàn tiền',
+    ].join('\n'))));
+  }
+  if (cancelled?.count) {
+    const more = cancelled.count - cancelled.rows.length;
+    parts.push(new ContainerBuilder().setAccentColor(COLORS.warn).addTextDisplayComponents(T([
+      `### ${d.shield} Đơn đã hủy còn giữ tiền khách: ${cancelled.count} đơn · ${money(cancelled.amount)}`,
+      'Chưa có ghi nhận hoàn nên không nằm trong doanh thu ở trên. Danh sách tính từ trước đến nay.',
+      ...cancelled.rows.map((row) => `\`${row.orderCode}\` · ${money(row.amount)} · <t:${row.createdAt}:d>`),
+      ...(more > 0 ? [`và ${more} đơn cũ hơn`] : []),
+      '-# Đã trả khách: mở /quanly-don, chọn Ghi nhận yêu cầu hoàn tiền rồi Xác nhận đã hoàn tiền bên ngoài bot.',
     ].join('\n'))));
   }
   return wrap(...parts);

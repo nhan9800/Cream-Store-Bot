@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  backfillRefundLedger, describeRefundBreakdown, getActiveRefund, getDailyNetRevenue, getRefundHistory,
+  backfillRefundLedger, describeRefundBreakdown, getActiveRefund, getDailyNetRevenue, getPaidCancelledOrders, getRefundHistory,
   getRefundSummary, getRevenueSummary, listRefunds, previewOrderRefund, quoteStandardRefund, refundReasonText, refundReportRange, REFUND_REASONS,
   voidRefundLedgerRow,
 } from '../src/services/refundLedgerService.js';
@@ -137,6 +137,25 @@ describe('refund ledger and revenue', () => {
     expect(getRevenueSummary(db, { from: '2026-01-01', to: '2026-01-31T23:59:59Z' })).toMatchObject({ gross: 500000, refunded: 0 });
     expect(getRefundSummary(db, { guildId: 'shop' })).toMatchObject({ count: 1, refunded: 100000, retained: 200000 });
     expect(getDailyNetRevenue(db, { days: 3 }).at(-1)).toMatchObject({ refunded: 100000, total: -100000 });
+  });
+
+  it('lists cancelled orders whose money nobody accounted for, until a refund is recorded', () => {
+    const add = (code, extra) => insertOrder({ ...base, order_code: code, status: 'CANCELLED', ...extra });
+    add('CN_100011', { amount_paid: 50000, created_at: '2026-02-01T00:00:00.000Z' });
+    add('CN_100012', { amount_paid: 70000, created_at: '2026-03-01T00:00:00.000Z' });
+    add('CN_100013', { payment_status: 'CANCELLED', amount_paid: 0 });
+    add('CN_100014', { amount_paid: 0 });
+    add('CN_100015', { guild_id: 'other shop' });
+    add('CN_100016', { amount_paid: 90000 });
+    expect(getPaidCancelledOrders(db, { guildId: 'shop' })).toMatchObject({ count: 3, amount: 210000 });
+    // Money that went back to the Cenar wallet is explained; the payment taken from it is not.
+    db.exec(`CREATE TABLE wallet_transactions(guild_id TEXT, related_code TEXT, amount INTEGER, type TEXT);
+      INSERT INTO wallet_transactions VALUES ('shop','CN_100016',90000,'REFUND'),('shop','CN_100012',-70000,'PAYMENT')`);
+    expect(getPaidCancelledOrders(db, { guildId: 'shop', limit: 1 })).toEqual({ count: 2, amount: 120000,
+      rows: [{ orderCode: 'CN_100012', amount: 70000, createdAt: Date.parse('2026-03-01T00:00:00Z') / 1000 }] });
+    request('CN_100012');
+    recordPaidOrderRefund(db, { orderCode: 'CN_100012', guildId: 'shop', actorId: 'm', action: 'REFUNDED', amount: 70000 });
+    expect(getPaidCancelledOrders(db, { guildId: 'shop' })).toMatchObject({ count: 1, amount: 50000 });
   });
 
   it('voids the ledger row when an order is reopened and allows a new refund later', () => {
