@@ -1348,6 +1348,8 @@ export function initDatabase() {
   ensureColumn('orders', 'warranty_completed_at', 'TEXT');
   ensureColumn('orders', 'warranty_completed_by_id', 'TEXT');
   ensureColumn('orders', 'warranty_count', 'INTEGER NOT NULL DEFAULT 0');
+  // What was promised when the order was created. Older orders stay empty.
+  ensureColumn('orders', 'warranty_text', 'TEXT');
   ensureColumn('orders', 'status_changed_at', 'TEXT');
   ensureColumn('orders', 'queue_group', 'TEXT');
   ensureColumn('orders', 'priority_rank', 'INTEGER NOT NULL DEFAULT 0');

@@ -210,7 +210,7 @@ export function createSupplierAutobuyOrderService({
       if (!ticket || !(telegram ? isTelegramTicketChannel(ticketChannelId) : snowflake(ticketChannelId)) || !snowflake(orderLogChannelId)) fail('TICKET_REQUIRED');
       const order = createOrder({ guildId, customerId, ticketId, ticketChannelId, orderLogChannelId,
         productId: null, productName: publicOrderProductName(saved.productName), serviceType: 'other', quantity: saved.quantity,
-        totalAmount: saved.totalPriceVnd, durationMonths: saved.durationMonths ?? 0, durationDays: saved.durationDays ?? null,
+        totalAmount: saved.totalPriceVnd, durationMonths: saved.durationMonths ?? 0, durationDays: saved.durationDays ?? null, warrantyText: saved.warrantyText,
         note: `${telegram ? 'AutoBuy Telegram' : 'AutoBuy'} · ${saved.termText} · ${saved.warrantyText}`, createdById: customerId });
       if (!orderCodeValid(order?.order_code)) fail('ORDER_CREATE_FAILED');
       db.prepare("UPDATE orders SET fulfillment_mode='SUPPLIER',product_id=NULL WHERE order_code=?").run(order.order_code);

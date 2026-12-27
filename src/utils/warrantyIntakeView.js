@@ -3,6 +3,7 @@ import {
   StringSelectMenuBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
 } from 'discord.js';
 import { storefrontComponentEmoji, storefrontEmoji as icon } from './storefrontEmoji.js';
+import { orderCoverage } from './orderCoverage.js';
 
 export const WARRANTY_PICK_ID = 'ticket:intake:pick:warranty';
 export const WARRANTY_FORM_PREFIX = 'ticket:intake:form:warranty:';
@@ -34,6 +35,9 @@ function optionDescription(order) {
   const expiry = day(order.expiry_at);
   if (bought) parts.push(`Mua ${bought}`);
   if (expiry) parts.push(`HSD ${expiry}`);
+  const { none, until } = orderCoverage(order), covered = until && day(until);
+  if (none) parts.push('Không bảo hành');
+  else if (covered && covered !== expiry) parts.push(`${until.getTime() > Date.now() ? 'BH đến' : 'Hết BH'} ${covered}`);
   return clip(parts.join(' · '), 100);
 }
 

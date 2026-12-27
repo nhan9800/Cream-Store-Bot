@@ -16,6 +16,7 @@ import { config } from '../config.js';
 import { getCenarHub } from '../services/cenarHub.js';
 import { findCatalogProductForOrder } from '../services/productCatalogService.js';
 import { attachReferral, REFERRAL_REFUSED } from '../services/commissionService.js';
+import { WARRANTY_TEXT_MAX } from '../utils/orderCoverage.js';
 
 export const data = new SlashCommandBuilder()
   .setName('order')
@@ -34,6 +35,7 @@ export const data = new SlashCommandBuilder()
     .setRequired(false)
     .addChoices({ name: 'Vĩnh viễn', value: 'permanent' }))
   .addChannelOption((option) => option.setName('ticket').setDescription('Ticket cần gắn với đơn. Bỏ trống nếu đang đứng trong ticket.').addChannelTypes(ChannelType.GuildText).setRequired(false))
+  .addStringOption((option) => option.setName('bao_hanh').setDescription('Bảo hành khách sẽ thấy, ví dụ Bảo hành 7 ngày. Bỏ trống = theo bảng giá').setRequired(false).setMaxLength(WARRANTY_TEXT_MAX))
   .addStringOption((option) => option.setName('ghi_chu').setDescription('Ghi chú nội bộ cho đơn').setRequired(false).setMaxLength(250));
 
 export async function execute(interaction) {
@@ -108,6 +110,7 @@ export async function execute(interaction) {
         totalAmount: amount,
         durationMonths: linkedDurationMonths,
         durationDays: linkedDurationDays,
+        warrantyText: interaction.options.getString('bao_hanh'),
         orderLogChannelId: guildConfig.order_log_channel_id,
         createdById: interaction.user.id,
       });
