@@ -16,7 +16,7 @@ vi.mock('../src/services/adminOrderCenterService.js', () => ({
 }));
 
 import { db, initDatabase } from '../src/database/db.js';
-import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, recordOrderPayment, saveDelivery, savePaymentLinkData } from '../src/services/orderService.js';
+import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, recordOrderPayment, saveDelivery, savePaymentLinkData, updatePaidOrderRefund } from '../src/services/orderService.js';
 import { closeTicketIfOpen, createTicket, getTicketById } from '../src/services/ticketService.js';
 import { encrypt, decrypt } from '../src/utils/crypto.js';
 import { createSupplierAutobuyCatalog } from '../src/services/supplierAutobuyCatalogService.js';
@@ -31,6 +31,8 @@ import { queueCustomerRoleSync } from '../src/services/customerRoleSyncService.j
 import { buildOrderLogV2Update } from '../src/utils/embeds.js';
 import { STORE_ONE_GUILD_ID } from '../src/utils/locale.js';
 import { finalizePaidOrder } from '../src/services/paymentService.js';
+import { getRefundCase, readRefundBank } from '../src/services/geminiRefundService.js';
+import { openStandardRefundCase } from '../src/services/refundCaseService.js';
 import { createTelegramLinks } from '../src/services/telegramLinkService.js';
 import { attachReferral } from '../src/services/commissionService.js';
 import { setCustomerCtvStatus } from '../src/services/ctvService.js';
@@ -97,6 +99,7 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, 
   const services = {
     ...Object.fromEntries(Object.entries(routed).map(([name, operation]) => [name, name === 'readQuote' ? operation : vi.fn(async args => operation(at(args)))])),
     products, offers: supplierPacks ? async () => (await catalog.getOffers()).offers : undefined, closeTicket: id => closeTicketIfOpen(id, client.user.id),
+    refundConfirmed: vi.fn(async () => {}),
   };
   const calls = [];
   const call = vi.fn(async (method, params = {}, options = {}) => {
@@ -792,6 +795,213 @@ describe('shop packs paid inside the chat', () => {
       expect(t.shown()).toContain('Shop đã giao hàng cho bạn');
       expect(t.owner.shown()).toContain('Đơn đã giao xong');
     }
+  });
+
+  describe('refunds in the chat', () => {
+    const ACCOUNT = '0071000123456', HOLDER = 'NGUYEN VAN A';
+    const card = (t, text) => t.calls.findLast(call => call.method === 'sendMessage' && call.params.chat_id === t.userId && call.params.text.includes(text));
+    const button = (call, text) => call.params.reply_markup.inline_keyboard.flat().find(item => item.text.includes(text))?.callback_data;
+    const open = (code, extra = {}) => openStandardRefundCase(db, { orderCode: code, guildId: STORE_ONE_GUILD_ID, actorId: 'manager', reasonCode: 'CHANGE_OF_MIND', ...extra });
+    const publish = (t, row) => t.shop.sendRefund(row.id);
+    const deleted = t => t.calls.filter(call => call.method === 'deleteMessage').map(call => call.params.message_id);
+    const type = (t, text, id) => t.say(text, { message_id: id });
+    async function refunding(t, extra) {
+      const code = await buy(t);
+      pay(code); await t.shop.tick();
+      const row = open(code, extra);
+      expect(await publish(t, row)).toEqual({ ok: true, message: 'Đã gửi bảng tính vào chat Telegram của khách.' });
+      return { code, row };
+    }
+    async function toPreview(t, row, { account = ACCOUNT } = {}) {
+      t.advance(11_000);
+      await t.tap(button(card(t, 'Bảng tính'), 'Đồng ý nhận'));
+      await t.press('Vietcombank'); await type(t, account, 9001); await type(t, 'Nguyễn Văn Á'.replace('Á', 'A'), 9002);
+      return t.last();
+    }
+    const record = (code, amount, extra = {}) => updatePaidOrderRefund({ orderCode: code, guildId: STORE_ONE_GUILD_ID, actorId: 'manager', action: 'REFUNDED', amount, ...extra });
+
+    it('shows the sheet, takes the account, previews the QR and reports the transfer', async () => {
+      const t = make(), { code, row } = await refunding(t), total = getOrderByCode(code).total_amount, refund = total - Math.floor(total / 2);
+      const sheet = visible(t.shown());
+      expect(sheet).toContain(code); expect(sheet).toContain('Phí xử lý 50%'); expect(sheet).toContain('Đơn chưa giao, không trừ thời gian sử dụng');
+      expect(sheet).toContain(`Shop hoàn lại: ${views.money(refund)}`);
+      expect(t.buttons().find(item => item.url).url).toBe('https://cenarstore.xyz/terms');
+      // The order card says the same thing and leads back to the sheet, without a second message.
+      const messages = () => t.calls.filter(call => /^send/.test(call.method) && call.params.chat_id === t.userId).length, before = messages();
+      await t.shop.tick();
+      expect(messages()).toBe(before);
+      expect(t.shown()).toContain('Đơn đang được hoàn tiền');
+      // The preparing banner promises goods in the chat, so it may not stand above a refund.
+      expect(views.orderView(createUi(null, false), { orderCode: code, status: 'REFUND_PENDING', quantity: 1, totalAmount: total }).media).toBe('home');
+      await t.press('Xem bảng tính');
+      expect(visible(t.shown())).toContain('Bảng tính hoàn tiền');
+
+      const preview = await toPreview(t, row);
+      expect(preview.method).toBe('sendPhoto');
+      expect(preview.files.qr.data.subarray(1, 4).toString()).toBe('PNG');
+      expect(visible(preview.params.caption)).toContain('0071 0001 2345 6');
+      expect(visible(preview.params.caption)).toContain(HOLDER);
+      expect(visible(preview.params.caption)).toContain(views.money(refund));
+      expect(deleted(t)).toEqual(expect.arrayContaining([9001, 9002]));
+      expect(getRefundCase(db, row.id)).toMatchObject({ stage: 'AWAITING_DETAILS', bank_encrypted: null });
+      expect(getRefundCase(db, row.id).draft_bank_encrypted).toMatch(/^enc:v1:/);
+
+      const previewId = 700_001;
+      await t.tap(button(preview, 'Đúng thông tin'), previewId);
+      const saved = getRefundCase(db, row.id);
+      expect(saved).toMatchObject({ stage: 'READY_TO_PAY', draft_bank_encrypted: null });
+      expect(readRefundBank(saved)).toEqual({ bankBin: '970436', bankName: 'Vietcombank', account: ACCOUNT, name: HOLDER });
+      expect(deleted(t)).toContain(previewId);
+      expect(visible(t.shown())).toContain('Shop đã nhận tài khoản của bạn');
+      expect(t.buttons().some(item => /Đồng ý/.test(item.text))).toBe(false);
+      // The owner learns the amount, never the account.
+      expect(t.owner.shown()).toContain('Khách đã gửi tài khoản nhận hoàn');
+      expect(t.owner.shown()).toContain(views.money(refund));
+      expect(t.services.refundConfirmed).toHaveBeenCalledExactlyOnceWith({ orderCode: code, guildId: STORE_ONE_GUILD_ID, amount: refund });
+      for (const text of t.owner.messages().map(call => call.params.text)) expect(text).not.toMatch(/0071|NGUYEN/);
+
+      record(code, refund, { transferReference: 'FT<1>' });
+      await t.shop.tick(); await t.shop.tick();
+      const paid = t.calls.filter(call => call.params.chat_id === t.userId && /Shop đã chuyển tiền hoàn/.test(call.params.text ?? ''));
+      expect(paid).toHaveLength(1);
+      expect(visible(paid[0].params.text)).toContain('Mã giao dịch: FT<1>');
+      expect(visible(paid[0].params.text)).toContain(views.money(refund));
+    });
+
+    it('explains a wrong answer, never searches or forwards it, and refuses a card number', async () => {
+      const t = make(), { row } = await refunding(t);
+      t.advance(11_000);
+      await t.tap('help'); // Support is open, so ordinary messages would go to the owner.
+      await t.tap(button(card(t, 'Bảng tính'), 'Đồng ý nhận'));
+      const owner = t.owner.messages().length;
+      await type(t, 'ngân hàng nào đó', 9101); expect(visible(t.shown())).toContain('Chưa nhận ra ngân hàng');
+      await type(t, 'techcombank', 9102); expect(visible(t.shown())).toContain('Bước 2/3');
+      await type(t, '9704 3612 3456 7890', 9103); expect(visible(t.shown())).toContain('giống số thẻ');
+      await type(t, '12', 9104); expect(visible(t.shown())).toContain('6–19 ký tự');
+      await t.say('', { message_id: 9105, text: undefined, photo: [{ file_id: 'x' }] }); expect(visible(t.shown())).toContain('gõ chữ');
+      await type(t, '1903 4567 8901', 9106); expect(visible(t.shown())).toContain('…8901');
+      expect(visible(t.shown())).not.toContain('19034567');
+      await type(t, '12345', 9107); expect(visible(t.shown())).toContain('Tên chủ tài khoản chỉ gồm chữ cái');
+      expect(t.owner.messages()).toHaveLength(owner);
+      expect(deleted(t)).toEqual(expect.arrayContaining([9101, 9102, 9103, 9104, 9105, 9106, 9107]));
+      expect(getRefundCase(db, row.id).draft_bank_encrypted).toBeNull();
+      // Leaving the questions ends them: the next words are a search again.
+      await t.tap('home'); await type(t, 'netflix', 9108);
+      expect(deleted(t)).not.toContain(9108);
+      expect(visible(t.shown())).toContain('khớp “netflix”');
+    });
+
+    it('drops the questions for a command, for support and after half an hour', async () => {
+      const t = make(), { row } = await refunding(t), start = () => t.tap(`rbank:${row.id}:1`);
+      t.advance(11_000); await start(); await type(t, '/start', 9201); await type(t, '0071000123456', 9202);
+      expect(deleted(t)).not.toContain(9202);
+      t.advance(11_000); await start(); await t.tap('help'); await type(t, 'Shop ơi', 9203);
+      expect(deleted(t)).not.toContain(9203);
+      expect(t.owner.shown()).toContain('Shop ơi');
+      t.advance(11_000); await start(); t.advance(31 * 60_000); await type(t, 'netflix', 9204);
+      expect(deleted(t)).not.toContain(9204);
+    });
+
+    it('only accepts the newest preview of the newest sheet', async () => {
+      const t = make(), { code, row } = await refunding(t);
+      const first = await toPreview(t, row), firstOk = button(first, 'Đúng thông tin');
+      t.advance(11_000);
+      await t.tap(button(first, 'Sửa lại'), 700_002);
+      expect(deleted(t)).toContain(700_002);
+      await t.press('MBBank'); await type(t, '888877776666', 9301); await new Promise(resolve => { setTimeout(resolve, 3); }); await type(t, HOLDER, 9302);
+      const second = button(t.last(), 'Đúng thông tin');
+      expect(second).not.toBe(firstOk);
+      await t.tap(firstOk);
+      expect(visible(t.shown())).toContain('Bản xem trước này đã cũ');
+      expect(getRefundCase(db, row.id).stage).toBe('AWAITING_DETAILS');
+      // The shop changes the amount while the buyer is looking at the preview.
+      t.advance(11_000);
+      await publish(t, open(code, { feePercent: 10 }));
+      await t.tap(second);
+      expect(getRefundCase(db, row.id)).toMatchObject({ stage: 'AWAITING_DETAILS', bank_encrypted: null });
+      expect(visible(t.shown())).toContain('Phí xử lý 10%');
+      const third = await toPreview(t, row);
+      await t.tap(button(third, 'Đúng thông tin'));
+      expect(getRefundCase(db, row.id)).toMatchObject({ stage: 'READY_TO_PAY', accepted_quote_revision: 2 });
+      // A second press on the same button changes nothing.
+      await t.tap(button(third, 'Đúng thông tin'));
+      expect(visible(t.shown())).toContain('Shop đã nhận tài khoản');
+      expect(t.services.refundConfirmed).toHaveBeenCalledTimes(1);
+
+      await publish(t, open(code, { feePercent: 20, reoffer: { note: 'Đối soát lại <chi phí>', notPaid: true } }));
+      expect(visible(t.shown())).toContain('Shop đã sửa bảng tính hoàn tiền');
+      expect(visible(t.shown())).toContain('Lý do: Đối soát lại <chi phí>');
+      expect(getRefundCase(db, row.id).bank_encrypted).toBeNull();
+    });
+
+    it('shows the changed sheet to a buyer who is still typing, and starts over after a restart', async () => {
+      const t = make(), { code, row } = await refunding(t);
+      t.advance(11_000);
+      await t.tap(`rbank:${row.id}:1`); await t.press('Vietcombank'); await type(t, ACCOUNT, 9401);
+      open(code, { feePercent: 10 }); // The sheet itself did not arrive yet.
+      await type(t, HOLDER, 9402);
+      expect(deleted(t)).toEqual(expect.arrayContaining([9401, 9402]));
+      expect(visible(t.shown())).toContain('Phí xử lý 10%');
+      expect(getRefundCase(db, row.id)).toMatchObject({ stage: 'AWAITING_DETAILS', draft_bank_encrypted: null });
+
+      t.advance(11_000);
+      await t.tap(`rbank:${row.id}:2`);
+      const bank = t.buttons().find(item => item.text.includes('MBBank')).callback_data, from = { id: t.userId, first_name: 'An', is_bot: false };
+      await t.restart().handleUpdate({ callback_query: { id: 'after-restart', from, data: bank, message: { message_id: 700_003, chat: { id: t.userId, type: 'private' } } } });
+      const next = t.calls.findLast(call => /^(sendMessage|editMessageText)$/.test(call.method) && call.params.chat_id === t.userId);
+      expect(visible(next.params.text)).toContain('Bước 2/3');
+      expect(visible(next.params.text)).toContain('MBBank');
+    });
+
+    it('refuses another buyer and forged buttons', async () => {
+      const a = make(), b = make(), { row } = await refunding(a);
+      await a.tap(`rbank:${row.id}:1`);
+      await b.say('/start');
+      for (const data of [`rview:${row.id}`, `rbank:${row.id}:1`, `rset:${row.id}:1:970436`, `rok:${row.id}:1:abcdefgh`]) {
+        await b.tap(data);
+        expect(visible(b.shown())).toContain('Không tìm thấy hồ sơ hoàn tiền của bạn');
+      }
+      const before = b.calls.length;
+      for (const data of ['rbank:x:1', `rbank:${row.id}`, `rbank:${row.id}:x`, `rset:${row.id}:1`, `rok:${row.id}:1`]) await b.tap(data);
+      expect(b.calls.slice(before).every(call => call.method === 'answerCallbackQuery')).toBe(true);
+      expect(getRefundCase(db, row.id).stage).toBe('AWAITING_DETAILS');
+    });
+
+    it('tells staff when the buyer blocked the bot, and says when a case is withdrawn', async () => {
+      let blocked = false;
+      const t = make({ telegram: (method, params) => (blocked && /^send/.test(method) && params.chat_id !== 777 ? new TelegramError(403) : undefined) });
+      const code = await buy(t); pay(code); await t.shop.tick();
+      const row = open(code);
+      blocked = true;
+      expect(await publish(t, row)).toMatchObject({ ok: false, message: expect.stringContaining('chặn bot') });
+      blocked = false;
+      t.advance(11_000);
+      await t.tap(`view:${code}`); await t.press('Xem bảng tính');
+      expect(visible(t.shown())).toContain('Bảng tính hoàn tiền');
+      updatePaidOrderRefund({ orderCode: code, guildId: STORE_ONE_GUILD_ID, actorId: 'manager', action: 'WITHDRAW_REFUND' });
+      await t.shop.tick(); await t.shop.tick();
+      expect(t.calls.filter(call => /Bảng tính hoàn tiền này đã đóng/.test(call.params.text ?? ''))).toHaveLength(1);
+      await t.tap(`rbank:${row.id}:1`);
+      expect(visible(t.shown())).toContain('đã đóng');
+    });
+
+    it('reports a transfer again only when Telegram certainly refused the first message', async () => {
+      let failure = null;
+      const t = make({ telegram: (method, params) => (failure && /Shop đã chuyển tiền hoàn/.test(params.text ?? '') ? failure : undefined) });
+      const tries = () => t.calls.filter(call => /Shop đã chuyển tiền hoàn/.test(call.params.text ?? '')).length;
+      const { code, row } = await refunding(t), preview = await toPreview(t, row);
+      await t.tap(button(preview, 'Đúng thông tin'));
+      record(code, getRefundCase(db, row.id).quote.refund);
+      failure = new TelegramError(429, { retryAfter: 5 });
+      await t.shop.tick(); await t.shop.tick();
+      expect(tries()).toBe(1);
+      failure = new TelegramError('NETWORK');
+      t.advance(61_000); await t.shop.tick();
+      expect(tries()).toBe(2);
+      failure = null;
+      t.advance(61_000); await t.shop.tick();
+      expect(tries()).toBe(2);
+    });
   });
 });
 

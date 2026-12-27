@@ -106,7 +106,7 @@ Bảng tính mới: **còn hoàn ${money(q.refund)}**. Thông tin tài khoản b
     allowedMentions: mentionCustomer ? { users: [row.customer_id], parse: [] } : { parse: [] } };
 }
 
-async function qrPng(payload) {
+export async function qrPng(payload) {
   return QRCode.toBuffer(payload, { type: 'png', width: 720, margin: 4, errorCorrectionLevel: 'M' });
 }
 

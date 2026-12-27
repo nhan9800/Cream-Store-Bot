@@ -38,6 +38,19 @@ When a payment arrives, the bot sends the owner one card per order. `/don`, or t
 
 An order that is paid but not handed over after 30 minutes gets a reminder, then again every three hours. All late orders share one message with a button each; a new reminder replaces the old one, and it disappears when nothing is late. From 23:00 to 07:00 it arrives without a sound.
 
+## Refunds
+
+`/hoantien mo-ho-so` and `/hoantien chao-lai` on Discord send the refund sheet of a Telegram order into the buyer's chat instead of a ticket. The amounts, the consent and the encryption are the ones in [refund-ledger.md](refund-ledger.md); `src/telegram/refunds.js` only shows them.
+
+1. The sheet lists what was paid, the used time, the fee and what comes back. "Đồng ý nhận …" starts the bank questions.
+2. The bot asks for the bank, the account number and the holder's name, one at a time. Each typed answer is removed from the chat and is never copied to the shop. An unfinished entry is forgotten after 30 minutes, on a restart, or when the buyer opens another screen.
+3. The buyer sees the same QR the shop will scan. "Đúng thông tin" stores the account encrypted, removes the preview and tells the owner, without bank details in the message.
+4. Staff transfer with `/hoantien qr` and record it with `/hoantien ghi-nhan`. The bot then tells the buyer once, with the transfer reference.
+
+- A new sheet replaces the old one. A button on an older sheet or preview opens the current one and stores nothing.
+- "Xem bảng tính" on the order card opens the sheet again. When the bot is blocked or off, the answer to the staff command says so.
+- `telegram_shop_refunds` holds the message ID per case, never bank details.
+
 ## Renewal reminders
 
 A buyer hears from the bot when a pack bought in this chat is about to end: once within three days and once within the last 24 hours, between 08:00 and 22:00. Packs of seven days or less only get the second message, and packs of two days or less get none. "Mua lại" opens the normal quote at today's price; nothing is ordered by itself. "Đừng nhắc gói này" stops it for that order.

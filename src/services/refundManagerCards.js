@@ -4,6 +4,7 @@ import { ContainerBuilder, MessageFlags, SeparatorBuilder, SeparatorSpacingSize,
 import { formatCurrency as money } from '../utils/formatters.js';
 import { REFUND_REASONS } from './refundLedgerService.js';
 import { otherLines, refundDecorations } from './refundPresentation.js';
+import { isTelegramCustomer, telegramIdFrom } from '../utils/telegramCustomer.js';
 
 const T = (content) => new TextDisplayBuilder().setContent(content);
 const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
@@ -23,6 +24,8 @@ function breakdown(q, d) {
   ].join('\n');
 }
 
+const who = order => (isTelegramCustomer(order.customer_id) ? `Telegram \`${telegramIdFrom(order.customer_id)}\`` : `<@${order.customer_id}>`);
+
 export function quoteCard({ guildId, order, quote: savedQuote, opened = null, reoffer = null }) {
   // Stored case quotes and unsaved /tinh previews use different field names.
   // Adapt for presentation without recalculating any persisted monetary amounts.
@@ -38,14 +41,14 @@ export function quoteCard({ guildId, order, quote: savedQuote, opened = null, re
   const d = refundDecorations(guildId, ['brand', 'receipt', 'calendar', 'paid', 'usage', 'fee', 'other', 'total', 'reason', 'submit', 'info', 'change']);
   const head = new ContainerBuilder().setAccentColor(opened ? COLORS.done : COLORS.quote)
     .addTextDisplayComponents(T(`# ${d.brand} ${reoffer ? 'ĐÃ CHÀO LẠI MỨC HOÀN' : opened ? 'ĐÃ MỞ HỒ SƠ HOÀN TIỀN' : 'BẢNG TÍNH HOÀN TIỀN'}`),
-      T(`${d.receipt} **${order.order_code}** · ${order.product_name}\n-# Khách <@${order.customer_id}> · thời gian dùng tính đến ${quote.cutoff ? vnTime(quote.cutoff) : 'chưa giao hàng'}`))
+      T(`${d.receipt} **${order.order_code}** · ${order.product_name}\n-# Khách ${who(order)} · thời gian dùng tính đến ${quote.cutoff ? vnTime(quote.cutoff) : 'chưa giao hàng'}`))
     .addSeparatorComponents(sep())
     .addTextDisplayComponents(T(breakdown(quote, d)))
     .addSeparatorComponents(sep());
   if (reoffer) head.addTextDisplayComponents(T(`### ${d.change} Đã hủy bảng tính ${reoffer.previousRevision}\nMức cũ còn hoàn ${money(reoffer.previousRefund)}${reoffer.wasAccepted ? ' (khách đã xác nhận STK, thông tin đó đã được xóa)' : ''}.\n**Lý do gửi khách:** ${reoffer.note}`)).addSeparatorComponents(sep());
   head.addTextDisplayComponents(T(`### ${d.reason} ${reasonLabel(quote.reasonCode)}\n${REFUND_REASONS[quote.reasonCode]?.explanation ?? ''}`));
   const next = new ContainerBuilder().setAccentColor(COLORS.stats).addTextDisplayComponents(T(opened
-    ? `### ${d.submit} Bước tiếp theo\n${opened.message}${opened.url ? `\n[Mở thẻ hồ sơ trong ticket](${opened.url})` : ''}\nKhách bấm **Xác nhận & nhập tài khoản**, xem trước rồi xác nhận. Sau đó dùng \`/hoantien qr ma_don:${order.order_code}\` để quét chuyển.`
+    ? `### ${d.submit} Bước tiếp theo\n${opened.message}${opened.url ? `\n[Mở thẻ hồ sơ trong ticket](${opened.url})` : ''}\nKhách bấm **${isTelegramCustomer(order.customer_id) ? 'Đồng ý nhận tiền' : 'Xác nhận & nhập tài khoản'}**, xem trước rồi xác nhận. Sau đó dùng \`/hoantien qr ma_don:${order.order_code}\` để quét chuyển.`
     : `### ${d.info} Chưa gửi gì cho khách\nĐồng ý số liệu thì gửi hồ sơ: \`/hoantien mo-ho-so ma_don:${order.order_code} ly_do:${quote.reasonCode} phi_phan_tram:${quote.feePercent}\``));
   return wrap(head, next);
 }
@@ -69,7 +72,7 @@ export function ledgerCard({ guildId, order, row, title = 'ĐÃ GHI VÀO SỔ HO
   ].filter(Boolean).join('\n');
   const card = new ContainerBuilder().setAccentColor(row.needs_review ? COLORS.warn : COLORS.done)
     .addTextDisplayComponents(T(`# ${d.confirm} ${title}`),
-      T(`${d.receipt} **${order.order_code}** · ${order.product_name} · khách <@${order.customer_id}>`))
+      T(`${d.receipt} **${order.order_code}** · ${order.product_name} · khách ${who(order)}`))
     .addSeparatorComponents(sep()).addTextDisplayComponents(T(lines))
     .addSeparatorComponents(sep()).addTextDisplayComponents(T(meta));
   if (caseRow) card.addTextDisplayComponents(T(`-# ${d.ledger} Hồ sơ khách: ${caseRow.stage} · bảng tính ${caseRow.quote_revision}`));
@@ -81,7 +84,7 @@ export function caseStatusCard({ guildId, order, caseRow }) {
   const ready = caseRow.stage === 'READY_TO_PAY';
   const card = new ContainerBuilder().setAccentColor(ready ? COLORS.done : COLORS.warn)
     .addTextDisplayComponents(T(`# ${d.brand} HỒ SƠ ĐANG MỞ`),
-      T(`${d.receipt} **${order.order_code}** · ${order.product_name} · khách <@${order.customer_id}>`))
+      T(`${d.receipt} **${order.order_code}** · ${order.product_name} · khách ${who(order)}`))
     .addSeparatorComponents(sep())
     .addTextDisplayComponents(T([
       `${d.paid} **Đã thanh toán:** ${money(caseRow.quote.paid)}`,

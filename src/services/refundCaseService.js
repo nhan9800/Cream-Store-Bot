@@ -125,6 +125,24 @@ export function openStandardRefundCase(db, { orderCode, guildId, actorId, reason
   }).immediate();
 }
 
+// One rule each, so a chat that asks for them one by one refuses exactly what the form refuses.
+export function requireRefundBank(value) {
+  const bank = resolveRefundBank(value);
+  if (!bank) fail('Chưa nhận ra ngân hàng. Nhập tên viết tắt như VCB, MB, ACB, BIDV, TCB, VPB, TPB hoặc mã BIN 6 số.');
+  return bank;
+}
+export function requireRefundAccount(value) {
+  const account = String(value || '').replace(/[\s.-]/g, '');
+  if (!/^[A-Za-z0-9]{6,19}$/.test(account)) fail('Số tài khoản cần 6–19 ký tự chữ/số, không dấu cách. Không nhập số thẻ.');
+  if (/^\d{16}$/.test(account) && /^(4|5|9704)/.test(account)) fail('Dãy số này giống số thẻ. Vui lòng nhập số tài khoản ngân hàng.');
+  return account;
+}
+export function requireRefundHolder(value) {
+  const holder = normalizeHolderName(value);
+  if (!/^[A-Z .'-]{3,80}$/.test(holder) || !/[A-Z]{2}/.test(holder)) fail('Tên chủ tài khoản chỉ gồm chữ cái, đúng như trong ứng dụng ngân hàng.');
+  return holder;
+}
+
 /** Validate what the customer typed and keep it as an encrypted draft until they confirm the preview. */
 export function saveRefundDraft(db, { id, customerId, revision, bankInput, account, name }) {
   ensureRefundDrafts(db);
@@ -133,13 +151,7 @@ export function saveRefundDraft(db, { id, customerId, revision, bankInput, accou
     const review = refundReview(row);
     if (revision !== review.revision) fail('Bảng tính vừa được cập nhật. Vui lòng mở lại hồ sơ để đọc số tiền mới.');
     if (row.stage !== 'AWAITING_DETAILS' && !row.pendingQuote) fail('Shop đã nhận thông tin của bạn. Muốn sửa, hãy nhắn shop trong ticket trước khi shop chuyển tiền.');
-    const bank = resolveRefundBank(bankInput);
-    if (!bank) fail('Chưa nhận ra ngân hàng. Nhập tên viết tắt như VCB, MB, ACB, BIDV, TCB, VPB, TPB hoặc mã BIN 6 số.');
-    const cleanAccount = String(account || '').replace(/[\s.-]/g, '');
-    if (!/^[A-Za-z0-9]{6,19}$/.test(cleanAccount)) fail('Số tài khoản cần 6–19 ký tự chữ/số, không dấu cách. Không nhập số thẻ.');
-    if (/^\d{16}$/.test(cleanAccount) && /^(4|5|9704)/.test(cleanAccount)) fail('Dãy số này giống số thẻ. Vui lòng nhập số tài khoản ngân hàng.');
-    const holder = normalizeHolderName(name);
-    if (!/^[A-Z .'-]{3,80}$/.test(holder) || !/[A-Z]{2}/.test(holder)) fail('Tên chủ tài khoản chỉ gồm chữ cái, đúng như trong ứng dụng ngân hàng.');
+    const bank = requireRefundBank(bankInput), cleanAccount = requireRefundAccount(account), holder = requireRefundHolder(name);
     // Build once now so an invalid combination is rejected before the customer confirms.
     buildVerifiedRefundVietQR({ bankBin: bank.bin, account: cleanAccount, amount: review.quote.refund, orderCode: row.order_code });
     const draft = { bankBin: bank.bin, bankCode: bank.code, bankName: bank.shortName, bankFullName: bank.name, account: cleanAccount, name: holder };
