@@ -1110,8 +1110,8 @@ export function registerBotApiRoutes(app) {
                     COUNT(*) as total_orders,
                     SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) as completed,
                     SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END) as cancelled,
-                    -- Tổng đã chi: chỉ đơn không bị hủy + đã thanh toán
-                    COALESCE(SUM(CASE WHEN payment_status = 'PAID' AND status != 'CANCELLED' THEN amount_paid ELSE 0 END), 0) as total_spent,
+                    -- Tổng đã chi: đơn đã thanh toán, trừ đơn hủy và đơn đã hoàn tiền (giống cách tính hạng trên Discord)
+                    COALESCE(SUM(CASE WHEN payment_status = 'PAID' AND status NOT IN ('CANCELLED', 'REFUNDED') THEN amount_paid ELSE 0 END), 0) as total_spent,
                     MAX(created_at) as last_order_at
                 FROM orders WHERE customer_id = ?
             `).get(discordId);
@@ -1505,7 +1505,7 @@ export function registerBotApiRoutes(app) {
                        MAX(created_at) as last_order_at
                 FROM orders
                 WHERE payment_status = 'PAID'
-                  AND status != 'CANCELLED'
+                  AND status NOT IN ('CANCELLED', 'REFUNDED')
                 GROUP BY customer_id
                 ORDER BY total_spent DESC
                 LIMIT ?
