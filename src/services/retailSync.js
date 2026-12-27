@@ -9,7 +9,7 @@ import { updateBoostPrice } from './boostPricingService.js';
 import { updateCapcutPrice } from './capcutPricingService.js';
 import { listForumPosts, resolveForumPost } from './forumPublicationService.js';
 import { readWebCatalog } from './webCatalog.js';
-import { canApprovePrice, entries, owned, priceFingerprint, withPriceLock,
+import { canApprovePrice, entries, owned, priceFingerprint, sentFingerprint, withPriceLock,
   invalidatePriceScan, rescanPrices } from './priceSync.js';
 
 const { guildId, priceForumId } = STORE_FORUMS;
@@ -66,7 +66,7 @@ function proposal(id, price, expected) {
       !tree.some(x=>x.type===10 && x.content.includes(value)) ||
       tree.some(x=>![1,2,3,10,14,17].includes(x.type)) ||
       /@everyone|@here|<@/.test(JSON.stringify(components))) reject('Không thể xác nhận đúng giá cả trong bài và menu.');
-  return {draft,components,current,after:priceFingerprint(components)};
+  return {draft,components,current,after:sentFingerprint(components)};
 }
 export async function previewRetail({guild,actor}, input) {
   const {id,price,expected}=input || {};

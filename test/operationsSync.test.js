@@ -6,6 +6,7 @@ import { listAdminTickets } from '../src/services/adminHistory.js';
 import { readWebCatalog } from '../src/services/webCatalog.js';
 import { applyApprovedPrice, canApprovePrice, inspectPricePosts, priceFingerprint, priceChangeKind, previewPriceSync, getAdminPriceIssues, getPriceSyncStatus } from '../src/services/priceSync.js';
 import { ChannelType } from 'discord.js';
+import { normalizeMessagePresentation } from '../src/utils/discordEmojiBoundary.js';
 vi.mock('../src/database/db.js', () => ({ db: { prepare: () => ({ all: () => [{}] }) }, nowIso: () => new Date().toISOString() }));
 vi.mock('../src/services/autoSetupPriceBoardService.js', () => ({
   buildPriceForumEntries: () => [{ key: 'test', name: '01 · Missing', payloads: [{}] }],
@@ -83,7 +84,8 @@ it('isolates failed stores and never forwards credentials or raw supplier fields
 function sample() {
   const components = price => [{ type: 1, components: [{ type: 3, customId: 'product:select', options: [{ label: 'Gói', value: '1', description: price + ' VND' }] }] }];
   const message = { id: 'thread', author: {id:'bot'}, flags: {has: () => true}, components: components(1),
-    edit: vi.fn(async payload => { message.components = payload.components; }) };
+    // The live client rewrites every outgoing edit; the readback must expect that.
+    edit: vi.fn(async payload => { message.components = normalizeMessagePresentation(payload, STORE_FORUMS.guildId).components; }) };
   const thread = { id: 'thread', name: '01 · Test', ownerId: 'bot', parentId: STORE_FORUMS.priceForumId,
     guildId: STORE_FORUMS.guildId, messages: { fetch: async () => message }, fetch: async () => thread };
   const drafts = [{key:'p', name:thread.name, payloads:[{ components: components(2) }]}];
@@ -185,6 +187,7 @@ it('offers the start post and paused boards for approval, without reopening a pa
   const { pending, skipped } = await scan();
   expect({ skipped, kind: pending[0].kind }).toEqual({ skipped: 0, kind: 'content' });
   await applyApprovedPrice(pending[0], 'bot', () => drafts);
+  expect(message.components.map(row => row.type)).toEqual([17, 14, 1]);
   expect((await scan()).pending).toEqual([]);
   message.components = [{ type: 1, components: [{ type: 2, customId: 'ticket:create:ORDER' }] }];
   expect(await scan()).toMatchObject({ pending: [], skipped: 1 });
