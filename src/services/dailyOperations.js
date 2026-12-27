@@ -9,6 +9,7 @@ import { getSupplierCatalogHealth } from './supplierAutobuyCatalogService.js';
 import { workSummary } from './followUp.js';
 import { scanNitro } from './nitroCycles.js';
 import { readProbeSummary, readStoreHealth } from './operationsSnapshot.js';
+import { readWaitingTickets } from './ticketWaiting.js';
 
 const dayMs = 86400000;
 const vnDate = ms => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
@@ -90,6 +91,17 @@ function probeLine(probe) {
     ...(probe.stale ? ['**quá 30 phút chưa đo lại**'] : [])].join(' · ');
 }
 
+// The shop owes these customers the next message.
+function waitingLines(waiting) {
+  if (!waiting) return 'Chưa đọc được các ticket đang mở';
+  return [
+    waiting.total ? '**' + waiting.total + ' ticket** · Từ 3 ngày: ' + waiting.three + ' · Từ 7 ngày: ' + waiting.week
+      : 'Không có khách nào đang chờ',
+    ...waiting.oldest.map(row => '<#' + row.channel + '> · <t:' + Math.floor(row.since / 1000) + ':R>'),
+    ...(waiting.unread ? [waiting.unread + ' ticket chưa đọc được'] : []),
+  ].join('\n');
+}
+
 export function dailyMessage(report) {
   const E = createEmojiResolver(STORE);
   const display = content => new TextDisplayBuilder().setContent(content);
@@ -123,13 +135,15 @@ export function dailyMessage(report) {
   ].join('\n') : 'Chưa đọc được lịch xử lý. Kiểm tra lại trên trang quản trị.';
   const backups = report.backups ?? [];
   const probe = report.probe;
-  const alert = backups.some(b => b?.state !== 'READY') || probe?.stale || probe?.trouble?.failed || !w || w.warrantyLate || w.unassigned || n.late || n.today || n.d1 || report.aged || report.refunds || report.sources.some(s =>
+  const { waiting } = report;
+  const alert = waiting?.three || waiting === null || backups.some(b => b?.state !== 'READY') || probe?.stale || probe?.trouble?.failed || !w || w.warrantyLate || w.unassigned || n.late || n.today || n.d1 || report.aged || report.refunds || report.sources.some(s =>
     s.status !== 'READY' || !s.available || s.stockouts || s.blocked || s.changes || s.expiring);
   const card = new ContainerBuilder().setAccentColor(alert ? 0xf2ae55 : 0x48cba1)
     .addTextDisplayComponents(display('## ' + E('icon_chart') + ' Vận hành Cenar · ' + date(vnDate(report.at))),
       display(E('panel_order') + ' **' + report.processing + ' đơn đang xử lý** · ' + report.aged + ' đơn từ 7 ngày'
         + (report.oldest ? '\nĐơn cũ nhất tạo ngày ' + date(report.oldest) : '')
-        + '\n' + E('icon_wallet') + ' **' + report.refunds + ' đơn chờ hoàn**'))
+        + '\n' + E('icon_wallet') + ' **' + report.refunds + ' đơn chờ hoàn**'),
+      ...(waiting !== undefined ? [display(E('ticket_open') + ' **Khách đang chờ shop trả lời**\n' + waitingLines(waiting))] : []))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
     .addTextDisplayComponents(display(summary+'\n[Phân công và xem hạn xử lý](https://cenarstore.xyz/admin/follow-up)'),
       display(lines.join('\n\n')),
@@ -148,7 +162,8 @@ export function readDailyCenter(guildId) {
 
 // One writer per date. A crash/timeout after the claim needs manual review, never a blind resend.
 export function dailyRunner({ db, client, now = Date.now, read = getSupplierCatalogHealth,
-  settings = getGuildConfig, warn = console.warn, readStores = readStoreHealth, readProbe = readProbeSummary }) {
+  settings = getGuildConfig, warn = console.warn, readStores = readStoreHealth, readProbe = readProbeSummary,
+  readWaiting = readWaitingTickets }) {
   let route = 'STARTING', busy = false, retryAt = 0;
   const last = db.prepare('SELECT day,state,summary FROM admin_daily_ops ORDER BY day DESC LIMIT 7');
   const find = db.prepare('SELECT state FROM admin_daily_ops WHERE day=?');
@@ -178,11 +193,12 @@ export function dailyRunner({ db, client, now = Date.now, read = getSupplierCata
       }
       route = 'READY';
       if (time < due) { retryAt = Math.min(time + 3600000, due); return; }
-      const [stores, probe] = await Promise.all([readStores(), readProbe()]);
+      const [stores, probe, waiting] = await Promise.all([readStores(), readProbe(),
+        readWaiting({ db, guild, now: time }).catch(() => null)]);
       const backups = stores.map(store => store.backup ?? null);
       if (day !== vnDate(now())) return;
       const report = { ...dailySnapshot(db, time, read), backups, probe };
-      const card = dailyMessage(report);
+      const card = dailyMessage({ ...report, waiting });
       if (!reserve.run(day, JSON.stringify(report)).changes) return;
       try {
         const sent = await channel.send({ ...card, flags: card.flags | MessageFlags.SuppressNotifications,

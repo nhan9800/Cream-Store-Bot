@@ -3,7 +3,7 @@ import {afterAll,beforeAll,beforeEach,it,expect,vi} from 'vitest';
 import {ActionRow,ChannelType} from 'discord.js';
 vi.hoisted(()=>Object.assign(process.env,{
   ENV_FILE:'.env.retail-test-absent',DATABASE_PATH:'./data/test-retail-'+process.pid+'-'+Date.now()+'.sqlite',
-  GUILD_ID:'1282637033340403754'
+  GUILD_ID:'1282637033340403754',PAUSED_CATALOG_SERVICES:''
 }));
 import {db,initDatabase,seedProductCatalog} from '../src/database/db.js';
 import {STORE_FORUMS} from '../src/config/storeForums202611.js';

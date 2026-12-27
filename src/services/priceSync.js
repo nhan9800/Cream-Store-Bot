@@ -63,6 +63,10 @@ function commercialView(rows) {
           description: clean(opt.description), disabled: Boolean(row.disabled) });
       }
     }
+    // A paused board has no menu. Its disabled buttons name the products instead.
+    if (/^product:paused:/.test(row.custom_id ?? row.customId)) {
+      menu.push({ id: String(row.custom_id ?? row.customId), label: clean(row.label), price: null, description: '', disabled: true });
+    }
     for (const child of row.components ?? []) visit(child);
   }
   canonical(rows).forEach(visit);
@@ -74,7 +78,7 @@ export function priceChangeKind(before, after) {
   const b = commercialView(after);
   const sorted = rows => [...rows].sort((x, y) => x.id.localeCompare(y.id));
   const diff = select => priceFingerprint(sorted(a.menu).map(select)) !== priceFingerprint(sorted(b.menu).map(select));
-  if (!a.menu.length || !b.menu.length || diff(row => row.id)) return 'products';
+  if (diff(row => row.id)) return 'products';
   if (diff(row => row.price) || priceFingerprint(a.amounts) !== priceFingerprint(b.amounts)) return 'prices';
   if (priceFingerprint(a) !== priceFingerprint(b)) return 'content';
   return 'presentation';
@@ -83,8 +87,7 @@ export function priceChangeKind(before, after) {
 export function entries(products = readWebCatalog(db)) {
   // No fallback to old guild-only products if the public catalog is empty.
   if (!products.length) throw Error('Empty web catalog');
-  return buildPriceForumEntries(guildId, getGuildConfig(guildId), products)
-    .filter(entry => entry.key !== 'portal');
+  return buildPriceForumEntries(guildId, getGuildConfig(guildId), products);
 }
 
 export function owned(thread, message, botId, name) {
@@ -92,7 +95,7 @@ export function owned(thread, message, botId, name) {
     && thread.ownerId === botId && !thread.locked && message?.id === thread.id
     && message.author?.id === botId && !message.content && !message.attachments?.size
     && !message.embeds?.length && message.flags?.has(MessageFlags.IsComponentsV2)
-    && message.components.some(row => row.components?.some(item => item.customId === 'product:select'
+    && message.components.some(row => row.components?.some(item => ['product:select', 'boost:price:edit'].includes(item.customId)
       || (item.disabled === true && /^product:paused:\d+$/.test(item.customId))));
 }
 

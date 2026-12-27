@@ -168,6 +168,27 @@ it('distinguishes changes to IDs, money, terms and artwork using the Discord wir
   expect(priceChangeKind(view(), view('65.000 VND','65.000đ · Hỗ trợ 1 tháng'))).toBe('content');
   expect(priceChangeKind(view(), view('65.000 VND','65.000đ','1234','2'))).toBe('products');
 });
+it('offers the start post and paused boards for approval, without reopening a paused product', async () => {
+  const paused = (label, id = '7') => [{ type: 17, components: [{ type: 10, content: 'Tạm ngưng nhận đơn mới' }] },
+    { type: 1, components: [{ type: 2, custom_id: 'product:paused:' + id, label, disabled: true, emoji: { id: '1' } }] }];
+  expect(priceChangeKind(paused('6 tháng'), paused('6 tháng'))).toBe('presentation');
+  expect(priceChangeKind(paused('6 tháng'), paused('12 tháng'))).toBe('content');
+  expect(priceChangeKind(paused('6 tháng'), paused('6 tháng', '8'))).toBe('products');
+  expect(priceChangeKind(sample().message.components, paused('6 tháng'))).toBe('products');
+
+  const { drafts, thread, message, scan } = sample();
+  const start = sale => [{ type: 17, components: [{ type: 10, content: 'BẢNG GIÁ' + sale }] },
+    { type: 1, components: [{ type: 2, customId: 'boost:price:edit', label: 'Sửa giá' }] }];
+  message.components = start(' · Chương trình cũ');
+  Object.assign(drafts[0], { key: 'portal', name: '00 · Bắt đầu mua hàng', payloads: [{ components: start('') }] });
+  thread.name = drafts[0].name;
+  const { pending, skipped } = await scan();
+  expect({ skipped, kind: pending[0].kind }).toEqual({ skipped: 0, kind: 'content' });
+  await applyApprovedPrice(pending[0], 'bot', () => drafts);
+  expect((await scan()).pending).toEqual([]);
+  message.components = [{ type: 1, components: [{ type: 2, customId: 'ticket:create:ORDER' }] }];
+  expect(await scan()).toMatchObject({ pending: [], skipped: 1 });
+});
 it('excludes only visual changes from approvals and separately lists unsafe-to-edit groups', async () => {
   const { drafts, thread, message } = sample();
   message.components = [...drafts[0].payloads[0].components, {type: 14, divider: true}];

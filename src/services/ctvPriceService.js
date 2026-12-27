@@ -11,7 +11,7 @@ import {
   SeparatorSpacingSize,
   TextDisplayBuilder,
 } from 'discord.js';
-import { getActiveProducts } from './productCatalogService.js';
+import { getActiveProducts, isCatalogProductPaused } from './productCatalogService.js';
 import { getCtvSettings, setCtvPriceMessages } from './ctvService.js';
 import { resolveProductEmoji } from './emojiService.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
@@ -74,7 +74,7 @@ function buildOfficialCtvPricePanel(guildId) {
     `# ${E('ctv_crystal')} CENAR CTV · BẢNG GIÁ NỘI BỘ`,
     `${E('cenar_verified')} Bảng giá chính thức dành riêng cho CTV đã được duyệt tại **Cenar Store**.`,
     `${E('cenar_price')} Đây là **một số sản phẩm nổi bật**; shop còn nhiều mặt hàng khác, CTV cần giá cứ hỏi trực tiếp shop.`,
-    `-# ${CTV_OFFICIAL_PANEL_MARKER} · Cập nhật ngày 06/11/2026`,
+    `-# ${CTV_OFFICIAL_PANEL_MARKER} · Cập nhật ngày 27/12/2026`,
   ].join('\n')));
 
   const nitro = new ContainerBuilder().setAccentColor(accentFor('primary'));
@@ -105,7 +105,9 @@ function buildOfficialCtvPricePanel(guildId) {
   const spotify = new ContainerBuilder().setAccentColor(accentFor('warning'));
   spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${E('brand_spotify')} Spotify Premium Individual · Chính chủ`));
   spotify.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-  spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.spotify)));
+  spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(isCatalogProductPaused('spotify')
+    ? '- **Tạm ngưng bán gói 6 và 12 tháng** · Shop sẽ thông báo trước khi mở lại. Đơn cũ vẫn được hỗ trợ trong ticket.'
+    : officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.spotify)));
   spotify.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent([
     `${E('cenar_support')} Giá trên chỉ áp dụng cho tài khoản đã được duyệt role **CTV**.`,

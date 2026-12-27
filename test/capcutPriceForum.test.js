@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChannelType } from 'discord.js';
 const mocks = vi.hoisted(() => ({ products: [], posts: new Map(), upsert: vi.fn() }));
-vi.mock('../src/services/productCatalogService.js', () => ({ getActiveProducts: () => mocks.products }));
+vi.mock('../src/services/productCatalogService.js', () => ({ getActiveProducts: () => mocks.products, isCatalogProductPaused: () => false }));
 vi.mock('../src/services/guildConfigService.js', () => ({ getGuildConfig: () => ({}) }));
 vi.mock('../src/services/forumPublicationService.js', () => ({ listForumPosts: async () => mocks.posts, upsertForumPost: mocks.upsert }));
 import { buildPriceForumEntries, buildPriceGroupPayload, refreshCapcutPriceForumPost } from '../src/services/autoSetupPriceBoardService.js';
