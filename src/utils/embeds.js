@@ -34,6 +34,7 @@ import { accentFor, brandName, normalizeV2Text, textDisplay } from './uiKit.js';
 import { createEmojiResolver } from './emojiHelper.js';
 import { isInternationalGuild, STORE_ONE_GUILD_ID } from './locale.js';
 import { formatInternationalPrice, translateProductName } from './internationalCatalog.js';
+import { coverageText } from './orderCoverage.js';
 
 // Parses a custom emoji string "<a:name:id>" or "<:name:id>" into a component object
 // for use with ButtonBuilder.setEmoji() / StringSelectMenuOptionBuilder
@@ -237,7 +238,7 @@ const TICKET_TYPE_META = {
     steps: [
       '**Mô tả lỗi** — Gặp lỗi gì? Xảy ra khi nào?',
       '**Gửi bằng chứng** — Ảnh/video lỗi giúp staff xử lý nhanh hơn',
-      '**Thời gian xử lý** — Thường từ 5–30 phút tùy mức độ',
+      '**Thời gian xử lý** — Tùy lỗi và nhà cung cấp, staff cập nhật ngay trong ticket',
     ],
   },
   APPEAL: {
@@ -311,7 +312,7 @@ const TICKET_V2_STEPS = {
   WARRANTY: [
     { slot: 'panel_warranty', text: '**Mô tả lỗi** — Gặp lỗi gì? Xảy ra khi nào?' },
     { slot: 'icon_search', text: '**Gửi bằng chứng** — Ảnh/video lỗi giúp staff xử lý nhanh hơn' },
-    { slot: 'icon_clock', text: '**Thời gian xử lý** — Thường từ 5–30 phút tùy mức độ' },
+    { slot: 'icon_clock', text: '**Thời gian xử lý** — Tùy lỗi và nhà cung cấp, staff cập nhật ngay trong ticket' },
   ],
   APPEAL: [
     { slot: 'status_warn', text: '**Luôn online** — Phản hồi ngay khi Admin hoặc Chủ shop tag tên' },
@@ -627,7 +628,7 @@ export function buildWarrantySelectV2(guildId = null) {
 
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent([
-      international ? `${E('icon_tip')} **Note:** Only eligible completed orders from the last six months are shown.` : `${E('icon_tip')} **Lưu ý:** Chỉ hiển thị các đơn đã hoàn thành trong 6 tháng gần nhất.`,
+      international ? `${E('icon_tip')} **Note:** The 25 most recent eligible orders are shown.` : `${E('icon_tip')} **Lưu ý:** Danh sách gồm tối đa 25 đơn đã hoàn thành gần nhất.`,
       subtext(international ? 'If an eligible order is missing, open one support ticket for review.' : 'Nếu không thấy đơn phù hợp, hãy liên hệ staff để được hỗ trợ trực tiếp.'),
     ].join('\n'))
   );
@@ -716,6 +717,7 @@ export function buildOrderCreatedV2(order, orderChannelId) {
     new TextDisplayBuilder().setContent(joinLines(
       `${E('order_product')} ${fmt.b('Sản phẩm:')} ${formatOrderProduct(order.quantity, order.product_name)}`,
       `${E('icon_duration')} ${fmt.b('Thời hạn:')} ${formatOrderDuration(order)}`,
+      coverageText(order) ? `${E('panel_warranty')} ${fmt.b('Bảo hành:')} ${coverageText(order)}` : null,
       `${E('payment_money')} ${fmt.b('Số tiền:')} ${hasPay ? fmt.b(formatCurrency(order.total_amount)) : fmt.i('Miễn phí')}`,
     ))
   );
@@ -1001,6 +1003,8 @@ export function buildPaymentQrV2({ order, attachmentName = null, checkoutUrl = n
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(joinLines(
       `${E('order_product')} ${fmt.b(international ? 'Product:' : 'Sản phẩm:')} ${formatOrderProduct(order.quantity, international ? translateProductName(order.product_name) : order.product_name)}`,
+      international ? null : `${E('icon_duration')} ${fmt.b('Thời hạn:')} ${formatOrderDuration(order)}`,
+      !international && coverageText(order) ? `${E('panel_warranty')} ${fmt.b('Bảo hành:')} ${coverageText(order)}` : null,
       `${E('payment_money')} ${fmt.b(international ? 'Amount:' : 'Số tiền:')} ${fmt.b(international ? formatInternationalPrice(order.total_amount, { includeSource: true }) : formatCurrency(order.total_amount))}`,
     ))
   );
@@ -1255,6 +1259,7 @@ export function buildOrderCompletedV2(order, staffId, supportId = null, customer
       order.expiry_at
         ? `> ${E('icon_calendar')} **${international ? 'Expires' : 'Hết hạn'}:** ${T.full(order.expiry_at)} (${T.rel(order.expiry_at)})`
         : null,
+      !international && coverageText(order) ? `> ${E('verify_shield')} **Bảo hành:** ${coverageText(order)}` : null,
     ))
   );
 
@@ -1598,6 +1603,7 @@ export function buildDeliveryNoticeV2(order) {
       `${E('order_id')} ${fmt.b('Mã Đơn:')} ${fmt.code(order.order_code)}`,
       `${E('order_product')} ${fmt.b('Sản Phẩm:')} ${formatOrderProduct(order.quantity, order.product_name)}`,
       order.expiry_at ? `${E('icon_calendar')} ${fmt.b('Hết Hạn:')} ${T.date(order.expiry_at)}` : null,
+      coverageText(order) ? `${E('panel_warranty')} ${fmt.b('Bảo Hành:')} ${coverageText(order)}` : null,
     ))
   );
 

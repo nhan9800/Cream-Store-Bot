@@ -15,6 +15,8 @@ import { getGuildConfig } from '../services/guildConfigService.js';
 import { assertStaffCapability } from '../utils/permissions.js';
 import { syncOrderCreatedMessage } from '../services/orderCreatedMessageService.js';
 import { attachReferral, REFERRAL_REFUSED } from '../services/commissionService.js';
+import { findCatalogProductForOrder } from '../services/productCatalogService.js';
+import { catalogWarrantyText, cleanWarrantyText, WARRANTY_TEXT_MAX } from '../utils/orderCoverage.js';
 
 export const data = new SlashCommandBuilder()
   .setName('sua-don')
@@ -31,6 +33,7 @@ export const data = new SlashCommandBuilder()
     .setRequired(false)
     .addChoices({ name: 'Vĩnh viễn', value: 'permanent' }))
   .addIntegerOption((o) => o.setName('gia_tien').setDescription('Giá mới').setRequired(false).setMinValue(0))
+  .addStringOption((o) => o.setName('bao_hanh').setDescription('Bảo hành khách sẽ thấy, ví dụ Bảo hành 7 ngày').setRequired(false).setMaxLength(WARRANTY_TEXT_MAX))
   .addStringOption((o) => o.setName('ma_ctv').setDescription('Thêm mã CTV quên nhập lúc tạo đơn, ví dụ REF_1A2B3C').setRequired(false).setMaxLength(20))
   .addBooleanOption((o) => o.setName('dong_bo').setDescription('Đồng bộ lại thẻ/feedback, không cần đổi dữ liệu đơn').setRequired(false));
 
@@ -86,6 +89,12 @@ export async function execute(interaction) {
       payload.expiry_at = null;
     }
     if (amount !== null) payload.total_amount = amount;
+    // Another product brings its own warranty; the old promise must not stay on the order.
+    const warrantyText = interaction.options.getString('bao_hanh');
+    if (warrantyText !== null) payload.warranty_text = cleanWarrantyText(warrantyText);
+    else if (productName !== null && productName !== before.product_name) {
+      payload.warranty_text = cleanWarrantyText(catalogWarrantyText(findCatalogProductForOrder(interaction.guildId, productName)));
+    }
 
     const ctvCode = interaction.options.getString('ma_ctv');
     const addReferral = (order) => {

@@ -905,16 +905,16 @@ export function registerBotApiRoutes(app) {
                 avg_rating: db.prepare("SELECT ROUND(AVG(stars), 2) as r FROM feedbacks WHERE is_visible = 1").get()?.r ?? null,
                 today_orders: db.prepare(`
                     SELECT COUNT(*) as c FROM orders
-                    WHERE date(created_at) = date('now', 'localtime')
+                    WHERE date(created_at, '+7 hours') = date('now', '+7 hours')
                 `).get()?.c ?? 0,
                 today_revenue: (db.prepare(`
                     SELECT COALESCE(SUM(amount_paid), 0) as s FROM orders
                     WHERE payment_status = 'PAID'
                       AND status != 'CANCELLED'
-                      AND date(paid_at) = date('now', 'localtime')
+                      AND date(paid_at, '+7 hours') = date('now', '+7 hours')
                 `).get()?.s ?? 0) - (getRefundSummary(db).count ? db.prepare(`
                     SELECT COALESCE(SUM(refund_amount), 0) as s FROM order_refunds
-                    WHERE voided_at IS NULL AND date(refunded_at, 'localtime') = date('now', 'localtime')
+                    WHERE voided_at IS NULL AND date(refunded_at, '+7 hours') = date('now', '+7 hours')
                 `).get()?.s ?? 0 : 0),
             };
             return stats;

@@ -6,7 +6,7 @@ import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 import { addSeparator } from '../utils/uiKit.js';
 
 export const LOCKET_PANEL_IMAGE = 'locket-gold-banner.webp';
-const priceText = (product) => `${Number(product.base_price ?? product.price ?? 0).toLocaleString('vi-VN')}đ`;
+const priceText = (product) => `${Number(product.price ?? product.base_price ?? 0).toLocaleString('vi-VN')}đ`;
 
 export function buildLocketProductPanel(guildId, product, hasImage = true) {
   const E = createEmojiResolver(guildId);

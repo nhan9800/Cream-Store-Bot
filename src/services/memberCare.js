@@ -39,6 +39,7 @@ const filter = 'o.guild_id=@guildId AND o.customer_id=@userId';
 // Never project credentials, notes, provider responses or transaction data.
 const fields = `SELECT o.order_code AS code, o.product_name AS product, o.total_amount AS amount,
   o.status, unixepoch(o.created_at) AS created, unixepoch(o.expiry_at) AS expiry,
+  o.warranty_text, o.duration_months, o.duration_days, o.completed_at, o.delivered_at, o.expiry_at,
   (SELECT channel_id FROM tickets t WHERE t.guild_id=o.guild_id AND t.customer_id=o.customer_id
       AND t.status='OPEN' AND t.ticket_type='WARRANTY' AND t.related_order_code=o.order_code
       ORDER BY t.id DESC LIMIT 1) AS warrantyChannel,
@@ -46,14 +47,31 @@ const fields = `SELECT o.order_code AS code, o.product_name AS product, o.total_
       AND t.channel_id=o.ticket_channel_id AND t.status='OPEN') AS channel
   FROM orders o WHERE ${filter}`;
 
+/** Where the refund of an order stands, in the customer's own list. Reads only; both tables may not exist yet. */
+function memberRefund(args, { code, status }) {
+  const has = table => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+  if (status === 'REFUNDED' && has('order_refunds')) {
+    return db.prepare(`SELECT 'PAID' AS stage, refund_amount AS amount, unixepoch(refunded_at) AS at FROM order_refunds
+      WHERE order_code=@code AND guild_id=@guildId AND customer_id=@userId AND voided_at IS NULL AND needs_review=0`).get({ ...args, code }) ?? null;
+  }
+  if (status === 'REFUND_PENDING' && has('order_refund_cases')) {
+    const row = db.prepare(`SELECT c.stage, c.quote_json, c.pending_quote_json FROM order_refund_cases c JOIN orders o ON o.order_code=c.order_code
+      WHERE c.order_code=@code AND c.guild_id=@guildId AND c.customer_id=@userId AND c.pending_status_at=o.status_changed_at`).get({ ...args, code });
+    return row ? { stage: row.pending_quote_json ? 'AWAITING_DETAILS' : row.stage, amount: JSON.parse(row.pending_quote_json || row.quote_json).refund } : null;
+  }
+  return null;
+}
+const withRefund = (args, row) => ({ ...row, refund: memberRefund(args, row) });
+
 export function memberOrders(guildId, userId, { page = 0, code } = {}) {
   const args = scope(guildId, userId);
   if (code !== undefined) {
     const normalized = normalizeMemberCode(code);
     const order = normalized && db.prepare(fields + ' AND o.order_code=@code').get({ ...args, code: normalized });
-    return { lookup: true, rows: order ? [order] : [] };
+    return { lookup: true, rows: order ? [withRefund(args, order)] : [] };
   }
-  return readPage(args, page, `SELECT COUNT(*) AS n FROM orders o WHERE ${filter}`, fields + ' ORDER BY o.id DESC');
+  const list = readPage(args, page, `SELECT COUNT(*) AS n FROM orders o WHERE ${filter}`, fields + ' ORDER BY o.id DESC');
+  return { ...list, rows: list.rows.map(row => withRefund(args, row)) };
 }
 
 // Return only the fields customers can see. Transaction descriptions can contain internal notes.

@@ -12,39 +12,22 @@ import {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
-  ChannelType,
-  PermissionFlagsBits,
 } from 'discord.js';
-import { config } from '../config.js';
-import { isApiCreditProduct } from '../config/apiCreditCatalog.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
 import { youtubeTier } from '../config/youtubePremiumPlans.js';
-import { assertCapcutPurchaseQuote } from '../services/capcutPricingService.js';
 import { db } from '../database/db.js';
-import { hasPriorNitroPurchase, isNitroRenewalProduct, NITRO_RENEWAL_NOT_ELIGIBLE } from '../config/nitroPricing202611.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
-import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
-import { CLAUDE_PRO_PRODUCT_KEY, acceptClaudeProTerms, clearClaudeProTermsAcceptance, claudeProTermsText, hasAcceptedClaudeProTerms, isClaudeProProduct } from '../config/claudeProTerms202611.js';
+import { CLAUDE_PRO_PRODUCT_KEY, acceptClaudeProTerms, claudeProTermsText, isClaudeProProduct } from '../config/claudeProTerms202611.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
 import { getCustomerFlag, getTicketMuteStatus } from '../services/blacklistService.js';
-import { canOpenMultipleOrderTickets, isStaffMember, TICKET_MEMBER_PERMISSIONS } from '../utils/permissions.js';
+import { isStaffMember } from '../utils/permissions.js';
 import { getProductById, updateProduct, addProduct, getProductByName, isCatalogProductPaused } from '../services/productCatalogService.js';
 import { refreshAllShopPanels } from '../services/shopPanelService.js';
-import { getCenarHub } from '../services/cenarHub.js';
-import { createTicket, getOpenTicketByCustomer, closeTicket } from '../services/ticketService.js';
-import { createOrder, payOrderWithWallet, saveOrderLogMessage } from '../services/orderService.js';
-import { buildTicketWelcomeV2, buildTicketControlComponents } from '../utils/embeds.js';
-import { buildTicketChannelName, parseMoneyInput, buildOrderLogContent } from '../utils/formatters.js';
-import { ensureRateLimit } from '../services/abuseService.js';
+import { parseMoneyInput } from '../utils/formatters.js';
 import { isCustomerCtv } from '../services/ctvService.js';
-import { attachReferral } from '../services/commissionService.js';
-import { buildCtvPriorityNotice } from '../services/ctvOrderLogService.js';
-import { getWalletBalance } from '../services/walletService.js';
-import { sendOrRefreshPaymentQr } from '../services/paymentService.js';
+import { startCheckout } from '../services/catalogCheckout.js';
 import {
   safeReply,
-  getTicketCategoryId,
-  activeTicketCreations,
 } from './shared.js';
 
 export async function handleProductSelect(interaction) {
@@ -143,14 +126,6 @@ export async function handleProductSelect(interaction) {
         .setStyle(TextInputStyle.Short)
         .setRequired(true)
     ),
-    new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('discount_code')
-        .setLabel('Mã giảm giá (nếu có)')
-        .setPlaceholder('VD: SALE10')
-        .setStyle(TextInputStyle.Short)
-        .setRequired(false)
-    )
   );
 
   await interaction.showModal(modal).catch(console.error);
@@ -170,256 +145,14 @@ export async function handleClaudeTermsButton(interaction, productId) {
     .setTitle((`Mua: ` + product.name).slice(0, 45));
   modal.addComponents(
     new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('quantity').setLabel('Số lượng').setValue('1').setStyle(TextInputStyle.Short).setRequired(true)),
-    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('discount_code').setLabel('Mã giảm giá (nếu có)').setPlaceholder('VD: SALE10').setStyle(TextInputStyle.Short).setRequired(false)),
   );
   await interaction.showModal(modal).catch(() => null);
 }
 
 export async function handleProductPurchaseFlow(interaction, productId, expectedPrice) {
-  const E = createEmojiResolver(interaction.guildId);
-  const product = getProductById(Number(productId));
-  if (isGeminiSalePaused(product)) return safeReply(interaction, { content: GEMINI_PAUSE_NOTICE, flags: 64 });
-  if (!product || Number(product.is_active) !== 1) {
-    await safeReply(interaction, { content: `${E('status_cross')} Sản phẩm không còn tồn tại.`, ephemeral: true });
-    return;
-  }
-  if (isCatalogProductPaused(product)) {
-    await safeReply(interaction, { content: `${E('status_warn')} ${product.name} đang tạm ngưng nhận đơn mới. Các đơn cũ vẫn được hỗ trợ trong ticket.`, ephemeral: true });
-    return;
-  }
-
-  const claudeTermsRequired = isClaudeProProduct(product);
-  if (claudeTermsRequired && !hasAcceptedClaudeProTerms({ guildId: interaction.guildId, customerId: interaction.user.id, productKey: product.product_key })) {
-    await safeReply(interaction, { content: `${E('status_warn')} Vui lòng mở lại gói Claude, đọc và xác nhận điều khoản trước khi thanh toán.`, ephemeral: true });
-    return;
-  }
-
-  const rawQty = interaction.fields.getTextInputValue('quantity');
-  // const discountCode = interaction.fields.getTextInputValue('discount_code'); // For future
-
-  const quantity = Number.parseInt(rawQty, 10);
-  if (isApiCreditProduct(product) && (!/^\d+$/.test(rawQty.trim()) || quantity < 1 || quantity > 10)) {
-    await safeReply(interaction, { content: 'Số lượng gói credit phải là số nguyên từ 1 đến 10.', flags: 64 });
-    return;
-  }
-  if (Number.isNaN(quantity) || quantity <= 0) {
-    await safeReply(interaction, { content: `${E('status_cross')} Số lượng không hợp lệ.`, ephemeral: true });
-    return;
-  }
-
-  await interaction.deferReply({ ephemeral: true });
-
-  const guildConfig = getGuildConfig(interaction.guildId);
-  if (!guildConfig) {
-    await interaction.editReply(`${E('status_warn')} Server chưa setup ticket.`);
-    return;
-  }
-
-  if (isNitroRenewalProduct(product) && !hasPriorNitroPurchase(db, interaction.user.id)) {
-    await interaction.editReply(`${E('status_warn')} ${NITRO_RENEWAL_NOT_ELIGIBLE}`);
-    return;
-  }
-
-  const isCtv = isCustomerCtv(interaction.guildId, interaction.user.id, interaction.member);
-  let unitPrice = (isCtv && product.ctv_price !== null) ? product.ctv_price : product.price;
-  if (isCapcutProduct(product)) {
-    try { unitPrice = assertCapcutPurchaseQuote(product.id, expectedPrice, isCtv); }
-    catch (error) { return interaction.editReply(error.message); }
-  }
-  const totalPrice = unitPrice * quantity;
-  if (claudeTermsRequired) clearClaudeProTermsAcceptance({ guildId: interaction.guildId, customerId: interaction.user.id, productKey: product.product_key });
-
-  const currentBalance = getWalletBalance(interaction.guildId, interaction.user.id);
-  if (currentBalance < totalPrice) {
-    const missing = totalPrice - currentBalance;
-    await interaction.editReply(`${E('status_cross')} Số dư trong ví không đủ!\nSản phẩm: **${product.name}**\nĐơn giá: **${unitPrice.toLocaleString('vi-VN')}đ** x ${quantity}\nTổng tiền: **${totalPrice.toLocaleString('vi-VN')}đ**\n\nSố dư hiện tại: **${currentBalance.toLocaleString('vi-VN')}đ**\nBạn cần nạp thêm: **${missing.toLocaleString('vi-VN')}đ**.\n> Vui lòng nạp tiền vào ví bằng lệnh \`/wallet\` hoặc bảng Nạp Tiền để có thể mua sản phẩm.`);
-    return;
-  }
-
-  // Khóa chống click đúp tạo 2 ticket
-  const normalizedType = 'ORDER';
-  const lockKey = `${interaction.guildId}:${interaction.user.id}:${normalizedType}`;
-  if (activeTicketCreations.has(lockKey)) {
-    await interaction.editReply(`${E('status_warn')} Yêu cầu tạo ticket của bạn đang được xử lý, vui lòng không bấm liên tục.`);
-    return;
-  }
-  activeTicketCreations.add(lockKey);
-
-  try {
-    const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => interaction.member ?? null);
-    const allowMultipleTickets = canOpenMultipleOrderTickets(member, interaction.guildId);
-    ensureRateLimit({
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      action: 'OPEN_TICKET_ORDER',
-      limit: allowMultipleTickets ? config.ctvTicketOpenBurstLimit : 1,
-      windowSeconds: allowMultipleTickets ? config.ctvTicketOpenBurstWindowSeconds : config.ticketOpenCooldownSeconds,
-      message: allowMultipleTickets
-        ? `Bạn đã mở quá nhiều ticket liên tiếp. Vui lòng chờ ${config.ctvTicketOpenBurstWindowSeconds} giây.`
-        : 'Bạn vừa mở ticket rồi. Vui lòng chờ.',
-    });
-    
-    const existingTicket = allowMultipleTickets
-      ? null
-      : getOpenTicketByCustomer(interaction.guildId, interaction.user.id, normalizedType);
-    if (existingTicket) {
-      // Kiểm tra channel còn tồn tại không
-      const existingChannel = await interaction.guild.channels.fetch(existingTicket.channel_id).catch(() => null);
-      if (existingChannel) {
-        await interaction.editReply(`${E('status_warn')} Bạn đã có đơn hàng đang xử lý tại <#${existingTicket.channel_id}>.`);
-        activeTicketCreations.delete(lockKey);
-        return;
-      }
-      // Channel bị xóa thủ công → tự đóng ticket trong DB
-      closeTicket(existingTicket.id, interaction.client.user.id);
-    }
-
-    try {
-      const overwrites = [
-        { id: interaction.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-        { id: interaction.user.id, allow: TICKET_MEMBER_PERMISSIONS },
-        { id: interaction.client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageChannels] },
-      ];
-      if (guildConfig.support_role_id) overwrites.push({ id: guildConfig.support_role_id, allow: TICKET_MEMBER_PERMISSIONS });
-
-      const categoryId = getTicketCategoryId(guildConfig, normalizedType);
-      const channel = await interaction.guild.channels.create({
-        name: `tmp-${Math.random().toString().slice(2, 8)}`,
-        type: ChannelType.GuildText,
-        parent: categoryId,
-        permissionOverwrites: overwrites,
-      });
-
-      const ticket = createTicket({
-        guildId: interaction.guildId,
-        channelId: channel.id,
-        customerId: interaction.user.id,
-        openedById: interaction.user.id,
-        ticketType: normalizedType,
-      });
-
-      const hub = getCenarHub();
-      if (hub) {
-        hub.upsertUser({
-          discord_id: interaction.user.id,
-          discord_username: interaction.user.username,
-          display_name: interaction.member?.displayName,
-        }).catch(e => console.error('[HUB] Lỗi upsertUser:', e.message));
-      }
-
-      const isCtv = isCustomerCtv(interaction.guildId, interaction.user.id, interaction.member);
-      const prefix = (product.service_type || 'ticket').toLowerCase();
-      
-      if (isCtv) {
-        await channel.setName(`🥝-ctv-${ticket.ticket_code}`).catch(() => null);
-      } else {
-        await channel.setName(buildTicketChannelName(ticket.ticket_code, prefix)).catch(() => null);
-      }
-
-      // Discord channel creation awaits network I/O. Recheck immediately before
-      // the synchronous order/payment work so an intervening edit cannot charge a stale quote.
-      if (isCapcutProduct(product)) {
-        try { assertCapcutPurchaseQuote(product.id, expectedPrice, isCtv); }
-        catch (error) {
-          closeTicket(ticket.id, interaction.client.user.id);
-          await channel.send({ content: error.message, allowedMentions: { parse: [] } }).catch(() => null);
-          await interaction.editReply(error.message);
-          return;
-        }
-      }
-      let order = createOrder({
-        guildId: interaction.guildId,
-        ticketId: ticket.id,
-        ticketChannelId: channel.id,
-        customerId: interaction.user.id,
-        productId: product.id,
-        productName: product.name,
-        serviceType: product.service_type,
-        quantity,
-        totalAmount: totalPrice,
-        durationMonths: product.duration_months,
-        durationDays: aiProductSubscriptionDuration(product).days,
-        orderLogChannelId: guildConfig.order_log_channel_id ?? null,
-        createdById: interaction.client.user.id,
-      });
-      attachReferral(order);
-
-      // Kiểm tra số dư ví trước khi thanh toán
-      const currentBalance = getWalletBalance(interaction.guildId, interaction.user.id);
-      if (currentBalance >= totalPrice && totalPrice > 0) {
-        order = payOrderWithWallet({
-          orderCode: order.order_code,
-          guildId: interaction.guildId,
-          customerId: interaction.user.id,
-          amount: totalPrice,
-        }).order;
-      }
-
-      // Gửi log đơn hàng vào kênh order log
-      try {
-        const orderLogChannel = guildConfig.order_log_channel_id
-          ? await interaction.guild.channels.fetch(guildConfig.order_log_channel_id).catch(() => null)
-          : null;
-        if (orderLogChannel?.isTextBased()) {
-          const logMessage = await orderLogChannel.send({ content: buildOrderLogContent(order, interaction.guildId) });
-          saveOrderLogMessage(order.order_code, logMessage.id);
-        }
-      } catch (logErr) {
-        console.error('[PANEL ORDER] Lỗi gửi log đơn:', logErr.message);
-      }
-
-      // Gửi welcome ticket V2 (không dùng content với IsComponentsV2)
-      const { container: welcomeContainer, flags: welcomeFlags } = buildTicketWelcomeV2(
-        ticket.ticket_code,
-        interaction.user.id,
-        normalizedType,
-        order.order_code,
-        product.name,
-        interaction.guildId
-      );
-      await channel.send({
-        components: [welcomeContainer, ...buildTicketControlComponents(ticket.id, interaction.user.id)],
-        flags: welcomeFlags,
-      });
-      // Ping riêng (content không được dùng với V2 flag)
-      await channel.send({ content: `${E('cenar_verified')} <@${interaction.user.id}> — Đơn hàng **${order.order_code}** đã được tạo!` }).catch(() => null);
-
-      if (isCtv) {
-        await channel.send(buildCtvPriorityNotice(
-          interaction.guildId,
-          interaction.user.id,
-          order,
-          [guildConfig.support_role_id, guildConfig.shipper_role_id],
-        )).catch(() => null);
-      }
-
-      // Nếu có tiền và chưa thanh toán -> tạo QR PayOS
-      if (totalPrice > 0 && order.payment_status !== 'PAID') {
-        await sendOrRefreshPaymentQr({ guild: interaction.guild, orderCode: order.order_code }).catch(err => {
-          console.error('[ORDER] Lỗi tạo QR PayOS:', err);
-          channel.send(`${E('status_warn', '⚠️')} Lỗi tạo mã QR thanh toán: ${err.message}`).catch(() => null);
-        });
-      } else {
-        await channel.send({ content: `${E('status_check', '✅')} **THANH TOÁN THÀNH CÔNG:** Đơn hàng này đã được thanh toán 100% qua Ví Store. Nhân viên sẽ tiến hành xử lý và giao hàng cho bạn.` }).catch(() => null);
-      }
-
-      await interaction.editReply(`${E('status_check', '✅')} Đã tạo đơn hàng tại <#${channel.id}>`);
-    } catch (err) {
-      console.error('[ORDER_TICKET_CREATE_ASYNC] Lỗi:', err);
-      await interaction.editReply(`${E('status_cross', '❌')} Đã có lỗi xảy ra khi tạo ticket đơn hàng.`);
-    } finally {
-      activeTicketCreations.delete(lockKey);
-    }
-
-  } catch (error) {
-    activeTicketCreations.delete(lockKey);
-    if (error.code === 'RATE_LIMITED') {
-      await interaction.editReply(`${E('status_warn')} ${error.message}`);
-    } else {
-      console.error('[ORDER_TICKET_FLOW] Lỗi:', error);
-      await interaction.editReply(`${E('status_cross')} Đã có lỗi xảy ra khi xử lý yêu cầu.`);
-    }
-  }
+  await startCheckout(interaction, { productId, rawQuantity: interaction.fields.getTextInputValue('quantity'),
+    // The Claude form carries a marker here, not a price. Only CapCut forms quote a price up front.
+    expectedPrice: /^\d+$/.test(String(expectedPrice ?? '')) ? expectedPrice : null });
 }
 
 // Bước 1: Hiện confirmation embed (chỉ admin/manager)

@@ -13,7 +13,7 @@ import {
 import { getRefundCase, refundReview } from '../services/geminiRefundService.js';
 import { openStandardRefundCase } from '../services/refundCaseService.js';
 import { buildRefundPayout } from '../services/refundPresentation.js';
-import { publishStandardRefundCase } from '../services/refundTicketNoticeService.js';
+import { publishStandardRefundCase, settleRefundTicket } from '../services/refundTicketNoticeService.js';
 import { caseStatusCard, ledgerCard, noticeCard, quoteCard, statsCard } from '../services/refundManagerCards.js';
 import { formatCurrency } from '../utils/formatters.js';
 import { isTelegramCustomer } from '../utils/telegramCustomer.js';
@@ -120,7 +120,7 @@ export async function execute(interaction) {
     const otherItems = ['tinh', 'mo-ho-so', 'chao-lai'].includes(sub) ? readCosts(interaction.options) : [];
 
     if (sub === 'tinh') {
-      await reply(quoteCard({ guildId, order, quote: previewOrderRefund(db, order, { reasonCode: reasonCode ?? 'OTHER', feePercent, otherDeduction, otherItems }) }));
+      await reply(quoteCard({ guildId, order, quote: previewOrderRefund(db, order, { reasonCode: reasonCode ?? 'OTHER', feePercent, otherDeduction, otherItems }), input: { otherDeduction, otherItems } }));
       return;
     }
 
@@ -134,6 +134,10 @@ export async function execute(interaction) {
       const useReason = reasonCode ?? (prevStandard ? prevQuote.reasonCode : null) ?? 'OTHER';
       const useFee = feePercent ?? (reasonCode == null && prevStandard ? prevQuote.feeBps / 100 : null);
       const note = reoffer ? `Chào lại: ${reoffer.note}` : interaction.options.getString('ghi_chu')?.trim() || null;
+      if (!reoffer && useReason === 'OTHER' && !note) {
+        await reply(noticeCard({ guildId, title: 'Thiếu ghi chú', body: 'Lý do **khác** cần nhập thêm `ghi_chu` để tra lại sau này. Chưa có gì được gửi cho khách.' }));
+        return;
+      }
       const row = openStandardRefundCase(db, { orderCode, guildId, actorId: interaction.user.id, reasonCode: useReason, feePercent: useFee,
         otherDeduction, otherItems, note, reoffer });
       const opened = isTelegramCustomer(row.customer_id) ? await sendTelegramRefund(row.id)
@@ -194,7 +198,8 @@ export async function execute(interaction) {
           : noticeCard({ guildId, tone: 'info', title: 'Đã ghi nhận từ trước', body: `Đơn \`${orderCode}\` đã hoàn tiền.` }));
         return;
       }
-      await reply(ledgerCard({ guildId, order: updated, row }));
+      const told = await settleRefundTicket(db, { orderCode, guild: interaction.guild, guildConfig });
+      await reply(ledgerCard({ guildId, order: updated, row, told }));
       await Promise.allSettled([
         updateOrderLogMessage(interaction.guild, updated),
         emitStaffLog(interaction.client, { guildId, actorId: interaction.user.id, targetId: updated.customer_id, action: 'ORDER_REFUND_RECORDED',

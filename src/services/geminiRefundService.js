@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { encrypt, decrypt, isEncrypted } from '../utils/crypto.js';
 import { recordPaidOrderRefund, PaidOrderRefundError } from './paidOrderRefundService.js';
 import { ensureStatusHistoryTable } from './orderStateMachine.js';
+import { warrantyDowntime } from '../utils/warrantyDowntime.js';
 import { DEFAULT_REFUND_FEE_PERCENT, MIN_REFUND_FEE_PERCENT, MAX_REFUND_FEE_PERCENT } from '../config/refundFeePolicy.js';
 
 export class GeminiRefundError extends PaidOrderRefundError {}
@@ -64,19 +65,8 @@ export function quoteGeminiRefund(order, history, receipts, walletEntries = []) 
     || !WARRANTY.has(latest?.new_status) || Math.abs(instant(latest.created_at) - cutoff) > 1500) {
     fail('Thiếu hoặc không khớp mốc giao hàng, hết hạn và mở bảo hành.');
   }
-  let opened = null;
-  let downtimeMs = 0;
-  for (const event of history) {
-    const at = instant(event.created_at);
-    if (!Number.isFinite(at)) fail('Lịch sử bảo hành có mốc thời gian không hợp lệ.');
-    if (at > cutoff) break;
-    if (WARRANTY.has(event.new_status)) opened ??= Math.max(start, at);
-    else if (opened !== null) {
-      downtimeMs += Math.max(0, Math.min(cutoff, at) - opened);
-      opened = null;
-    }
-  }
-  if (opened !== null) downtimeMs += Math.max(0, cutoff - opened);
+  const downtimeMs = warrantyDowntime(history, start, cutoff);
+  if (downtimeMs === null) fail('Lịch sử bảo hành có mốc thời gian không hợp lệ.');
   const usedMs = Math.max(0, cutoff - start - downtimeMs);
   const totalMs = end - start;
   // Integer VND, round deductions down; never charge more than actual receipt.
@@ -161,8 +151,11 @@ export function previewRefundFeeChange(db, { orderCode, guildId, feePercent = DE
   const row = getRefundCase(db, orderCode);
   if (!row?.active || row.guild_id !== guildId || !/gemini/i.test(row.productName || '')) fail('Không tìm thấy hồ sơ Gemini đang chờ hoàn trong shop này.');
   const fee = Number(BigInt(row.quote.paid) * BigInt(feePercent) / 100n);
-  const quote = { ...row.quote, feeBps: feePercent * 100, fee,
-    refund: Math.max(0, row.quote.paid - row.quote.usageDeduction - fee) };
+  // Extra costs already on the quote stay on it; only the percentage changes.
+  const left = Math.max(0, row.quote.paid - row.quote.usageDeduction - fee);
+  const other = Math.min(Number(row.quote.otherDeduction) || 0, left);
+  const quote = { ...row.quote, feeBps: feePercent * 100, fee, refund: left - other,
+    ...(row.quote.otherDeduction > 0 ? { otherDeduction: other } : {}) };
   if (!Number.isSafeInteger(quote.refund) || quote.refund < 1) fail('Không còn số dư hoàn theo mức đề xuất; cần đối soát riêng.');
   const noChange = refundReview(row).quote.feeBps === quote.feeBps;
   const withdrawProposal = Boolean(row.pendingQuote && row.quote.feeBps === quote.feeBps);

@@ -57,6 +57,7 @@ export function updateOrderFieldsRaw(orderCode, payload) {
         expiry_at = ?,
         expiry_notice_2d_sent_at = ?,
         expiry_notice_1d_sent_at = ?,
+        warranty_text = ?,
         updated_at = ?
     WHERE order_code = ?
   `).run(
@@ -70,6 +71,7 @@ export function updateOrderFieldsRaw(orderCode, payload) {
     nextExpiry,
     nextExpiryNotice2d,
     nextExpiryNotice1d,
+    payload.warranty_text === undefined ? order.warranty_text ?? null : payload.warranty_text,
     nowIso(),
     orderCode,
   );

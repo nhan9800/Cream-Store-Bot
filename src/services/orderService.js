@@ -26,6 +26,7 @@ import { getBookingInvoiceForOrder, isBookingPayOSReceipt } from './bookingLedge
 import { getStoredPayOSReceivedAmount } from '../utils/payosReceipt.js';
 import { PaidOrderRefundError, recordPaidOrderRefund, REFUND_HOLD_MESSAGE } from './paidOrderRefundService.js';
 import { getActiveRefund, voidRefundLedgerRow } from './refundLedgerService.js';
+import { catalogWarrantyText, cleanWarrantyText } from '../utils/orderCoverage.js';
 import { hasPriorNitroPurchase, isNitroRenewalProduct, NITRO_RENEWAL_NOT_ELIGIBLE } from '../config/nitroPricing202611.js';
 
 function createOrderStmt() {
@@ -35,11 +36,11 @@ function createOrderStmt() {
       product_id, product_name, quantity, note, total_amount, amount_paid, payment_provider,
       payment_code, payos_order_code, payment_status, status, status_changed_at,
       queue_group, priority_rank, duration_months, duration_days, order_log_channel_id, created_by_id, created_at, updated_at, service_type,
-      discord_sku_id, discord_product_url, discord_original_price, discord_nitro_eligible
+      discord_sku_id, discord_product_url, discord_original_price, discord_nitro_eligible, warranty_text
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     )
   `);
 }
@@ -112,7 +113,7 @@ function scheduleCtvOrderLogSync(order) {
   });
 }
 
-export function createOrder({ guildId, ticketId, ticketChannelId, customerId, productId = null, productName, serviceType = null, quantity, note, totalAmount = 0, durationMonths = config.defaultOrderDurationMonths, durationDays = null, orderLogChannelId, createdById, orderCode, discordSkuId = null, discordProductUrl = null, discordOriginalPrice = null, discordNitroEligible = false, bookingInvoiceId = null }) {
+export function createOrder({ guildId, ticketId, ticketChannelId, customerId, productId = null, productName, serviceType = null, quantity, note, totalAmount = 0, durationMonths = config.defaultOrderDurationMonths, durationDays = null, orderLogChannelId, createdById, orderCode, discordSkuId = null, discordProductUrl = null, discordOriginalPrice = null, discordNitroEligible = false, bookingInvoiceId = null, warrantyText = null }) {
   const timestamp = nowIso();
   const safeAmount = ensureAmountValue(totalAmount);
   const finalOrderCode = orderCode || generateUniqueOrderCode();
@@ -152,7 +153,7 @@ export function createOrder({ guildId, ticketId, ticketChannelId, customerId, pr
 
   // Backstop for every creation path: the returning-customer Nitro price needs a prior Nitro order.
   const linked = linkedProductId
-    ? db.prepare('SELECT product_key, service_type FROM product_catalog WHERE id = ?').get(linkedProductId)
+    ? db.prepare('SELECT product_key, service_type, warranty_policy FROM product_catalog WHERE id = ?').get(linkedProductId)
     : null;
   if (isPausedOrder(linked, productName)) {
     throw new OrderPaymentError('PRODUCT_PAUSED', GEMINI_PAUSE_NOTICE);
@@ -164,7 +165,8 @@ export function createOrder({ guildId, ticketId, ticketChannelId, customerId, pr
 
   let resultId;
   const transaction = db.transaction(() => {
-    const result = createOrderStmt().run(finalOrderCode,guildId,ticketId,ticketChannelId,customerId,linkedProductId,productName,quantity,note ?? null,safeAmount,safeAmount > 0 ? 0 : safeAmount,config.paymentProvider,paymentCode,payosOrderCode,paymentStatus,status,timestamp,queueGroup,priorityRank,safeDurationMonths,safeDurationDays,orderLogChannelId,createdById,timestamp,timestamp,normalizedServiceType,discordSkuId,discordProductUrl,discordOriginalPrice,discordNitroEligible ? 1 : 0);
+    const result = createOrderStmt().run(finalOrderCode,guildId,ticketId,ticketChannelId,customerId,linkedProductId,productName,quantity,note ?? null,safeAmount,safeAmount > 0 ? 0 : safeAmount,config.paymentProvider,paymentCode,payosOrderCode,paymentStatus,status,timestamp,queueGroup,priorityRank,safeDurationMonths,safeDurationDays,orderLogChannelId,createdById,timestamp,timestamp,normalizedServiceType,discordSkuId,discordProductUrl,discordOriginalPrice,discordNitroEligible ? 1 : 0,
+      cleanWarrantyText(warrantyText) ?? cleanWarrantyText(catalogWarrantyText(linked)));
     resultId = result.lastInsertRowid;
     syncCustomerStats(guildId, customerId);
   });

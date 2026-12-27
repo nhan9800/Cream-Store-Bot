@@ -90,7 +90,7 @@ export function createTelegramPackOrders({ db, findPack, createOrder, readOrder,
         ticketSubject: contact ? String(contact).slice(0, 100) : null, clientRequestId: `telegram-pack:${quoteId}` });
       const order = createOrder({ guildId, customerId, ticketId: ticket.id, ticketChannelId: channelId, orderLogChannelId: settings.order_log_channel_id,
         productId: found.productId ?? null, productName: found.name, serviceType: found.serviceType ?? null, quantity: row.quantity,
-        totalAmount: row.unit_price * row.quantity, durationMonths: found.durationMonths ?? null, durationDays: found.durationDays ?? null,
+        totalAmount: row.unit_price * row.quantity, durationMonths: found.durationMonths ?? null, durationDays: found.durationDays ?? null, warrantyText: found.warrantyLabel ?? null,
         note: ['Mua trong bot Telegram', found.termLabel, found.warrantyLabel].filter(Boolean).join(' · '), createdById: customerId });
       db.prepare("UPDATE orders SET fulfillment_mode='MANUAL' WHERE order_code=?").run(order.order_code);
       db.prepare('UPDATE telegram_pack_orders SET order_code=?,updated_at=? WHERE quote_id=?').run(order.order_code, stamp(), quoteId);

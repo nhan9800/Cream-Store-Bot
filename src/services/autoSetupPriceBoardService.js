@@ -28,6 +28,7 @@ import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
 import { listForumPosts, upsertForumPost } from './forumPublicationService.js';
 import { noelSale } from './noelOffers.js';
+import { catalogWarrantyText, FULL_TERM_WARRANTY } from '../utils/orderCoverage.js';
 
 export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.36';
 const publicationStates = new Map();
@@ -225,24 +226,9 @@ function setButtonEmoji(button, E, slot) {
   return button;
 }
 
-const FULL_WARRANTY_PRODUCT_KEYS = new Set([
-  'chatgpt-plus-direct-payment-1-month-full-warranty',
-  ...GEMINI_PRO_ANTIGRAVITY_KEYS,
-  'adobe-creative-cloud-1-month',
-  'adobe-creative-cloud-1-month-1000-ai-credits',
-  'adobe-creative-cloud-12-months-no-ai-credits',
-  'adobe-creative-cloud-4-months-4000-ai-credits',
-  'adobe-creative-cloud-12-months-4000-ai-credits',
-]);
-
-function hasFullDurationWarranty(product) {
-  return FULL_WARRANTY_PRODUCT_KEYS.has(String(product.product_key || ''));
-}
-
 /** The same duration and warranty the Discord price board shows. */
 export function priceBoardFacts(product) {
-  return { termLabel: getDurationText(product),
-    warrantyLabel: hasFullDurationWarranty(product) ? 'Bảo hành full trong suốt thời gian sử dụng' : String(product.warranty_policy || '').trim() || null };
+  return { termLabel: getDurationText(product), warrantyLabel: catalogWarrantyText(product) };
 }
 
 export function groupPriceProducts(products) {
@@ -537,7 +523,7 @@ export function buildPriceGroupPayload(guildId, group, products) {
     const trialEligibility = isNitroTrialProduct(product)
       ? getNitroTrialEligibility(international)
       : [];
-    const fullDurationWarranty = hasFullDurationWarranty(product);
+    const fullDurationWarranty = catalogWarrantyText(product) === FULL_TERM_WARRANTY;
     const warrantyPolicy = String(product.warranty_policy || '').trim();
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent([

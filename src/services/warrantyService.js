@@ -13,6 +13,7 @@ import { accentFor, brandName } from '../utils/uiKit.js';
 import { config } from '../config.js';
 import { formatProductDisplayName } from './emojiService.js';
 import { isInternationalGuild } from '../utils/locale.js';
+import { coverageText } from '../utils/orderCoverage.js';
 import { formatInternationalPrice, translateProductName } from '../utils/internationalCatalog.js';
 import { db } from '../database/db.js';
 import {
@@ -164,9 +165,10 @@ export function buildWarrantyTicketOpenedV2({ order, ticket, channel, formData, 
       `### ${E('icon_clipboard')} ${international ? 'ORDER RECORD' : 'Hồ Sơ Đơn Hàng'}`,
       `${E('order_id')} **${international ? 'Order' : 'Mã đơn'}** — \`${order.order_code}\``,
       `${E('order_product')} **${international ? 'Product' : 'Sản phẩm'}** — ${productDisplay}`,
+      !international && coverageText(order) && `${E('panel_warranty')} **Bảo hành của đơn** — ${coverageText(order)}`,
       `${E('ticket_user')} **${international ? 'Customer' : 'Khách hàng'}** — <@${order.customer_id}>`,
       `${E('ticket_open')} **${international ? 'Support channel' : 'Kênh xử lý'}** — ${channel}`,
-    ].join('\n'))
+    ].filter(Boolean).join('\n'))
   );
 
   if (formData) {
@@ -239,6 +241,8 @@ export function buildWarrantyLogV2({ order, ticket, channel, formData, actorId, 
       `${E('ticket_user')} **${international ? 'Customer' : 'Khách Hàng'}** — <@${order.customer_id}>`,
       `${E('order_id')} **${international ? 'Order' : 'Mã Đơn'}** — \`${order.order_code}\``,
       `${E('order_product')} **${international ? 'Product' : 'Sản Phẩm'}** — ${productDisplay}`,
+      ...(international ? [] : [`${E('panel_warranty')} **Bảo Hành Của Đơn** — ${coverageText(order) ?? '_chưa ghi trên đơn, xem lại nội dung lúc mua_'}`,
+        `${E('icon_history')} **Đã Bảo Hành** — ${Number(order.warranty_count) || 0} lần`]),
       `${E('payment_money')} **${international ? 'Value' : 'Giá Trị'}** — \`${order.total_amount ? (international ? formatInternationalPrice(order.total_amount, { includeSource: true }) : order.total_amount.toLocaleString('vi-VN') + 'đ') : 'N/A'}\``,
       `${E('ticket_open')} **${international ? 'Warranty channel' : 'Kênh Bảo Hành'}** — ${channel}`,
       `${E('ticket_staff')} **${international ? 'Opened by' : 'Mở Bởi'}** — <@${actorId}>`,
@@ -310,7 +314,7 @@ export function buildWarrantyCustomerConfirmV2({ order, channel, guildId }) {
       `${E('order_product')} **${international ? 'Product' : 'Sản Phẩm'}** — ${productDisplay}`,
       `${E('ticket_open')} **${international ? 'Support channel' : 'Kênh Hỗ Trợ'}** — ${channel}`,
       '',
-      subtext(`${E('icon_clock')} ${international ? 'Response time depends on product verification and supplier status. Thank you for your patience.' : 'Thời gian xử lý thường từ 5–30 phút. Cảm ơn bạn đã kiên nhẫn chờ đợi.'}`),
+      subtext(`${E('icon_clock')} ${international ? 'Response time depends on product verification and supplier status. Thank you for your patience.' : 'Thời gian xử lý tùy lỗi và nhà cung cấp. Staff cập nhật ngay trong ticket của bạn.'}`),
     ].join('\n'))
   );
 

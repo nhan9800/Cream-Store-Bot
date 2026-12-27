@@ -13,6 +13,7 @@ import { careControls } from '../utils/careControls.js';
 import { nitroCard } from '../utils/memberNitroCard.js';
 import { setNitroInbox, upcomingNitro } from '../services/memberNitro.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
+import { coverageText } from '../utils/orderCoverage.js';
 
 export const storeOnly = true;
 export const data = new SlashCommandBuilder().setName('cenar')
@@ -126,6 +127,10 @@ function pointsCard(i, { icon, button, row }, prefix, page) {
   };
 }
 
+const refundLine = ({ stage, amount, at }, code) => (stage === 'PAID' ? `Đã hoàn **${money(amount)}** ${date(at)}`
+  : stage === 'READY_TO_PAY' ? `Shop đã nhận tài khoản, sẽ chuyển **${money(amount)}**`
+    : `Dự kiến hoàn **${money(amount)}**. Dùng \`/hoan-tien ma_don:${code}\` để xem bảng tính và xác nhận`);
+
 function orderCard(i, { icon, button, row }, prefix, options, canOpen) {
   const r = memberOrders(i.guildId, i.user.id, options);
   const sections = r.rows.map((o, n) => {
@@ -133,6 +138,9 @@ function orderCard(i, { icon, button, row }, prefix, options, canOpen) {
     const lines = [`**${cleanName(o.product)}** · ${money(o.amount)}`,
       `${icon('created', 'icon_calendar')} Đặt ${date(o.created)}`];
     if (o.expiry && ['COMPLETED','WARRANTY_OPEN','DELIVERED'].includes(o.status)) lines.push(`Hết hạn ${date(o.expiry)}`);
+    const coverage = ['PENDING_PAYMENT','PROCESSING','COMPLETED','WARRANTY_OPEN','DELIVERED'].includes(o.status) && coverageText(o);
+    if (coverage) lines.push(`Bảo hành: ${coverage}`);
+    if (o.refund && code) lines.push(refundLine(o.refund, code));
     let actionButton;
     if (o.warrantyChannel) {
       if (canView(i, o.warrantyChannel)) {

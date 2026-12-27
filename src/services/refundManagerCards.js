@@ -2,7 +2,7 @@
 // customer refund cards: accent containers, distinct custom emoji per card, native separators.
 import { ContainerBuilder, MessageFlags, SeparatorBuilder, SeparatorSpacingSize, TextDisplayBuilder } from 'discord.js';
 import { formatCurrency as money } from '../utils/formatters.js';
-import { REFUND_REASONS } from './refundLedgerService.js';
+import { REFUND_REASONS, refundReasonText } from './refundLedgerService.js';
 import { otherLines, refundDecorations } from './refundPresentation.js';
 import { isTelegramCustomer, telegramIdFrom } from '../utils/telegramCustomer.js';
 
@@ -13,10 +13,14 @@ const reasonLabel = (code) => REFUND_REASONS[code]?.label ?? code;
 const COLORS = { quote: 0x8796cb, done: 0x79d4bd, warn: 0xe8b977, stats: 0x5f6d87 };
 const wrap = (...containers) => ({ flags: MessageFlags.IsComponentsV2, components: containers, allowedMentions: { parse: [] } });
 
+const shortDays = (ms) => (Math.round((ms / 86_400_000) * 10) / 10).toLocaleString('vi-VN');
+
 function breakdown(q, d) {
+  const waited = q.downtimeMs > 1500 ? `-# Đã bỏ ${shortDays(q.downtimeMs)} ngày chờ bảo hành ra khỏi thời gian dùng` : null;
   return [
     `${d.paid} **Khách đã thanh toán** · ${money(q.paid)}`,
-    q.usageDeduction ? `${d.usage} **Trừ thời gian đã dùng** (${q.usedDays}/${q.totalDays} ngày) · −${money(q.usageDeduction)}` : `${d.usage} **Thời gian đã dùng** · không trừ`,
+    q.usageDeduction ? `${d.usage} **Trừ thời gian đã dùng** (${q.usedDays}/${q.totalDays} ngày) · −${money(q.usageDeduction)}` : `${d.usage} **Thời gian đã dùng** · không trừ${q.noTerm ? ' (gói không có ngày hết hạn)' : ''}`,
+    ...(waited ? [waited] : []),
     `${d.fee} **Phí hoàn ${q.feePercent}%** · −${money(q.feeAmount)}`,
     ...otherLines(q, d),
     `## ${d.total} Hoàn cho khách: ${money(q.refund)}`,
@@ -26,7 +30,16 @@ function breakdown(q, d) {
 
 const who = order => (isTelegramCustomer(order.customer_id) ? `Telegram \`${telegramIdFrom(order.customer_id)}\`` : `<@${order.customer_id}>`);
 
-export function quoteCard({ guildId, order, quote: savedQuote, opened = null, reoffer = null }) {
+/** The command that sends exactly the numbers on this preview, extra costs included. */
+function openCommand(order, quote, { otherDeduction = 0, otherItems = [] } = {}) {
+  return [`/hoantien mo-ho-so ma_don:${order.order_code} ly_do:${quote.reasonCode} phi_phan_tram:${quote.feePercent}`,
+    otherDeduction > 0 && `khau_tru_khac:${otherDeduction}`,
+    ...otherItems.map((item, index) => `chi_phi_${index + 1}_ten:${item.label} chi_phi_${index + 1}_tien:${item.amount}`),
+    quote.reasonCode === 'OTHER' && 'ghi_chu:'].filter(Boolean).join(' ');
+}
+
+/** `input` holds the extra costs typed for an unsaved preview, so the suggested command repeats them. */
+export function quoteCard({ guildId, order, quote: savedQuote, opened = null, reoffer = null, input = {} }) {
   // Stored case quotes and unsaved /tinh previews use different field names.
   // Adapt for presentation without recalculating any persisted monetary amounts.
   const days = (ms) => Math.round((ms / 86_400_000) * 10) / 10;
@@ -46,14 +59,14 @@ export function quoteCard({ guildId, order, quote: savedQuote, opened = null, re
     .addTextDisplayComponents(T(breakdown(quote, d)))
     .addSeparatorComponents(sep());
   if (reoffer) head.addTextDisplayComponents(T(`### ${d.change} Đã hủy bảng tính ${reoffer.previousRevision}\nMức cũ còn hoàn ${money(reoffer.previousRefund)}${reoffer.wasAccepted ? ' (khách đã xác nhận STK, thông tin đó đã được xóa)' : ''}.\n**Lý do gửi khách:** ${reoffer.note}`)).addSeparatorComponents(sep());
-  head.addTextDisplayComponents(T(`### ${d.reason} ${reasonLabel(quote.reasonCode)}\n${REFUND_REASONS[quote.reasonCode]?.explanation ?? ''}`));
+  head.addTextDisplayComponents(T(`### ${d.reason} ${reasonLabel(quote.reasonCode)}\n${refundReasonText(quote)?.text ?? 'Khách sẽ không thấy lời giải thích phí: lý do này mặc định 0% nhưng bảng tính đang thu phí.'}`));
   const next = new ContainerBuilder().setAccentColor(COLORS.stats).addTextDisplayComponents(T(opened
     ? `### ${d.submit} Bước tiếp theo\n${opened.message}${opened.url ? `\n[Mở thẻ hồ sơ trong ticket](${opened.url})` : ''}\nKhách bấm **${isTelegramCustomer(order.customer_id) ? 'Đồng ý nhận tiền' : 'Xác nhận & nhập tài khoản'}**, xem trước rồi xác nhận. Sau đó dùng \`/hoantien qr ma_don:${order.order_code}\` để quét chuyển.`
-    : `### ${d.info} Chưa gửi gì cho khách\nĐồng ý số liệu thì gửi hồ sơ: \`/hoantien mo-ho-so ma_don:${order.order_code} ly_do:${quote.reasonCode} phi_phan_tram:${quote.feePercent}\``));
+    : `### ${d.info} Chưa gửi gì cho khách\nĐồng ý số liệu thì gửi hồ sơ: \`${openCommand(order, quote, input)}\`${quote.reasonCode === 'OTHER' ? '\nLý do khác cần nhập **ghi_chu** để tra lại sau này.' : ''}`));
   return wrap(head, next);
 }
 
-export function ledgerCard({ guildId, order, row, title = 'ĐÃ GHI VÀO SỔ HOÀN TIỀN', caseRow = null }) {
+export function ledgerCard({ guildId, order, row, title = 'ĐÃ GHI VÀO SỔ HOÀN TIỀN', caseRow = null, told = null }) {
   const d = refundDecorations(guildId, ['confirm', 'receipt', 'paid', 'usage', 'fee', 'other', 'total', 'reason', 'clock', 'reference', 'owner', 'shield', 'ledger']);
   const lines = [
     `${d.paid} **Khách đã thanh toán** · ${money(row.paid_amount)}`,
@@ -75,6 +88,7 @@ export function ledgerCard({ guildId, order, row, title = 'ĐÃ GHI VÀO SỔ HO
       T(`${d.receipt} **${order.order_code}** · ${order.product_name} · khách ${who(order)}`))
     .addSeparatorComponents(sep()).addTextDisplayComponents(T(lines))
     .addSeparatorComponents(sep()).addTextDisplayComponents(T(meta));
+  if (told) card.addSeparatorComponents(sep()).addTextDisplayComponents(T(told));
   if (caseRow) card.addTextDisplayComponents(T(`-# ${d.ledger} Hồ sơ khách: ${caseRow.stage} · bảng tính ${caseRow.quote_revision}`));
   return wrap(card);
 }

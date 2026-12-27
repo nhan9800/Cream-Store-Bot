@@ -2,22 +2,8 @@ import { ChannelType, PermissionFlagsBits, ActionRowBuilder, AttachmentBuilder, 
 import { db } from '../database/db.js';
 import { buildLocketProductPanel, buildLocketDetails, LOCKET_PANEL_IMAGE } from './locketProductPanel.js';
 import { getProductByName } from './productCatalogService.js';
+import { startCheckout } from './catalogCheckout.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
-import { getWalletBalance } from './walletService.js';
-import { getGuildConfig } from './guildConfigService.js';
-import { createOrder, payOrderWithWallet, saveOrderLogMessage } from './orderService.js';
-import { createTicket, closeTicket, getOpenTicketByCustomer } from './ticketService.js';
-import { getTicketCategoryId, activeTicketCreations } from '../events/shared.js';
-import { buildTicketWelcomeV2, buildTicketControlComponents } from '../utils/embeds.js';
-import { buildOrderLogContent, buildTicketChannelName } from '../utils/formatters.js';
-import { canOpenMultipleOrderTickets, TICKET_MEMBER_PERMISSIONS } from '../utils/permissions.js';
-import { isCustomerCtv } from './ctvService.js';
-import { attachReferral } from './commissionService.js';
-import { buildCtvPriorityNotice } from './ctvOrderLogService.js';
-import { ensureRateLimit } from './abuseService.js';
-import { config } from '../config.js';
-import { getCenarHub } from './cenarHub.js';
-import { sendOrRefreshPaymentQr } from './paymentService.js';
 import { STORE_ONE_CHANNEL_NAMES } from '../config/storeOneChannelAesthetic.js';
 import { STORE_FORUMS } from '../config/storeForums202611.js';
 import path from 'path';
@@ -357,189 +343,16 @@ export async function handlePremiumProductInteraction(interaction) {
 
   // Handle modals
   if (customId === 'product:locket:modal_buy') {
-    const username = interaction.fields.getTextInputValue('username');
-    
+    const username = interaction.fields.getTextInputValue('username').trim();
+
     const product = getProductByName('WEB', 'Locket Gold — 1 năm');
     if (!product) return interaction.reply({ content: `${createEmojiResolver(interaction.guildId)('status_warn')} Sản phẩm không khả dụng.`, flags: 64, allowedMentions: { parse: [] } });
 
-    const locketPrice = product.base_price ?? product.price ?? 0;
-    await handlePremiumBuyOrder(interaction, product.name, 1, locketPrice, `Username Locket: ${username}`, product);
+    await startCheckout(interaction, { productId: product.id, note: `Username Locket: ${username}` });
     return;
   }
 
   await interaction.reply({ content: 'Tính năng đang được phát triển.', ephemeral: true });
-}
-
-async function handlePremiumBuyOrder(interaction, productName, quantity, totalPrice, note, productObj = null) {
-  const E = createEmojiResolver(interaction.guildId);
-  await interaction.deferReply({ ephemeral: true });
-
-  const guildConfig = getGuildConfig(interaction.guildId);
-  if (!guildConfig) {
-    return interaction.editReply(`${E('status_warn')} Server chưa setup ticket.`);
-  }
-
-  const currentBalance = getWalletBalance(interaction.guildId, interaction.user.id);
-  if (currentBalance < totalPrice) {
-    const missing = totalPrice - currentBalance;
-    return interaction.editReply(`${E('status_cross')} Số dư trong ví không đủ!\nSản phẩm: **${productName}**\nTổng tiền: **${totalPrice.toLocaleString('vi-VN')}đ**\n\nSố dư hiện tại: **${currentBalance.toLocaleString('vi-VN')}đ**\nBạn cần nạp thêm: **${missing.toLocaleString('vi-VN')}đ**.\n> Vui lòng nạp tiền vào ví bằng lệnh \`/wallet\` hoặc bảng Nạp Tiền.`);
-  }
-
-  const normalizedType = 'ORDER';
-  const lockKey = `${interaction.guildId}:${interaction.user.id}:${normalizedType}`;
-  if (activeTicketCreations.has(lockKey)) {
-    return interaction.editReply(`${E('status_warn')} Yêu cầu tạo ticket của bạn đang được xử lý, vui lòng không bấm liên tục.`);
-  }
-  activeTicketCreations.add(lockKey);
-
-  try {
-    const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => interaction.member ?? null);
-    const allowMultipleTickets = canOpenMultipleOrderTickets(member, interaction.guildId);
-    ensureRateLimit({
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      action: 'OPEN_TICKET_ORDER',
-      limit: allowMultipleTickets ? config.ctvTicketOpenBurstLimit : 1,
-      windowSeconds: allowMultipleTickets ? config.ctvTicketOpenBurstWindowSeconds : config.ticketOpenCooldownSeconds,
-      message: allowMultipleTickets
-        ? `Bạn đã mở quá nhiều ticket liên tiếp. Vui lòng chờ ${config.ctvTicketOpenBurstWindowSeconds} giây.`
-        : 'Bạn vừa mở ticket rồi. Vui lòng chờ.',
-    });
-    
-    const existingTicket = allowMultipleTickets
-      ? null
-      : getOpenTicketByCustomer(interaction.guildId, interaction.user.id, normalizedType);
-    if (existingTicket) {
-      const existingChannel = await interaction.guild.channels.fetch(existingTicket.channel_id).catch(() => null);
-      if (existingChannel) {
-        await interaction.editReply(`${E('status_warn')} Bạn đã có đơn hàng đang xử lý tại <#${existingTicket.channel_id}>.`);
-        activeTicketCreations.delete(lockKey);
-        return;
-      }
-      closeTicket(existingTicket.id, interaction.client.user.id);
-    }
-
-    const { PermissionFlagsBits, ChannelType } = await import('discord.js');
-    const overwrites = [
-      { id: interaction.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-      { id: interaction.user.id, allow: TICKET_MEMBER_PERMISSIONS },
-      { id: interaction.client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageChannels] },
-    ];
-    if (guildConfig.support_role_id) overwrites.push({ id: guildConfig.support_role_id, allow: TICKET_MEMBER_PERMISSIONS });
-
-    const categoryId = getTicketCategoryId(guildConfig, normalizedType);
-    const channel = await interaction.guild.channels.create({
-      name: `tmp-${Math.random().toString().slice(2, 8)}`,
-      type: ChannelType.GuildText,
-      parent: categoryId,
-      permissionOverwrites: overwrites,
-    });
-
-    const ticket = createTicket({
-      guildId: interaction.guildId,
-      channelId: channel.id,
-      customerId: interaction.user.id,
-      openedById: interaction.user.id,
-      ticketType: normalizedType,
-    });
-
-    const hub = getCenarHub();
-    if (hub) {
-      hub.upsertUser({
-        discord_id: interaction.user.id,
-        discord_username: interaction.user.username,
-        display_name: interaction.member?.displayName,
-      }).catch(e => console.error('[HUB] Lỗi upsertUser:', e.message));
-    }
-
-    const isCtv = isCustomerCtv(interaction.guildId, interaction.user.id, interaction.member);
-    const prefix = (productObj?.service_type || 'ticket').toLowerCase();
-    
-    if (isCtv) {
-      await channel.setName(`🥝-ctv-${ticket.ticket_code}`).catch(() => null);
-    } else {
-      await channel.setName(buildTicketChannelName(ticket.ticket_code, prefix)).catch(() => null);
-    }
-
-    let order = createOrder({
-      guildId: interaction.guildId,
-      ticketId: ticket.id,
-      ticketChannelId: channel.id,
-      customerId: interaction.user.id,
-      productId: productObj?.id,
-      productName: productName,
-      serviceType: productObj?.service_type,
-      quantity,
-      note,
-      totalAmount: totalPrice,
-      durationMonths: productObj?.duration_months || 0,
-      orderLogChannelId: guildConfig.order_log_channel_id ?? null,
-      createdById: interaction.client.user.id,
-    });
-    attachReferral(order);
-
-    const currentBalance = getWalletBalance(interaction.guildId, interaction.user.id);
-    if (currentBalance >= totalPrice && totalPrice > 0) {
-      order = payOrderWithWallet({
-        orderCode: order.order_code,
-        guildId: interaction.guildId,
-        customerId: interaction.user.id,
-        amount: totalPrice,
-      }).order;
-    }
-
-    try {
-      const orderLogChannel = guildConfig.order_log_channel_id
-        ? await interaction.guild.channels.fetch(guildConfig.order_log_channel_id).catch(() => null)
-        : null;
-      if (orderLogChannel?.isTextBased()) {
-        const logMessage = await orderLogChannel.send({ content: buildOrderLogContent(order, interaction.guildId) });
-        saveOrderLogMessage(order.order_code, logMessage.id);
-      }
-    } catch (logErr) {
-      console.error('[PREMIUM ORDER] Lỗi gửi log đơn:', logErr.message);
-    }
-
-    const { container: welcomeContainer, flags: welcomeFlags } = buildTicketWelcomeV2(
-      ticket.ticket_code,
-      interaction.user.id,
-      normalizedType,
-      order.order_code,
-      productName,
-      interaction.guildId
-    );
-    await channel.send({
-      components: [welcomeContainer, ...buildTicketControlComponents(ticket.id, interaction.user.id)],
-      flags: welcomeFlags,
-    });
-    
-    await channel.send({ content: `${E('cenar_verified')} <@${interaction.user.id}> — Đơn hàng **${order.order_code}** đã được tạo! ${note ? `\n> ${E('cenar_support')} Ghi chú: **${note}**` : ''}` }).catch(() => null);
-
-    if (isCtv) {
-      await channel.send(buildCtvPriorityNotice(
-        interaction.guildId,
-        interaction.user.id,
-        order,
-        [guildConfig.support_role_id, guildConfig.shipper_role_id],
-      )).catch(() => null);
-    }
-
-    if (totalPrice > 0 && order.payment_status !== 'PAID') {
-      await sendOrRefreshPaymentQr({ guild: interaction.guild, orderCode: order.order_code }).catch(err => {
-        console.error('[ORDER] Lỗi tạo QR PayOS:', err);
-        channel.send(`${E('status_warn', '⚠️')} Lỗi tạo mã QR thanh toán: ${err.message}`).catch(() => null);
-      });
-    } else {
-      await channel.send({ content: `${E('status_check', '✅')} **THANH TOÁN THÀNH CÔNG:** Đơn hàng này đã được thanh toán qua Ví Store. Nhân viên sẽ tiến hành xử lý và giao hàng cho bạn.` }).catch(() => null);
-    }
-
-    await interaction.editReply(`${E('status_check', '✅')} Đã tạo đơn hàng thành công tại <#${channel.id}>`);
-  } catch (err) {
-    console.error('[PREMIUM ORDER] Lỗi xử lý:', err);
-    await interaction.editReply(`${E('status_cross')} Đã xảy ra lỗi khi tạo đơn hàng: ${err.message}`);
-  } finally {
-    activeTicketCreations.delete(lockKey);
-  }
 }
 
 export async function autoSetupAndPublishPremiumProducts(guild) {
