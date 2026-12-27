@@ -2,14 +2,17 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Collection, MessageFlags } from 'discord.js';
 import { CORE_UI_EMOJI_ASSETS } from '../src/config/coreEmojiPack2026.js';
 import { DEFAULT_PRODUCT_CATALOG, initDatabase } from '../src/database/db.js';
+import { config } from '../src/config.js';
 import { findCatalogProductForOrder, getActiveProducts } from '../src/services/productCatalogService.js';
 import { classifyProduct } from '../src/utils/serviceDetection.js';
 import { buildTicketWelcomeV2 } from '../src/utils/embeds.js';
 import { rankCatalogProducts } from '../src/services/aiCommerceUnderstandingService.js';
 import {
   PRICE_BOARD_VERSION,
+  PRICE_GROUPS,
   buildPriceForumEntries,
   buildPriceBoardPayloads,
+  buildPricePortalPayload,
   getPriceBoardProducts,
   groupPriceProducts,
 } from '../src/services/autoSetupPriceBoardService.js';
@@ -149,6 +152,51 @@ describe('Cenar price board V3', () => {
     expect(panels.some((panel) => panel.key === 'spotify')).toBe(false);
   });
 
+  it('keeps the number of every price post when Spotify pauses, so no second post is created', () => {
+    const names = products => buildPriceForumEntries(GUILD_ID, {}, products).map(entry => entry.name);
+    const paused = names(getActiveProducts(GUILD_ID));
+    const all = names(getActiveProducts(GUILD_ID, { includePaused: true }));
+    expect(all).toContain('12 · Spotify Premium Individual');
+    expect(paused).toEqual(all.filter(name => !name.includes('Spotify')));
+    expect(all.slice(-5).map(name => name.slice(0, 2))).toEqual(['13', '14', '15', '16', '17']);
+    const numbers = PRICE_GROUPS.map(group => group.post);
+    expect(new Set(numbers).size).toBe(PRICE_GROUPS.length);
+    expect(numbers).not.toContain(18);
+  });
+
+  it('marks the Spotify post as paused and brings the prices back when it reopens', () => {
+    const board = () => buildPriceForumEntries(GUILD_ID, {}, getActiveProducts(GUILD_ID, { includePaused: true }))
+      .find(entry => entry.key === 'spotify').payloads;
+    const [closed] = board();
+    const text = serialize(closed);
+    expect(text).toContain('Tạm ngưng nhận đơn mới');
+    expect(text).toContain('không tự rời nhóm Family');
+    expect(text).not.toMatch(/350\.000|500\.000|product:select/);
+    const buttons = closed.components.at(-1).toJSON().components;
+    expect(buttons.map(button => [button.label, button.disabled])).toEqual([
+      ['6 tháng · Tạm ngưng bán', true], ['12 tháng · Tạm ngưng bán', true]]);
+    expect(buttons.every(button => /^product:paused:\d+$/.test(button.custom_id))).toBe(true);
+    const services = config.pausedCatalogServices;
+    config.pausedCatalogServices = [];
+    try {
+      const open = serialize(board()[0]);
+      expect(open).toContain('product:select');
+      expect(open).toContain('350.000đ');
+    } finally { config.pausedCatalogServices = services; }
+  });
+
+  it('counts only products on sale and shows the Noel sale just while it runs', () => {
+    const panels = groupPriceProducts(getActiveProducts(GUILD_ID, { includePaused: true }));
+    const start = day => serialize(buildPricePortalPayload(GUILD_ID, {}, panels, Date.parse(day)));
+    const during = start('2026-12-27T12:00:00+07:00');
+    const onSale = getPriceBoardProducts(getActiveProducts(GUILD_ID)).filter(p => !/gemini/i.test(p.name)).length;
+    expect(during).toContain(`${panels.length - 2} danh mục · ${onSale} sản phẩm đang mở bán`);
+    expect(during).toContain('Noel cùng Cenar · 01/12/2026 – 01/01/2027');
+    expect(during).not.toMatch(/Cenar Studio|Bàn Làm Việc/);
+    expect(start('2027-01-01T23:59:00+07:00')).toContain('Xem giá Noel');
+    expect(start('2027-01-02T00:00:00+07:00')).not.toMatch(/Noel/);
+  });
+
   it('keeps Spotify out of Discord and website catalogs while paused', () => {
     const products = [
       ...getActiveProducts(GUILD_ID),
@@ -227,9 +275,9 @@ describe('Cenar price board V3', () => {
       .replace(/<a?:[A-Za-z0-9_]+:\d+>/g, '');
     expect(visibleText).not.toMatch(RAW_EMOJI_NAME);
     expect(allJson).toContain('https://cenarstore.xyz');
-    expect(allJson).toContain('Cenar Studio');
+    expect(allJson).not.toContain('Cenar Studio');
     expect(allJson).not.toContain('PUBG Trend Sale');
-    expect(allJson).toContain('<#1515008584549797979>');
+    expect(allJson).not.toContain('<#1515008584549797979>');
 
     for (const payload of payloads.slice(1)) {
       const row = payload.components.at(-1).toJSON();

@@ -11,7 +11,7 @@ import {
   StringSelectMenuBuilder,
   TextDisplayBuilder,
 } from 'discord.js';
-import { getActiveProducts } from './productCatalogService.js';
+import { getActiveProducts, isCatalogProductPaused } from './productCatalogService.js';
 import { getGuildConfig } from './guildConfigService.js';
 import { createEmojiResolver, normalizeButtonEmoji } from '../utils/emojiHelper.js';
 import { formatCurrency } from '../utils/formatters.js';
@@ -27,8 +27,9 @@ import { GEMINI_PRO_ANTIGRAVITY_KEYS, isGeminiSalePaused } from '../config/gemin
 import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { isCapcutProduct } from '../config/capcutCatalog.js';
 import { listForumPosts, upsertForumPost } from './forumPublicationService.js';
+import { noelSale } from './noelOffers.js';
 
-export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.35';
+export const PRICE_BOARD_VERSION = 'CENAR-CATALOG-V3.36';
 const publicationStates = new Map();
 export function getPriceBoardPublicationState(guildId) {
   return publicationStates.get(String(guildId)) || { status: 'not_started' };
@@ -51,96 +52,99 @@ function createPriceBoardEmojiResolver(guildId) {
   emoji.component = (slot) => normalizeButtonEmoji(emoji(slot), { guildId });
   return emoji;
 }
+const NOEL_BOARD_URL = 'https://discord.com/channels/1282637033340403754/1515008584549797979/1581933410065186836';
 const OFFICIAL_SPOTIFY_PRODUCT_KEYS = new Set(SPOTIFY_PRODUCTS.map(p => p.product_key));
 
+// `post` is the number in the forum title. A post is found by its title, so a
+// number never moves when a group is empty. 18 is the owner's own Facebook post.
 export const PRICE_GROUPS = [
   {
-    key: 'nitro', titleSlot: 'brand_nitro', title: 'Discord Nitro', accent: 0x5865F2,
+    key: 'nitro', post: 1, titleSlot: 'brand_nitro', title: 'Discord Nitro', accent: 0x5865F2,
     note: 'Nitro Login 2 tháng 115k, xong trong 20–30 phút; khách cũ gia hạn 100k (bot tự kiểm tra đơn Nitro trước đó). Login 1 tháng; chính chủ 12 tháng; gói 12 tháng gia hạn tự động mỗi 2 tháng. Trial 3 tháng dành cho tài khoản đủ điều kiện.',
     match: (p) => p.service_type === 'GAME' && /nitro/i.test(p.name),
   },
   {
-    key: 'server_boost', titleSlot: 'brand_boost', title: 'Discord Server Boost', accent: 0xEB459E,
+    key: 'server_boost', post: 2, titleSlot: 'brand_boost', title: 'Discord Server Boost', accent: 0xEB459E,
     note: '14 Boosts trong 3 tháng, loại có liền. Giá hiện tại ở từng gói bên dưới; Admin có thể cập nhật theo thị trường. Bảo hành theo điều kiện của gói.',
     match: (p) => p.service_type === 'GAME' && /server boost/i.test(p.name),
   },
   {
-    key: 'decor_nitro', titleSlot: 'icon_sparkle', title: 'Decor Discord · Tài Khoản Có Nitro', accent: 0xC084FC,
+    key: 'decor_nitro', post: 3, titleSlot: 'icon_sparkle', title: 'Decor Discord · Tài Khoản Có Nitro', accent: 0xC084FC,
     note: 'Trang trí hồ sơ trực tiếp trên tài khoản đã có Nitro.',
     match: (p) => p.service_type === 'decor' && /acc có nitro/i.test(p.name),
   },
   {
-    key: 'decor_no_nitro', titleSlot: 'brand_nitro', title: 'Decor Discord · Tài Khoản Chưa Có Nitro', accent: 0xA78BFA,
+    key: 'decor_no_nitro', post: 4, titleSlot: 'brand_nitro', title: 'Decor Discord · Tài Khoản Chưa Có Nitro', accent: 0xA78BFA,
     note: 'Gói đã bao gồm phương án phù hợp cho tài khoản chưa có Nitro.',
     match: (p) => p.service_type === 'decor' && /acc không nitro/i.test(p.name),
   },
   {
-    key: 'decor_gift', titleSlot: 'icon_gift', title: 'Decor Discord · Gift & Combo', accent: 0xF472B6,
+    key: 'decor_gift', post: 5, titleSlot: 'icon_gift', title: 'Decor Discord · Gift & Combo', accent: 0xF472B6,
     note: 'Nhận dưới dạng Gift hoặc Combo, không cần cung cấp mật khẩu.',
     match: (p) => p.service_type === 'decor' && /gift/i.test(p.name),
   },
   {
-    key: 'chatgpt', titleSlot: 'brand_chatgpt', title: 'ChatGPT Plus & Pro', accent: 0x10A37F,
+    key: 'chatgpt', post: 6, titleSlot: 'brand_chatgpt', title: 'ChatGPT Plus & Pro', accent: 0x10A37F,
     note: 'Bốn gói 1 tháng trên tài khoản chính chủ. Xem phạm vi bảo hành của từng gói.',
     match: (p) => p.service_type === 'AI' && /chat\s*gpt/i.test(p.name),
   },
   {
-    key: 'gemini', titleSlot: 'brand_gemini', title: 'Gemini & Google One', accent: 0x4285F4,
+    key: 'gemini', post: 7, titleSlot: 'brand_gemini', title: 'Gemini & Google One', accent: 0x4285F4,
     note: 'Cả hai gói 3 và 6 tháng đều đăng ký trực tiếp trên tài khoản Google chính chủ của bạn. Không cần tham gia nhóm Google Family.',
     match: (p) => p.service_type === 'AI' && /gemini/i.test(p.name),
   },
   {
-    key: 'claude', titleSlot: 'brand_claude', title: 'Claude Pro', accent: 0xD97757,
+    key: 'claude', post: 8, titleSlot: 'brand_claude', title: 'Claude Pro', accent: 0xD97757,
     note: 'CDK iOS 1 tháng · đọc điều kiện tài khoản, rủi ro Apple và chính sách hoàn tiền trước khi mua; không bảo đảm kích hoạt 100%.',
     match: (p) => p.service_type === 'AI' && /claude/i.test(p.name),
   },
   {
-    key: 'adobe', titleSlot: 'brand_adobe', title: 'Adobe Creative Cloud', accent: 0xFF0000,
+    key: 'adobe', post: 9, titleSlot: 'brand_adobe', title: 'Adobe Creative Cloud', accent: 0xFF0000,
     note: 'Tất cả gói đều được cấp sẵn tài khoản và bảo hành full theo thời hạn. Hai gói 4.000 AI Credits được reset credits mỗi tháng.',
     match: (p) => p.service_type === 'AI' && /adobe/i.test(p.name),
   },
   {
-    key: 'creative_tools', titleSlot: 'brand_capcut', title: 'CapCut Pro & Office 365', accent: 0x22D3EE,
+    key: 'creative_tools', post: 10, titleSlot: 'brand_capcut', title: 'CapCut Pro & Office 365', accent: 0x22D3EE,
     note: 'Công cụ dựng video, làm việc và lưu trữ đám mây.',
     match: (p) => p.service_type === 'AI' && /(capcut|office)/i.test(p.name),
   },
   {
-    key: 'youtube_stable', titleSlot: 'brand_youtube', title: 'YouTube Premium · Tiết kiệm & Ưu tiên', accent: 0xFF0033,
+    key: 'youtube_stable', post: 11, titleSlot: 'brand_youtube', title: 'YouTube Premium · Tiết kiệm & Ưu tiên', accent: 0xFF0033,
     note: 'Chọn mức hỗ trợ phù hợp với tài khoản rồi chọn thời hạn bạn muốn dùng.',
     match: (p) => Boolean(youtubeTier(p.product_key)),
   },
   {
-    key: 'spotify', titleSlot: 'brand_spotify', title: 'Spotify Premium Individual', accent: 0x1DB954,
+    key: 'spotify', post: 12, titleSlot: 'brand_spotify', title: 'Spotify Premium Individual', accent: 0x1DB954,
     note: SPOTIFY_NOTE,
     match: (p) => String(p.product_key || '').startsWith('spotify-premium-') || p.service_type === 'spotify',
   },
   {
-    key: 'netflix', titleSlot: 'brand_netflix', title: 'Netflix Premium · 4K Private', accent: 0xE50914,
+    key: 'netflix', post: 13, titleSlot: 'brand_netflix', title: 'Netflix Premium · 4K Private', accent: 0xE50914,
     note: 'Gói cao cấp nhất · 4K UHD · 1 profile riêng tư · 65.000đ/tháng · Có hàng liền. Hỗ trợ gia hạn tiếp.',
     match: (p) => p.service_type === 'netflix' || /netflix/i.test(p.name),
   },
   {
-    key: 'streaming', titleSlot: 'icon_sparkle', title: 'Dịch Vụ Giải Trí Khác', accent: 0x8B5CF6,
+    key: 'streaming', post: 19, titleSlot: 'icon_sparkle', title: 'Dịch Vụ Giải Trí Khác', accent: 0x8B5CF6,
     note: 'Các dịch vụ giải trí còn lại; vui lòng đọc kỹ chu kỳ và chính sách từng sản phẩm.',
     match: (p) => ['STREAMING', 'youtube'].includes(p.service_type),
   },
   {
-    key: 'gearup', titleSlot: 'brand_gearup', title: 'GearUP Booster', accent: 0x00E6FF,
+    key: 'gearup', post: 14, titleSlot: 'brand_gearup', title: 'GearUP Booster', accent: 0x00E6FF,
     note: 'Tối ưu kết nối và giảm ping game theo chu kỳ 3–12 tháng.',
     match: (p) => p.service_type === 'gearup',
   },
   {
-    key: 'locket', titleSlot: 'brand_locket', title: 'Locket Gold', accent: 0xFACC15,
+    key: 'locket', post: 15, titleSlot: 'brand_locket', title: 'Locket Gold', accent: 0xFACC15,
     note: 'Gói Premium dài hạn dành riêng cho Locket.',
     match: (p) => p.service_type === 'premium' || /locket/i.test(p.name),
   },
   {
-    key: 'services', titleSlot: 'icon_settings', title: 'Bot, Website & Setup Discord', accent: 0x6366F1,
+    key: 'services', post: 16, titleSlot: 'icon_settings', title: 'Bot, Website & Setup Discord', accent: 0x6366F1,
     note: 'Giải pháp trọn gói cho store từ 500.000đ–1.000.000đ: setup Discord, bot booking/bảng giá/store, website đồng bộ và tặng hosting bot 3 tháng đầu.',
     match: (p) => ['SERVICE', 'service'].includes(p.service_type),
   },
   {
-    key: 'exitlag', titleSlot: 'cenar_ui26_rocket', title: 'ExitLag', accent: 0xEC3347,
+    key: 'exitlag', post: 17, titleSlot: 'cenar_ui26_rocket', title: 'ExitLag', accent: 0xEC3347,
     note: 'Bảo hành trọn thời hạn của từng gói.',
     match: (p) => p.service_type === 'exitlag' && Object.hasOwn(exitLagPlans, p.product_key),
   },
@@ -269,7 +273,12 @@ export function getPriceBoardProducts(products) {
   return products.filter((product) => publishedIds.has(String(product.id)));
 }
 
-export function buildPricePortalPayload(guildId, guildConfig, panels = []) {
+const isPaused = product => isGeminiSalePaused(product) || isCatalogProductPaused(product);
+
+export function buildPricePortalPayload(guildId, guildConfig, panels = [], now = Date.now()) {
+  const sale = guildId === PRIMARY_GUILD_ID ? noelSale(now) : null;
+  const onSale = panels.map(panel => panel.items.filter(item => !isPaused(item)).length).filter(Boolean);
+  const total = onSale.reduce((sum, count) => sum + count, 0);
   const E = createPriceBoardEmojiResolver(guildId);
   const international = isInternationalGuild(guildId);
   const container = new ContainerBuilder().setAccentColor(config.accentColorPrimary);
@@ -277,8 +286,8 @@ export function buildPricePortalPayload(guildId, guildConfig, panels = []) {
     new TextDisplayBuilder().setContent([
       international ? `# ${E('icon_store')} CENAR GLOBAL • LIVE PRICING` : `# ${E('icon_store')} BẢNG GIÁ CENAR STORE`,
       international ? `> ${E('status_check')} **Live catalog synchronized across Discord and the website.**` : `> ${E('status_check')} **Đồng bộ trực tiếp từ hệ thống sản phẩm đang hoạt động.**`,
-      ...(guildId === PRIMARY_GUILD_ID ? [
-        `> ${E('icon_gift')} **Cenar Studio đang diễn ra tại <#1515008584549797979> · Bàn Làm Việc Có Gu · giá ưu đãi và điều kiện được xác nhận tại ticket.**`,
+      ...(sale ? [
+        `> ${E('icon_gift')} **${sale.title} · ${sale.datesLabel}** · [Xem giá Noel](${NOEL_BOARD_URL})`,
       ] : []),
     ].join('\n'))
   );
@@ -299,8 +308,8 @@ export function buildPricePortalPayload(guildId, guildConfig, panels = []) {
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
       subtext(international
-        ? `${E('icon_price')} ${panels.length} categories · ${panels.reduce((sum, panel) => sum + panel.items.length, 0)} active products · ${PRICE_BOARD_VERSION}`
-        : `${E('icon_price')} ${panels.length} danh mục · ${panels.reduce((sum, panel) => sum + panel.items.length, 0)} sản phẩm đang mở bán · ${PRICE_BOARD_VERSION}`)
+        ? `${E('icon_price')} ${onSale.length} categories · ${total} active products · ${PRICE_BOARD_VERSION}`
+        : `${E('icon_price')} ${onSale.length} danh mục · ${total} sản phẩm đang mở bán · ${PRICE_BOARD_VERSION}`)
     )
   );
 
@@ -448,15 +457,28 @@ function buildNitroDecorPanel(E, group, items) {
   };
 }
 
-function buildPausedGeminiPanel(E, products, international) {
-  const title = '## ' + E('brand_gemini') + ' Gemini Pro · 5 TB Google One';
-  const status = international
-    ? '**New orders paused**\nWe will announce new prices when sales resume.'
-    : '**Tạm ngưng nhận đơn mới**\nShop đang kiểm tra lại nguồn cung. Cenar sẽ thông báo giá mới khi mở bán trở lại.';
-  const support = international
-    ? '**Already purchased?** Please send your order number in a private ticket for warranty support.'
-    : '**Đã mua trước đó?** Shop vẫn tiếp nhận bảo hành. Bạn gửi mã đơn trong ticket riêng để được hỗ trợ.';
-  const panel = new ContainerBuilder().setAccentColor(0x4285F4)
+const PAUSED_BOARDS = {
+  gemini: {
+    title: 'Gemini Pro · 5 TB Google One',
+    vi: ['**Tạm ngưng nhận đơn mới**\nShop đang kiểm tra lại nguồn cung. Cenar sẽ thông báo giá mới khi mở bán trở lại.',
+      '**Đã mua trước đó?** Shop vẫn tiếp nhận bảo hành. Bạn gửi mã đơn trong ticket riêng để được hỗ trợ.'],
+    en: ['**New orders paused**\nWe will announce new prices when sales resume.',
+      '**Already purchased?** Please send your order number in a private ticket for warranty support.'],
+  },
+  spotify: {
+    title: 'Spotify Premium Individual',
+    vi: ['**Tạm ngưng nhận đơn mới**\nShop đang rà soát nguồn hàng và độ ổn định của dịch vụ. Cenar sẽ thông báo trước khi mở bán trở lại.',
+      '**Đang dùng gói đã mua tại shop?** Đơn cũ vẫn được theo dõi và bảo hành. Bạn giữ nguyên tài khoản, không tự rời nhóm Family. Nếu gói gặp lỗi, gửi mã đơn trong ticket riêng để được hỗ trợ.'],
+    en: ['**New orders paused**\nWe will announce it before sales resume.',
+      '**Already purchased?** Keep your account as it is and send your order number in a private ticket for warranty support.'],
+  },
+};
+
+function buildPausedPanel(E, group, products, international) {
+  const board = PAUSED_BOARDS[group.key];
+  const [status, support] = international ? board.en : board.vi;
+  const title = '## ' + E(group.titleSlot) + ' ' + board.title;
+  const panel = new ContainerBuilder().setAccentColor(group.accent)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(title + '\n' + E('cenar_ui27_pause') + ' ' + status))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(E('cenar_ui27_shield') + ' ' + support));
@@ -465,7 +487,7 @@ function buildPausedGeminiPanel(E, products, international) {
     const label = international ? ' months · Paused' : ' tháng · Tạm ngưng bán';
     const button = new ButtonBuilder().setCustomId('product:paused:' + item.id)
       .setStyle(ButtonStyle.Secondary).setLabel(item.duration_months + label).setDisabled(true);
-    buttons.addComponents(setButtonEmoji(button, E, Number(item.duration_months) === 3 ? 'cenar_ui27_lock' : 'cenar_ui27_stop'));
+    buttons.addComponents(setButtonEmoji(button, E, buttons.components.length ? 'cenar_ui27_stop' : 'cenar_ui27_lock'));
   }
   return { flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] }, components: [panel, buttons] };
 }
@@ -473,8 +495,8 @@ function buildPausedGeminiPanel(E, products, international) {
 export function buildPriceGroupPayload(guildId, group, products) {
   const E = createPriceBoardEmojiResolver(guildId);
   const international = isInternationalGuild(guildId);
-  if (group.key === 'gemini' && products.length && products.every(isGeminiSalePaused)) {
-    return buildPausedGeminiPanel(E, products, international);
+  if (PAUSED_BOARDS[group.key] && products.length && products.every(isPaused)) {
+    return buildPausedPanel(E, group, products, international);
   }
   if (international) group = translateCatalogGroup(group);
   if (guildId === STORE_FORUMS.guildId && group.key === 'decor_nitro'
@@ -689,7 +711,8 @@ export async function publishPriceBoard(guild, { force = false, keepMessageIds =
 
   if (channel.type === ChannelType.GuildForum) {
     const posts = await listForumPosts(channel);
-    const products = getPriceBoardProducts(getActiveProducts(guild.id));
+    // A paused group keeps its post, so the post must say it is paused.
+    const products = getPriceBoardProducts(getActiveProducts(guild.id, { includePaused: true }));
     const entries = buildPriceForumEntries(guild.id, guildConfig, products);
     const sentMessageIds = [];
     for (const entry of entries) {
@@ -741,7 +764,7 @@ export async function publishPriceBoard(guild, { force = false, keepMessageIds =
 // Keep the approved migration notice for existing Family customers in forum
 // previews. Amounts and menu IDs are always read from the active catalog.
 function buildForumPages(guildId, group, items) {
-  if (guildId !== STORE_FORUMS.guildId || group.key !== 'spotify'
+  if (guildId !== STORE_FORUMS.guildId || group.key !== 'spotify' || items.every(isPaused)
     || items.length > 2 || !items.every(item => SPOTIFY_PRODUCTS.some(p =>
       p.product_key === item.product_key && p.name === item.name
       && p.duration_months === Number(item.duration_months) && p.activation_method === item.activation_method
@@ -780,8 +803,8 @@ export function buildPriceForumEntries(guildId, guildConfig, products = getActiv
   const groups = groupPriceProducts(getPriceBoardProducts(products));
   return [
     { key: 'portal', name: '00 · Bắt đầu mua hàng', tagName: 'Bắt đầu', payloads: [buildPricePortalPayload(guildId, guildConfig, groups)] },
-    ...groups.map(({ group, items }, index) => ({
-      key: group.key, name: `${String(index + 1).padStart(2, '0')} · ${group.title}`,
+    ...groups.map(({ group, items }) => ({
+      key: group.key, name: `${String(group.post).padStart(2, '0')} · ${group.title}`,
       tagName: /nitro|boost|decor/.test(group.key) ? 'Discord'
         : /chatgpt|gemini|claude|adobe|creative/.test(group.key) ? 'AI & công việc'
           : /youtube|spotify|netflix|streaming/.test(group.key) ? 'Giải trí' : 'Dịch vụ',

@@ -36,14 +36,14 @@ export function isCatalogProductPaused(productOrService) {
   });
 }
 
-export function getActiveProducts(guildId) {
+export function getActiveProducts(guildId, { includePaused = false } = {}) {
   let products = readWebCatalog(db);
   if (!products || products.length === 0) {
     products = db.prepare(
       'SELECT * FROM product_catalog WHERE guild_id = ? AND is_active = 1 ORDER BY sort_order ASC, id ASC'
     ).all(guildId);
   }
-  return products.filter((product) => !isCatalogProductPaused(product));
+  return includePaused ? products : products.filter((product) => !isCatalogProductPaused(product));
 }
 
 export function getAllProducts(guildId) {
