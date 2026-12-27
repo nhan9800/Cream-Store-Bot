@@ -7,9 +7,10 @@ vi.hoisted(()=>Object.assign(process.env,{
 }));
 import {db,initDatabase,seedProductCatalog} from '../src/database/db.js';
 import {STORE_FORUMS} from '../src/config/storeForums202611.js';
-import {entries,priceFingerprint} from '../src/services/priceSync.js';
+import {entries,priceFingerprint,sentFingerprint} from '../src/services/priceSync.js';
 import {previewRetail,confirmRetail,processRetailJob,retailHistory,retailOwner} from '../src/services/retailSync.js';
 import {readWebCatalog} from '../src/services/webCatalog.js';
+import {normalizeMessagePresentation} from '../src/utils/discordEmojiBoundary.js';
 import {requiresSystemAdmin} from '../src/utils/adminPermissions.js';
 
 beforeAll(()=>initDatabase());
@@ -20,13 +21,15 @@ afterAll(()=>{
 });
 const raw = rows=>JSON.parse(JSON.stringify(rows)).map(row=>row.type===1 ? new ActionRow(row):row);
 const actor='111111111111111111';
+// What Discord stores after the live client rewrites spacing and emoji.
+const sent = payload=>raw(normalizeMessagePresentation(payload,STORE_FORUMS.guildId).components);
 function fixture() {
   const draft=entries().find(e=>e.key==='spotify');
   const rows=raw(draft.payloads[0].components);
   const id=Number(rows.at(-1).components[0].options[0].value);
   const read=()=>readWebCatalog(db).find(p=>p.id===id);
   const msg={id:STORE_FORUMS.pricePosts.spotify,author:{id:'bot'},flags:{has:()=>true},components:rows,
-    edit:vi.fn(async payload=>{msg.components=raw(payload.components)})};
+    edit:vi.fn(async payload=>{msg.components=sent(payload)})};
   const thread={id:msg.id,name:draft.name,ownerId:'bot',parentId:STORE_FORUMS.priceForumId,guildId:STORE_FORUMS.guildId,
     archived:true, setArchived:vi.fn(async v=>{thread.archived=v}),
     messages:{fetch:async()=>msg},fetch:async()=>thread};
@@ -56,7 +59,7 @@ it('publishes only an exact owner-approved regular board, preserves other prices
   expect(thread.archived).toBe(true);
   expect(msg.edit).toHaveBeenCalledTimes(1);
   expect(msg.edit.mock.calls[0][0].allowedMentions).toEqual({parse:[],users:[],roles:[],repliedUser:false});
-  expect(priceFingerprint(msg.components)).toBe(priceFingerprint(p.components));
+  expect(priceFingerprint(msg.components)).toBe(sentFingerprint(p.components));
   expect(retailHistory()[0]).toMatchObject({state:'verified',price:360000});
 });
 it('stops on external edits at confirmation and during queued delivery',async()=>{
@@ -73,7 +76,7 @@ it('stops on external edits at confirmation and during queued delivery',async()=
 it('reconciles a lost acknowledgement without posting or repeating an edit',async()=>{
   const {owner,guild,preview,msg,thread}=fixture();
   await confirmRetail(owner,(await preview()).token);
-  msg.edit.mockImplementationOnce(async data=>{msg.components=raw(data.components);throw Error('timeout')});
+  msg.edit.mockImplementationOnce(async data=>{msg.components=sent(data);throw Error('timeout')});
   expect(await processRetailJob(guild)).toBe('queued');
   expect(thread.archived).toBe(true);
   expect(await processRetailJob(guild,Date.now()+35000)).toBe('verified');

@@ -7,6 +7,7 @@ import { buildPriceForumEntries } from './autoSetupPriceBoardService.js';
 import { listForumPosts, resolveForumPost } from './forumPublicationService.js';
 import { getGuildConfig } from './guildConfigService.js';
 import { readWebCatalog } from './webCatalog.js';
+import { normalizeMessagePresentation } from '../utils/discordEmojiBoundary.js';
 
 const { guildId, priceForumId } = STORE_FORUMS;
 const quiet = { parse: [], repliedUser: false };
@@ -46,6 +47,11 @@ function canonical(value) {
 
 export const priceFingerprint = data => createHash('sha256')
   .update(JSON.stringify(canonical(data))).digest('hex');
+
+// Every edit passes the outgoing boundary, which adds separators and swaps in
+// live emoji. Compare with what Discord will store, not with the draft.
+export const sentFingerprint = components => priceFingerprint(sentComponents(components));
+const sentComponents = components => normalizeMessagePresentation({ components }, guildId).components;
 
 // Compare money separately from layout. Keep the full fingerprints as the
 // optimistic concurrency guard, including the exact artwork approved by the owner.
@@ -115,9 +121,9 @@ export async function inspectPricePosts(posts, drafts, botId) {
     if (!message) { skip('Không đọc được bài mở đầu'); continue; }
     if (!owned(thread, message, botId, threadName)) { skip('Cần kiểm tra tác giả, bố cục hoặc menu chọn sản phẩm'); continue; }
     const before = priceFingerprint(message.components);
-    const after = priceFingerprint(payloads[0].components);
+    const after = sentFingerprint(payloads[0].components);
     if (before === after) continue;
-    const kind = priceChangeKind(message.components, payloads[0].components);
+    const kind = priceChangeKind(message.components, sentComponents(payloads[0].components));
     if (kind === 'presentation') { presentation++; continue; }
     pending.push({ key, name, threadName, thread, before, after, kind, payload: payloads[0] });
   }
@@ -190,7 +196,7 @@ export async function applyApprovedPrice(change, botId, getEntries = entries) {
   if (current?.name !== change.name || current.payloads.length !== 1
     || !resolveForumPost([thread], current, botId, priceForumId).thread
     || !owned(thread, message, botId, change.threadName)
-    || priceFingerprint(current.payloads[0].components) !== change.after
+    || sentFingerprint(current.payloads[0].components) !== change.after
     || priceFingerprint(message.components) !== change.before) throw Error('Preview expired');
   const archived = thread.archived;
   if (archived) await thread.setArchived(false);
