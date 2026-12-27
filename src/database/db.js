@@ -2181,7 +2181,7 @@ export const DEFAULT_PRODUCT_CATALOG = [
     { product_key: 'discord-bot-rescue-ui', name: 'Fix Bot Lỗi & Nâng Cấp Giao Diện', description: 'Kiểm tra nguyên nhân bot lỗi, sửa luồng hoạt động và làm mới giao diện thân thiện bằng Components V2 cùng emoji custom. Giá 500.000đ là mức khởi điểm; báo giá cuối dựa trên tình trạng mã nguồn.', price: 500000, duration_months: 1, service_type: 'SERVICE', emoji: 'warranty_shield', original_price: 0, is_featured: 1, virtual_purchase_count: 0 },
     
     // Locket Gold
-    { name: 'Locket Gold — 1 năm', description: 'Nâng cấp trải nghiệm Locket với nhiều tính năng cá nhân hóa, kết nối bạn bè và chia sẻ khoảnh khắc tiện lợi hơn.', price: 80000, duration_months: 12, service_type: 'premium', emoji: 'locket_gold', original_price: 0, base_price: 80000, activation_method: 'USERNAME', username_required: 1, login_required: 0 },
+    { name: 'Locket Gold — 1 năm', description: 'Nâng cấp trải nghiệm Locket với nhiều tính năng cá nhân hóa, kết nối bạn bè và chia sẻ khoảnh khắc tiện lợi hơn.', price: 80000, duration_months: 12, service_type: 'premium', emoji: 'locket_gold', original_price: 0, base_price: 80000, warranty_policy: 'Bảo hành 12 tháng', activation_method: 'USERNAME', username_required: 1, login_required: 0 },
 
     // ExitLag · same duration, different fulfilment. Keep distinct names and IDs.
     { product_key: 'exitlag-1-month', name: 'ExitLag (1 tháng · Có liền)', description: 'Có liền. Chỉ gửi địa chỉ Gmail chưa từng đăng ký ExitLag cho shop trong ticket riêng. Không gửi mật khẩu hay mã OTP.', price: 160000, duration_months: 1, warranty_policy: 'Bảo hành trọn 1 tháng', service_type: 'exitlag', activation_method: 'OWN_ACCOUNT', emoji: 'icon_fire', original_price: 0 },

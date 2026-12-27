@@ -83,6 +83,7 @@ import {
   buildWarrantySelectV2,
 } from '../utils/embeds.js';
 import { buildTicketWelcomeV2, buildPaymentMethodSelector } from '../utils/embeds.js';
+import { CHECKOUT_PREFIX, handleCheckoutButton } from '../services/catalogCheckout.js';
 import { buildTicketChannelName, parseMoneyInput, buildOrderLogContent } from '../utils/formatters.js';
 import { TICKET_MEMBER_PERMISSIONS, isStaffMember, isManager, assertStaffCapability } from '../utils/permissions.js';
 import { ensureRateLimit } from '../services/abuseService.js';
@@ -650,6 +651,11 @@ export function registerInteractionHandler(client, commandSource) {
 
       if (interaction.isButton() && interaction.customId.startsWith('product:claude:terms:')) {
         await handleClaudeTermsButton(interaction, interaction.customId.split(':')[3]);
+        return;
+      }
+
+      if (interaction.isButton() && interaction.customId.startsWith(CHECKOUT_PREFIX)) {
+        await handleCheckoutButton(interaction);
         return;
       }
 
