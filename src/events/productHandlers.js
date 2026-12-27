@@ -115,7 +115,7 @@ export async function handleProductSelect(interaction) {
     .setCustomId(`product:purchase:modal:${product.id}${capcut ? `:${quotedPrice}` : ''}`)
     .setTitle(tier
       ? `YouTube · ${tier.label} · ${product.duration_months} tháng`
-      : `Mua: ${product.name}`.slice(0, 45));
+      : purchaseTitle(product.name));
 
   modal.addComponents(
     new ActionRowBuilder().addComponents(
@@ -131,7 +131,11 @@ export async function handleProductSelect(interaction) {
   await interaction.showModal(modal).catch(console.error);
 }
 
-// Helper to parse price input (e.g. 180k -> 180000, 180000 -> 180000)
+/** Discord allows 45 characters: cut at a word, never inside one. */
+export function purchaseTitle(name) {
+  const title = `Mua: ${name}`;
+  return title.length <= 45 ? title : `${title.slice(0, 45).replace(/[\s·(—-]*\s\S*$/u, '').replace(/\s*\([^)]*$/u, '')}…`;
+}
 
 export async function handleClaudeTermsButton(interaction, productId) {
   const product = getProductById(Number(productId));
@@ -142,7 +146,7 @@ export async function handleClaudeTermsButton(interaction, productId) {
   acceptClaudeProTerms({ guildId: interaction.guildId, customerId: interaction.user.id, productKey: CLAUDE_PRO_PRODUCT_KEY });
   const modal = new ModalBuilder()
     .setCustomId(`product:purchase:modal:` + product.id + `:claude-terms`)
-    .setTitle((`Mua: ` + product.name).slice(0, 45));
+    .setTitle(purchaseTitle(product.name));
   modal.addComponents(
     new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('quantity').setLabel('Số lượng').setValue('1').setStyle(TextInputStyle.Short).setRequired(true)),
   );

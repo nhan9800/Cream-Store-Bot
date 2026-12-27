@@ -216,4 +216,14 @@ describe('review before payment', () => {
     expect(mocks.createOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ note }));
     expect(user.channelFixture.send.mock.calls.map(([message]) => message.content).join('\n')).toContain(`\`${note}\``);
   });
+
+  it('names the warranty once and cuts long form titles between words', async () => {
+    mocks.product = { ...mocks.product, product_key: 'other', name: 'Adobe Creative Cloud 1 Tháng (Không AI Credits · Cấp Acc · Full BH)', warranty_policy: 'Bảo hành 12 tháng' };
+    const user = interaction();
+    await handleProductSelect(user);
+    expect(user.showModal.mock.calls[0][0].toJSON().title).toBe('Mua: Adobe Creative Cloud 1 Tháng…');
+    const review = interaction();
+    await startCheckout(review, { productId: 1 });
+    expect(last(review.editReply)).toContain('**Bảo hành:** 12 tháng');
+  });
 });

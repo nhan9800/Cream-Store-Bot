@@ -53,9 +53,9 @@ function homeCard(i, { icon, button, row }) {
     subtitle: start,
     sections: [
       { title: `${icon('book', 'icon_doc')} Mua lần đầu`, content: [
-        `${icon('num1', 'icon_search')} **Chọn gói** · Xem giá, thời hạn và điều kiện bảo hành.`,
-        `${icon('num2', 'order_product')} **Mở ticket** · Ghi tên gói, số tháng và cách bạn muốn thanh toán.`,
-        `${icon('num3', 'payment_money')} **Kiểm tra đơn** · Đối chiếu mã và số tiền trên QR trước khi chuyển.`,
+        `${icon('num1', 'icon_search')} **Chọn gói** · Mở bài sản phẩm trong bảng giá và chọn đúng tên gói ở menu.`,
+        `${icon('num2', 'order_product')} **Kiểm tra đơn** · Xem thời hạn, bảo hành và tổng tiền. Bước này chưa tạo đơn, chưa trừ tiền.`,
+        `${icon('num3', 'payment_money')} **Thanh toán** · Trả bằng ví hoặc QR, shop giao hàng trong ticket riêng của bạn.`,
       ].join('\n') },
       links.length && { title: `${icon('folder', 'icon_clipboard')} Ticket của bạn`, content: links.join('\n') },
       { title: `${icon('shield', 'verify_shield')} Giao dịch an toàn`,
