@@ -127,7 +127,7 @@ export function buildCheckoutReview({ guildId, product, quantity, unitPrice, bal
     line(),
     text(`${E('order_product')} **Sản phẩm:** ${product.name}`,
       `${E('icon_duration')} **Thời hạn:** ${aiProductDuration(product)}`,
-      `${E('panel_warranty')} **Bảo hành:** ${catalogWarrantyText(product) ?? 'chưa ghi trên bảng giá, bạn hỏi shop trước khi mua'}`,
+      `${E('panel_warranty')} **Bảo hành:** ${coverageText({ warranty_text: catalogWarrantyText(product) }) ?? 'chưa ghi trên bảng giá, bạn hỏi shop trước khi mua'}`,
       note && `${E('icon_doc')} **Thông tin gửi shop:** ${verbatim(note)}`),
     line(),
     text(`${E('payment_money')} **Đơn giá:** ${money(unitPrice)} × ${quantity}`, `### Tổng thanh toán: ${money(total)}`,
