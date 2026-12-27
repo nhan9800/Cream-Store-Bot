@@ -19,6 +19,12 @@ export function getCustomerPurchaseSummary(guildId, customerId) {
   return { paidOrders: number(row?.paidOrders), spent: number(row?.spent), completed: number(row?.completed) };
 }
 
+/** The pay-later offer needs money the shop really received: an unpaid, cancelled or refunded order proves nothing. */
+export function qualifiesForPayLater(guildId, customerId) {
+  const { completed, spent } = getCustomerPurchaseSummary(guildId, customerId);
+  return completed >= 5 && spent >= 1_000_000;
+}
+
 /**
  * Tổng hợp các dịch vụ tự động đã dùng ngoài bảng orders.
  * - OTP được tính là hoạt động sau khi nhà cung cấp cấp số thành công.

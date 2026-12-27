@@ -143,9 +143,9 @@ export function getDashboardSnapshotRaw() {
   const topCustomers = db.prepare(`
     SELECT customer_id,
            COUNT(*) AS total_orders,
-           COALESCE(SUM(CASE WHEN status != 'CANCELLED' THEN amount_paid ELSE 0 END), 0) AS total_spent
+           COALESCE(SUM(amount_paid), 0) AS total_spent
     FROM orders
-    WHERE payment_status = 'PAID' AND status != 'CANCELLED'
+    WHERE payment_status = 'PAID' AND status NOT IN ('CANCELLED', 'REFUNDED')
     GROUP BY customer_id
     ORDER BY total_spent DESC, total_orders DESC
     LIMIT 10

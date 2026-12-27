@@ -35,6 +35,7 @@ import { sendOrderCancelledFlow, updateOrderLogMessage } from '../services/notif
 import { verifyPayOSInvoiceCancellation } from '../services/paymentService.js';
 import { canCancelUnpaidOrder, ORDER_CANCEL_BLOCKED } from '../services/orderStateMachine.js';
 import { ensureRateLimit } from '../services/abuseService.js';
+import { qualifiesForPayLater } from '../services/customerActivityService.js';
 import { sendTicketAiWelcome } from '../services/aiSupportAutomationService.js';
 import { getCenarHub } from '../services/cenarHub.js';
 import { buildTicketChannelName } from '../utils/formatters.js';
@@ -409,7 +410,7 @@ export async function handleTicketCreate(interaction, ticketType = 'ORDER', gmai
 
       if (normalizedType === 'ORDER' && !intake?.attachment) {
         const profile = db.prepare('SELECT * FROM customer_profiles WHERE guild_id = ? AND customer_id = ?').get(interaction.guildId, interaction.user.id);
-        if (profile && profile.total_completed_orders >= 5 && profile.total_spent >= 1000000) {
+        if (profile && qualifiesForPayLater(interaction.guildId, interaction.user.id)) {
           if (!profile.credit_limit || profile.credit_limit === 0) {
             db.prepare('UPDATE customer_profiles SET credit_limit = 500000 WHERE guild_id = ? AND customer_id = ?').run(interaction.guildId, interaction.user.id);
             profile.credit_limit = 500000;

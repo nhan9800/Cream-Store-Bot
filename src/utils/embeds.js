@@ -1893,8 +1893,8 @@ export function buildCustomerProfileV2(user, profile, orders, points, guildId = 
       `### ${E('icon_clipboard', '📋')} Thông Tin Mua Hàng`,
       `* ${E('icon_calendar', '📅')} ${fmt.b('Thành viên từ:')} ${profile?.first_seen_at ? T.rel(profile.first_seen_at) : fmt.i('Chưa rõ')}`,
       `* ${E('order_product', '📦')} ${fmt.b('Tổng số đơn:')} ${profile?.total_orders ?? 0} (Đã hoàn thành: **${profile?.total_completed_orders ?? 0}** | Đang xử lý: **${profile?.total_open_orders ?? 0}** )`,
-      `* ${E('payment_money', '💵')} ${fmt.b('Tổng chi tiêu:')} ${fmt.b(formatCurrency(profile?.total_spent ?? 0))}`,
-      `* ${E('payment_success', '💳')} ${fmt.b('Thực nhận:')} ${formatCurrency(profile?.total_paid_amount ?? 0)}`,
+      `* ${E('payment_money', '💵')} ${fmt.b('Giá trị đơn, gồm đơn chưa trả:')} ${fmt.b(formatCurrency(profile?.total_spent ?? 0))}`,
+      `* ${E('payment_success', '💳')} ${fmt.b('Đã thanh toán:')} ${formatCurrency(profile?.total_paid_amount ?? 0)}`,
     ))
   );
 

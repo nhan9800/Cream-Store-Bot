@@ -15,12 +15,12 @@ const databasePath = vi.hoisted(() => {
 });
 
 import { db, initDatabase, nowIso } from '../src/database/db.js';
-import { createOrder, markOrderPaid, payOrderWithWallet, recordOrderPayment } from '../src/services/orderService.js';
+import { createOrder, markOrderPaid, payOrderWithWallet, recordOrderPayment, setOrderStatus } from '../src/services/orderService.js';
 import { createTicket } from '../src/services/ticketService.js';
 import { upsertGuildConfig } from '../src/services/guildConfigService.js';
 import { applyCustomerRoles, resolveCustomerRoleTiers } from '../src/services/roleService.js';
 import { backfillCustomerRoleSync, getCustomerRoleSyncState, processPendingCustomerRoles, queueCustomerRoleSync, retryDelayMinutes, syncCustomerRolesNow } from '../src/services/customerRoleSyncService.js';
-import { getCustomerPurchaseSummary } from '../src/services/customerActivityService.js';
+import { getCustomerPurchaseSummary, qualifiesForPayLater } from '../src/services/customerActivityService.js';
 import { addWalletBalance, getWalletBalance } from '../src/services/walletService.js';
 import { finalizePaidOrder } from '../src/services/paymentService.js';
 import { registerBotApiRoutes } from '../src/services/botApiRoutes.js';
@@ -457,6 +457,37 @@ describe('paid website purchaser role synchronization', () => {
       expect(getWalletBalance(guildId, customerId)).toBe(0);
       expect(db.prepare("SELECT COUNT(*) AS count FROM wallet_transactions WHERE type = 'PAYMENT'").get().count).toBe(1);
     } finally { await new Promise((resolve) => server.close(resolve)); }
+  });
+
+  it('stops counting a refunded order on the website, like the Discord rank does', async () => {
+    const buyer = '444444444444444444';
+    for (let i = 0; i < 5; i++) setOrderStatus(paidOrder(200_000, buyer).order_code, 'COMPLETED');
+    const refunded = paidOrder(900_000, buyer);
+    pendingOrder(5_000_000, buyer);
+    db.prepare("INSERT INTO web_users (id, email, discord_id, role) VALUES ('web-buyer', 'buyer@example.com', ?, 'member')").run(buyer);
+    const app = express();
+    registerBotApiRoutes(app);
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const get = path => fetch(`http://127.0.0.1:${server.address().port}/api/bot${path}`, {
+      headers: { 'x-bot-api-key': process.env.BOT_API_KEY, 'x-discord-id': buyer, 'x-user-id': 'web-buyer' },
+    }).then((response) => response.json());
+    try {
+      const spent = async () => (await get(`/customer/${buyer}`)).data.membership.totalSpent;
+      const listed = async () => (await get('/top-customers?limit=50')).data.find((row) => row.customer_id === buyer).total_spent;
+      expect([await spent(), await listed(), getCustomerPurchaseSummary(guildId, buyer).spent]).toEqual([1_900_000, 1_900_000, 1_900_000]);
+      db.prepare("UPDATE orders SET status = 'REFUNDED' WHERE order_code = ?").run(refunded.order_code);
+      expect([await spent(), await listed(), getCustomerPurchaseSummary(guildId, buyer).spent]).toEqual([1_000_000, 1_000_000, 1_000_000]);
+      expect(qualifiesForPayLater(guildId, buyer)).toBe(true);
+    } finally { await new Promise((resolve) => server.close(resolve)); }
+  });
+
+  it('offers pay later only for orders the shop was really paid for', () => {
+    const buyer = '555555555555555555';
+    for (let i = 0; i < 5; i++) setOrderStatus(paidOrder(100_000, buyer).order_code, 'COMPLETED');
+    pendingOrder(5_000_000, buyer);
+    expect(qualifiesForPayLater(guildId, buyer)).toBe(false);
+    paidOrder(500_000, buyer);
+    expect(qualifiesForPayLater(guildId, buyer)).toBe(true);
   });
 });
 
