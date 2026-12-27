@@ -25,6 +25,16 @@ describe('manager refund quote readback', () => {
     expect(saved).toEqual(before);
   });
 
+  it('suggests a command that repeats every extra cost of the preview', () => {
+    const render = (reasonCode, input) => JSON.stringify(quoteCard({ guildId: '123456789012345678', order, input, quote: { paid: 150000, reasonCode,
+      cutoff: '2026-11-27T11:27:00Z', noTerm: true, usedDays: 0, totalDays: 0, usageDeduction: 0, feePercent: 40, feeAmount: 60000,
+      otherDeduction: 7000, otherItems: [], refund: 83000, retained: 67000 } }).components.map(c => c.toJSON()));
+    const raw = render('OTHER', { otherDeduction: 2000, otherItems: [{ label: 'Phí chuyển khoản', amount: 5000 }] });
+    expect(raw).toContain('phi_phan_tram:40 khau_tru_khac:2000 chi_phi_1_ten:Phí chuyển khoản chi_phi_1_tien:5000 ghi_chu:');
+    expect(raw).toContain('không trừ (gói không có ngày hết hạn)');
+    expect(render('CHANGE_OF_MIND', {})).toContain('ly_do:CHANGE_OF_MIND phi_phan_tram:40`');
+  });
+
   it('keeps the ordinary unsaved preview format supported', () => {
     const raw = serialize({ paid: 150000, reasonCode: 'PROVIDER_CHANGE', cutoff: '2026-11-27T11:27:00Z',
       usedDays: 48.3, totalDays: 548, usageDeduction: 13221, feePercent: 30, feeAmount: 45000,

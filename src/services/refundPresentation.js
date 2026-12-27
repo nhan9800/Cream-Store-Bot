@@ -5,7 +5,7 @@ import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 import { formatCurrency as money } from '../utils/formatters.js';
 import { buildVerifiedRefundVietQR } from '../utils/refundVietQR.js';
 import { readRefundBank, refundReview } from './geminiRefundService.js';
-import { REFUND_REASONS } from './refundLedgerService.js';
+import { REFUND_REASONS, refundReasonText } from './refundLedgerService.js';
 
 const T = content => new TextDisplayBuilder().setContent(content);
 const separator = (large = false) => new SeparatorBuilder().setDivider(true)
@@ -59,7 +59,7 @@ export function refundQuoteLines(q, d = {}) {
     : `Khấu trừ chi phí bổ sung ${percent(q)}% giá mua gốc`;
   return [
     `${d.paid || ''} **Tiền mua đã nhận** · ${money(q.paid)}`,
-    `${d.usage || ''} **Trừ thời gian đã sử dụng** · −${money(q.usageDeduction)}`,
+    q.noTerm ? `${d.usage || ''} **Thời gian đã sử dụng** · không trừ` : `${d.usage || ''} **Trừ thời gian đã sử dụng** · −${money(q.usageDeduction)}`,
     `${d.fee || ''} **${feeLabel}** · −${money(q.fee)}`,
     ...otherLines(q, d),
     '', `### ${d.total || ''} Số còn hoàn: ${money(q.refund)}`,
@@ -69,6 +69,7 @@ export function refundQuoteLines(q, d = {}) {
 
 function timeSection(q, d) {
   if (!q.start) return `### ${d.calendar} Thời gian sử dụng\nĐơn chưa được giao nên **không trừ thời gian sử dụng**.`;
+  if (q.noTerm) return `### ${d.calendar} Thời gian sử dụng\nĐã giao ${stamp(q.start)}. Gói này không có ngày hết hạn nên **không trừ thời gian sử dụng**.`;
   const stop = isStandard(q) && q.cutoffSource !== 'WARRANTY' ? 'ngày bạn yêu cầu hoàn' : 'mở bảo hành';
   return `### ${d.calendar} Thời gian đối soát\n**Bắt đầu:** ${stamp(q.start)}\n**Hết hạn:** ${stamp(q.end)}\n**Dừng tính sử dụng:** ${stamp(q.cutoff)} · ${stop}\n**Đã dùng:** ${days(q.usedMs)} / ${days(q.totalMs)} ngày${q.downtimeMs > 1500 ? `\n**Đã loại trừ thời gian chờ bảo hành:** ${days(q.downtimeMs)} ngày` : ''}`;
 }
@@ -89,9 +90,8 @@ Bảng tính ${q.reoffer.previousRevision} (còn hoàn ${money(q.reoffer.previou
 Bảng tính mới: **còn hoàn ${money(q.refund)}**. Thông tin tài khoản bạn gửi trước đó đã được xóa, vui lòng đọc lại và xác nhận lại.`)).addSeparatorComponents(separator());
   if (proposal) amount.addTextDisplayComponents(T(`### ${d.change} Phương án mới shop đề xuất\nBảng trước: **${percent(row.quote)}% · còn hoàn ${money(row.quote.refund)}**${row.accepted_at ? ' · đã được bạn xác nhận' : ''}.\nĐề xuất mới: **${percent(q)}% · còn hoàn ${money(q.refund)}**.\n${row.accepted_at ? 'Phương án đã xác nhận trước đó vẫn được giữ cho đến khi bạn đồng ý thay đổi.' : 'Vui lòng đọc các khoản thay đổi trước khi quyết định.'}`)).addSeparatorComponents(separator());
   amount.addTextDisplayComponents(T(refundQuoteLines(q, d).join('\n')));
-  if (isStandard(q) && REFUND_REASONS[q.reasonCode]) {
-    amount.addSeparatorComponents(separator()).addTextDisplayComponents(T(`### ${d.reason} Vì sao có phí xử lý\n${REFUND_REASONS[q.reasonCode].explanation}`));
-  }
+  const why = isStandard(q) ? refundReasonText(q) : null;
+  if (why) amount.addSeparatorComponents(separator()).addTextDisplayComponents(T(`### ${d.reason} ${why.title}\n${why.text}`));
   const instructions = new ContainerBuilder().setAccentColor(0x5f6d87)
     .addTextDisplayComponents(T(`### ${d.info} ${ready ? 'Chờ shop chuyển hoàn' : proposal ? 'Bạn quyết định có đồng ý phương án mới' : 'Chờ xác nhận & thông tin nhận hoàn'}\n${ready ? 'Thông tin nhận tiền của bạn đã được lưu. Shop sẽ đối chiếu người nhận trước khi chuyển.' : 'Nếu đồng ý bảng tính, bấm nút bên dưới để nhập tài khoản. Bạn sẽ được **xem trước ngân hàng, số tài khoản, tên và số tiền** trước khi gửi cho shop. Cần trao đổi lại khoản khấu trừ, hãy nhắn shop trong ticket.'}\n\n${d.private} Chỉ nhập ngân hàng, số tài khoản và tên chủ tài khoản trong biểu mẫu riêng tư. Không cung cấp mật khẩu, số thẻ hoặc OTP.\n**Hồ sơ này chưa phải xác nhận đã chuyển tiền.**`));
   const buttons = [];
@@ -119,6 +119,33 @@ export function buildRefundOfferReplaced(row, { previousRevision, previousRefund
 [Xem bảng tính mới](${url})` : ' Xem bảng tính mới bên dưới.'}`))
     .addTextDisplayComponents(T('-# Cenar Store · Nút trên bảng cũ đã tắt'));
   return { flags: MessageFlags.IsComponentsV2, components: [card], allowedMentions: { parse: [] } };
+}
+
+/** The ticket card once the case is over: no buttons left to press. */
+export function buildRefundOfferClosed(row, { paid = false } = {}) {
+  const d = refundDecorations(row.guild_id, ['confirm', 'info', 'receipt']);
+  const card = new ContainerBuilder().setAccentColor(paid ? 0x79d4bd : 0x5f6d87)
+    .addTextDisplayComponents(T(`### ${paid ? d.confirm : d.info} ${paid ? 'Hồ sơ hoàn tiền đã xong' : 'Bảng tính hoàn tiền này đã đóng'}`),
+      T(`${d.receipt} **${row.order_code}** · ${paid ? `shop đã chuyển ${money(row.quote.refund)}` : 'cần xem lại thì nhắn shop trong ticket này'}.`))
+    .addTextDisplayComponents(T('-# Cenar Store · Nút trên bảng tính đã tắt'));
+  return { flags: MessageFlags.IsComponentsV2, components: [card], allowedMentions: { parse: [] } };
+}
+
+/** Tells the customer, once, that the transfer was made. `entry` is the ledger row. */
+export function buildRefundPaidNotice(entry, { hasAccount = false } = {}) {
+  const d = refundDecorations(entry.guild_id, ['confirm', 'receipt', 'paid', 'calendar', 'reference', 'contact']);
+  const card = new ContainerBuilder().setAccentColor(0x79d4bd)
+    .addTextDisplayComponents(T(`# ${d.confirm} SHOP ĐÃ CHUYỂN TIỀN HOÀN`),
+      T(`${d.receipt} **${entry.order_code}** · ${entry.product_name || 'Đơn hàng'}\n<@${entry.customer_id}>`))
+    .addSeparatorComponents(separator())
+    .addTextDisplayComponents(T([
+      `${d.paid} **Số tiền:** ${money(entry.refund_amount)}`,
+      `${d.calendar} **Ghi nhận lúc:** ${stamp(entry.refunded_at)}`,
+      entry.transfer_reference ? `${d.reference} **Mã giao dịch:** \`${entry.transfer_reference}\`` : null,
+    ].filter(Boolean).join('\n')))
+    .addSeparatorComponents(separator())
+    .addTextDisplayComponents(T(`${d.contact} Bạn kiểm tra ${hasAccount ? 'tài khoản đã khai trong hồ sơ' : 'tài khoản nhận tiền'} nhé. Chưa thấy tiền về sau một ngày làm việc thì nhắn shop ngay trong ticket này.`));
+  return { flags: MessageFlags.IsComponentsV2, components: [card], allowedMentions: { users: [entry.customer_id], parse: [] } };
 }
 
 /** Customer-only preview of exactly what the shop will transfer, shown before anything is saved. */

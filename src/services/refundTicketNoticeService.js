@@ -1,6 +1,8 @@
 import { ChannelType, PermissionFlagsBits as P } from 'discord.js';
 import { getRefundCase } from './geminiRefundService.js';
-import { buildRefundOffer, buildRefundOfferReplaced } from './refundPresentation.js';
+import { getActiveRefund } from './refundLedgerService.js';
+import { buildRefundOffer, buildRefundOfferClosed, buildRefundOfferReplaced, buildRefundPaidNotice } from './refundPresentation.js';
+import { isTelegramCustomer } from '../utils/telegramCustomer.js';
 import { isStaffMember } from '../utils/permissions.js';
 import { isGemini18MonthRefundNotice } from '../config/geminiRefundNoticeScope.js';
 import { createHash } from 'node:crypto';
@@ -108,11 +110,8 @@ export async function publishStandardRefundCase(db, { id, guild, guildConfig }) 
       return { ok: true, message: 'Đã cập nhật thẻ hồ sơ cũ trong ticket (không tag lại).', url: message.url };
     }
   }
-  const tickets = db.prepare(`SELECT channel_id FROM tickets WHERE guild_id=? AND customer_id=? AND status='OPEN'
-    AND (related_order_code=? OR channel_id=(SELECT ticket_channel_id FROM orders WHERE order_code=?))
-    ORDER BY id DESC`).all(row.guild_id, row.customer_id, row.order_code, row.order_code);
-  for (const ticket of tickets) {
-    const channel = await guild.channels.fetch(ticket.channel_id).catch(() => null);
+  for (const id of openTickets(db, { guildId: row.guild_id, customerId: row.customer_id, orderCode: row.order_code })) {
+    const channel = await guild.channels.fetch(id).catch(() => null);
     if (!await isPrivateRefundTicket(channel, guild, row.customer_id, guildConfig)) continue;
     const sent = await channel.send({ ...buildRefundOffer(row, { mentionCustomer: true }), allowedMentions: { users: [row.customer_id], parse: [] } });
     db.prepare(`UPDATE order_refund_cases SET ticket_notice_state='SENT', ticket_notice_channel_id=?, ticket_notice_message_id=?, updated_at=? WHERE id=?`)
@@ -120,4 +119,59 @@ export async function publishStandardRefundCase(db, { id, guild, guildConfig }) 
     return { ok: true, message: 'Đã gửi hồ sơ vào ticket riêng của khách.', url: sent.url };
   }
   return { ok: false, message: 'Không tìm thấy ticket riêng đang mở của khách cho đơn này. Nhắn khách dùng `/hoan-tien ma_don:' + row.order_code + '`.' };
+}
+
+/** Open private tickets of this customer for this order, newest first. */
+const openTickets = (db, { guildId, customerId, orderCode }) => db.prepare(`SELECT channel_id FROM tickets WHERE guild_id=? AND customer_id=? AND status='OPEN'
+  AND (related_order_code=? OR channel_id=(SELECT ticket_channel_id FROM orders WHERE order_code=?)) ORDER BY id DESC`)
+  .all(guildId, customerId, orderCode, orderCode).map(({ channel_id }) => channel_id);
+
+/**
+ * After staff recorded the transfer or withdrew the request: switch off the buttons on the old
+ * card and, for a transfer, tell the customer once in their private ticket. The Telegram bot does
+ * the same for its own customers. Returns the sentence shown to the manager. Never throws.
+ */
+export async function settleRefundTicket(db, { orderCode, guild, guildConfig }) {
+  try {
+    const row = getRefundCase(db, orderCode);
+    const entry = getActiveRefund(db, orderCode);
+    const customerId = entry?.customer_id ?? row?.customer_id;
+    if (isTelegramCustomer(customerId)) {
+      if (!entry) return null;
+      return row ? 'Bot Telegram tự báo cho khách.' : 'Khách mua qua Telegram và đơn không có hồ sơ hoàn nên chưa được báo. Bạn nhắn khách giúp nhé.';
+    }
+    const usable = async (id) => {
+      const channel = id ? await guild.channels.fetch(id).catch(() => null) : null;
+      return await isPrivateRefundTicket(channel, guild, customerId, guildConfig) ? channel : null;
+    };
+    if (row && !row.active && row.guild_id === guild.id && row.ticket_notice_message_id) {
+      const channel = await usable(row.ticket_notice_channel_id);
+      const message = channel ? await channel.messages.fetch(row.ticket_notice_message_id).catch(() => null) : null;
+      if (message?.author.id === guild.client.user.id) {
+        await message.edit({ ...buildRefundOfferClosed(row, { paid: row.stage === 'PAID' }), content: null, embeds: [] }).catch(() => null);
+      }
+    }
+    if (!entry || entry.guild_id !== guild.id) return null;
+    if (entry.customer_notice_at) return 'Khách đã được báo từ trước.';
+    for (const id of openTickets(db, { guildId: guild.id, customerId, orderCode })) {
+      const channel = await usable(id);
+      if (!channel) continue;
+      // Saved first, so a lost reply from Discord never tells the customer twice.
+      const claimed = db.prepare('UPDATE order_refunds SET customer_notice_at=? WHERE id=? AND customer_notice_at IS NULL AND voided_at IS NULL')
+        .run(new Date().toISOString(), entry.id).changes;
+      if (!claimed) return 'Khách đã được báo từ trước.';
+      try {
+        const sent = await channel.send(buildRefundPaidNotice(entry, { hasAccount: row?.stage === 'PAID' }));
+        return `Đã báo khách trong ticket <#${sent.channelId ?? channel.id}>.`;
+      } catch (error) {
+        // Discord answered with a refusal, so nothing was posted and a later run may try again.
+        if (Number.isSafeInteger(error.code)) db.prepare('UPDATE order_refunds SET customer_notice_at=NULL WHERE id=?').run(entry.id);
+        return 'Chưa báo được khách trong ticket. Bạn nhắn khách giúp nhé.';
+      }
+    }
+    return 'Không thấy ticket riêng đang mở nên khách chưa được báo. Bạn nhắn khách giúp nhé.';
+  } catch (error) {
+    console.warn('[REFUND] Ticket notice failed:', error.code || error.name);
+    return 'Chưa báo được khách trong ticket. Bạn nhắn khách giúp nhé.';
+  }
 }

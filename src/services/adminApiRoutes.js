@@ -90,7 +90,7 @@ import {
   syncYoutubeWarrantyClaims,
 } from './youtubeWarrantyClaimService.js';
 import {
-  getActiveRefund, getDailyNetRevenue, getRefundHistory, getRefundSummary, getRevenueSummary, listRefunds,
+  getActiveRefund, getDailyNetRevenue, getRefundHistory, getRefundSummary, getRevenueSummary, listRefunds, refundReportRange,
   REFUND_REASONS, MAX_REFUND_FEE_PERCENT, RefundLedgerError,
 } from './refundLedgerService.js';
 import { registerCtvAdminRoutes } from './ctvRoutes.js';
@@ -473,17 +473,9 @@ export function registerAdminRoutes(app) {
   });
 
   // ==== 1.2 REFUND LEDGER (read-only; refunds are recorded in Discord) ====
-  const refundDate = (value) => {
-    const text = String(value || '').trim();
-    return /^d{4}-d{2}-d{2}(T[d:.]+Z?)?$/.test(text) ? text : null;
-  };
-  const refundFilters = (query) => ({
-    from: refundDate(query.from),
-    to: refundDate(query.to) && /^d{4}-d{2}-d{2}$/.test(String(query.to)) ? `${query.to}T23:59:59.999Z` : refundDate(query.to),
-  });
   app.get('/api/bot/admin/refunds', requireAdminRole, (req, res) => {
     try {
-      const range = refundFilters(req.query);
+      const range = refundReportRange(req.query);
       const reasonCode = REFUND_REASONS[String(req.query.reason || '').toUpperCase()] ? String(req.query.reason).toUpperCase() : null;
       const { total, rows } = listRefunds(db, {
         ...range, reasonCode, search: req.query.q ? String(req.query.q) : null,

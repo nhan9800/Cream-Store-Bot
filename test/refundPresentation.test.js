@@ -3,7 +3,7 @@ vi.mock('../src/utils/emojiHelper.js',()=>({
   createEmojiResolver:()=>{ const slots=new Map(); return slot=>{ if(!slots.has(slot))slots.set(slot,String(100000000000000000n+BigInt(slots.size))); return `<:test_${slot}:${slots.get(slot)}>`; }; },
   withButtonEmoji:(button,value)=>{ const id=value?.match(/:(\d+)>$/)?.[1]; return id?button.setEmoji({id,name:'test'}):button; },
 }));
-import { buildRefundOffer, buildRefundPayout } from '../src/services/refundPresentation.js';
+import { buildRefundOffer, buildRefundOfferClosed, buildRefundPaidNotice, buildRefundPayout } from '../src/services/refundPresentation.js';
 import { encrypt } from '../src/utils/crypto.js';
 const q={paid:100000,usageDeduction:10000,feeBps:1000,fee:10000,refund:80000,
   start:'2026-01-01T00:00:00Z',end:'2026-04-11T00:00:00Z',cutoff:'2026-01-11T00:00:00Z',usedMs:864000000,totalMs:8640000000,downtimeMs:0};
@@ -26,6 +26,21 @@ describe('refund transactional cards',()=>{
     expect(buttons.find(n=>n.custom_id)?.custom_id).toBe('refund:bank:test-case:1');
     expect(buttons.every(n=>n.label.length>0)).toBe(true);
     expect(p.allowedMentions).toEqual({parse:[]});
+  });
+  it('explains packs without an end date, warranty waits and a waived fee in plain words',()=>{
+    const standard={...q,kind:'STANDARD',reasonCode:'SHOP_FAULT',feeBps:0,fee:0,otherDeduction:0};
+    const text=quote=>JSON.stringify(serialize(buildRefundOffer({...base,productName:'Locket Gold',quote})));
+    const lifetime=text({...standard,noTerm:true,end:null,usedMs:0,totalMs:0,usageDeduction:0,refund:100000});
+    expect(lifetime).toContain('không có ngày hết hạn'); expect(lifetime).not.toMatch(/NaN|Hết hạn:|Vì sao có phí/);
+    expect(text({...standard,downtimeMs:172800000})).toContain('Đã loại trừ thời gian chờ bảo hành:** 2 ngày');
+    expect(text({...standard,reasonCode:'CHANGE_OF_MIND',feeBps:5000,fee:50000})).toContain('Vì sao có phí xử lý');
+  });
+  it('closes the old card without buttons and announces the transfer to one customer',()=>{
+    for(const paid of [true,false]) expect(serialize(buildRefundOfferClosed({...base,active:false},{paid})).flatMap(nodes).some(n=>n.type===2)).toBe(false);
+    const notice=buildRefundPaidNotice({guild_id:base.guild_id,order_code:base.order_code,customer_id:base.customer_id,product_name:'Netflix',
+      refund_amount:80000,refunded_at:'2026-01-12T00:00:00Z',transfer_reference:'FT1'},{hasAccount:true}),raw=JSON.stringify(serialize(notice));
+    for(const part of ['80.000','FT1','CN_123456','tài khoản đã khai']) expect(raw).toContain(part);
+    expect(notice.allowedMentions).toEqual({users:[base.customer_id],parse:[]});
   });
   it('shows old and proposed amounts without claiming the higher fee has been accepted',()=>{
     const p=buildRefundOffer({...base,accepted_at:'2026-01-12',stage:'READY_TO_PAY',pending_quote_revision:2,

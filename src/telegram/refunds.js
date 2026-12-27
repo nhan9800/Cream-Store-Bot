@@ -1,7 +1,7 @@
 import { GeminiRefundError, getRefundCase, refundReview, requireRefundOwner } from '../services/geminiRefundService.js';
 import { confirmRefundDraft, discardRefundDraft, ensureRefundDrafts, requireRefundAccount, requireRefundBank, requireRefundHolder,
   saveRefundDraft } from '../services/refundCaseService.js';
-import { getActiveRefund, REFUND_REASONS } from '../services/refundLedgerService.js';
+import { getActiveRefund, refundReasonText } from '../services/refundLedgerService.js';
 import { qrPng } from '../services/refundPresentation.js';
 import { buildVerifiedRefundVietQR } from '../utils/refundVietQR.js';
 import { telegramCustomerSql, telegramIdFrom } from '../utils/telegramCustomer.js';
@@ -28,7 +28,8 @@ const termsButton = (ui, websiteUrl) => (websiteUrl ? [ui.button('shield', 'Đi�
 function sums(ui, quote) {
   const items = quote.otherItems ?? [];
   return [`${ui.e('price')} Bạn đã trả: <b>${money(quote.paid)}</b>`,
-    quote.start ? `${ui.e('clock')} Đã dùng ${days(quote.usedMs)}/${days(quote.totalMs)} ngày: −${money(quote.usageDeduction)}` : `${ui.e('clock')} Đơn chưa giao, không trừ thời gian sử dụng`,
+    quote.noTerm ? `${ui.e('clock')} Gói không có ngày hết hạn, không trừ thời gian sử dụng` : quote.start ? `${ui.e('clock')} Đã dùng ${days(quote.usedMs)}/${days(quote.totalMs)} ngày: −${money(quote.usageDeduction)}` : `${ui.e('clock')} Đơn chưa giao, không trừ thời gian sử dụng`,
+    quote.downtimeMs > 1500 && `      Đã bỏ ${days(quote.downtimeMs)} ngày chờ bảo hành`,
     `${ui.e('tools')} Phí xử lý ${percent(quote)}%: −${money(quote.fee)}`,
     quote.otherDeduction > 0 && `${ui.e('minus')} ${items.length ? 'Chi phí khác' : 'Khấu trừ khác'}: −${money(quote.otherDeduction)}`,
     ...(quote.otherDeduction > 0 ? items.map(item => `      ${clip(item.label, 60)}: −${money(item.amount)}`) : []),
@@ -39,7 +40,7 @@ function sums(ui, quote) {
 export const refundStage = row => (row.stage === 'PAID' ? 'paid' : !row.active ? 'closed' : row.stage === 'READY_TO_PAY' && !row.pendingQuote ? 'waiting' : 'offer');
 
 export function refundView(ui, row, { websiteUrl = null, reference = null } = {}) {
-  const { quote, revision } = refundReview(row), stage = refundStage(row), reason = REFUND_REASONS[quote.reasonCode];
+  const { quote, revision } = refundReview(row), stage = refundStage(row), reason = refundReasonText(quote);
   const order = [`${ui.e('receipt')} Mã đơn: <code>${esc(row.order_code)}</code>`, `${ui.e('package')} ${clip(row.productName, 110)}`];
   const support = [ui.button('support', stage === 'offer' ? 'Hỏi lại shop' : 'Hỗ trợ', go('help')), ...termsButton(ui, websiteUrl)];
   if (stage === 'paid') return { text: lines(`${ui.e('party')} <b>Shop đã chuyển tiền hoàn</b>`,
@@ -51,7 +52,7 @@ export function refundView(ui, row, { websiteUrl = null, reference = null } = {}
     box(...order, ...sums(ui, quote)),
     changed && lines(`${ui.e('alert')} Mức cũ ${money(changed.previousRefund)} đã hủy, shop chưa chuyển theo mức đó.`, `Lý do: ${esc(changed.note)}`,
       changed.wasAccepted && 'Tài khoản bạn gửi lần trước đã xóa, bạn nhập lại giúp shop nhé.', ''),
-    stage === 'offer' && reason && quote.fee > 0 && `${ui.e('info')} ${esc(reason.explanation)}\n`,
+    stage === 'offer' && reason && quote.fee > 0 && `${ui.e('info')} ${esc(reason.text)}\n`,
     stage === 'waiting' ? `Dự kiến chuyển trong 2–3 tuần. Chuyển xong bot báo ngay tại đây.\nCần sửa tài khoản thì bấm Hỗ trợ trước khi shop chuyển.`
       : 'Đồng ý thì bấm nút bên dưới để nhập tài khoản nhận tiền. Bạn được xem lại trước khi gửi cho shop.'),
   keyboard: [...(stage === 'offer' ? [[ui.button('check', `Đồng ý nhận ${money(quote.refund)}`, go(`rbank:${row.id}:${revision}`), 'success')]] : []), support] };

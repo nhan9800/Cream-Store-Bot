@@ -175,8 +175,9 @@ describe('re-offer after the customer accepted (2026-11-28)', () => {
       reoffer: { note: 'Chi phí nguồn   đã sử dụng, shop xin lỗi', notPaid: true } });
     expect(row.quote.reoffer.note).toBe('Chi phí nguồn đã sử dụng, shop xin lỗi');
     expect(row.quote.otherItems).toEqual([{ label: 'Hao hụt sản phẩm nguồn', amount: 1000 }]);
-    expect(row.quote.cutoff).toBe(new Date(start + 3 * DAY).toISOString());
-    expect(row.quote.usedMs).toBe(3 * DAY);
+    // The customer sees the real cutoff and the waiting time, and is still billed for the same 3 days.
+    expect(row.quote.cutoff).toBe(earlier.cutoff);
+    expect(row.quote).toMatchObject({ usedMs: 3 * DAY, downtimeMs: DAY });
     expect(row.quote.cutoffSource).toBeUndefined();
   });
 

@@ -10,6 +10,8 @@ import { sendOrderCancelledFlow, updateOrderLogMessage, sendCompletedFlow } from
 import { emitStaffLog } from '../services/staffLogService.js';
 import { assertStaffCapability } from '../utils/permissions.js';
 import { PaidOrderRefundError } from '../services/paidOrderRefundService.js';
+import { settleRefundTicket } from '../services/refundTicketNoticeService.js';
+import { db } from '../database/db.js';
 import { formatCurrency } from '../utils/formatters.js';
 
 const refundActions = {
@@ -112,8 +114,10 @@ export async function execute(interaction) {
       }
       const { message, event } = refundActions[action];
       const amountText = action === 'REFUNDED' ? ` Số tiền đã ghi nhận **${formatCurrency(amount)}**.` : '';
+      const told = action === 'REFUND_PENDING' ? null
+        : await settleRefundTicket(db, { orderCode, guild: interaction.guild, guildConfig: getGuildConfig(interaction.guildId) });
       const close = action !== 'WITHDRAW_REFUND' ? '\n> Nếu ticket vẫn mở, dùng `/close` và xác nhận để lưu transcript rồi đóng.' : '';
-      await interaction.editReply(`${E('status_check')} Đơn \`${orderCode}\` ${message}${amountText}${close}`);
+      await interaction.editReply(`${E('status_check')} Đơn \`${orderCode}\` ${message}${amountText}${told ? `\n> ${told}` : ''}${close}`);
       await Promise.allSettled([
         updateOrderLogMessage(interaction.guild, updated),
         emitStaffLog(interaction.client, { guildId: interaction.guildId, actorId: interaction.user.id,

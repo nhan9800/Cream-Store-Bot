@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   backfillRefundLedger, describeRefundBreakdown, getActiveRefund, getDailyNetRevenue, getRefundHistory,
-  getRefundSummary, getRevenueSummary, listRefunds, previewOrderRefund, quoteStandardRefund, REFUND_REASONS,
+  getRefundSummary, getRevenueSummary, listRefunds, previewOrderRefund, quoteStandardRefund, refundReasonText, refundReportRange, REFUND_REASONS,
   voidRefundLedgerRow,
 } from '../src/services/refundLedgerService.js';
 import { recordPaidOrderRefund } from '../src/services/paidOrderRefundService.js';
@@ -44,6 +44,28 @@ describe('standard refund quote', () => {
     expect(() => quoteStandardRefund({ ...base, payment_status: 'UNPAID' }, {})).toThrow();
     const late = quoteStandardRefund(base, { reasonCode: 'CHANGE_OF_MIND', cutoffAt: '2026-03-01T00:00:00.000Z' });
     expect(late).toMatchObject({ usageDeduction: 300000, refund: 0 });
+  });
+
+  it('never invents a 30-day term for lifetime items and API credit', () => {
+    const cutoffAt = '2026-01-21T00:00:00.000Z';
+    for (const item of [{ product_name: 'Locket Gold Vĩnh viễn' }, { product_name: 'Claude API 100$ credit' }]) {
+      const quote = quoteStandardRefund({ ...base, ...item, expiry_at: null, duration_months: 0 }, { reasonCode: 'SOURCE_COST_SPENT', cutoffAt });
+      expect(quote).toMatchObject({ noTerm: true, usageDeduction: 0, feeAmount: 120000, refund: 180000, end: null, cutoff: cutoffAt });
+    }
+    expect(quoteStandardRefund({ ...base, expiry_at: null }, { reasonCode: 'SHOP_FAULT', cutoffAt })).not.toHaveProperty('noTerm');
+  });
+
+  it('only shows the stock reason when it matches the fee on the quote', () => {
+    expect(refundReasonText({ reasonCode: 'SOURCE_COST_SPENT', fee: 1000 })).toEqual({ title: 'Vì sao có phí xử lý', text: REFUND_REASONS.SOURCE_COST_SPENT.explanation });
+    expect(refundReasonText({ reasonCode: 'SOURCE_COST_SPENT', fee: 0 }).text).toBe('Shop không thu phí xử lý cho đơn này.');
+    expect(refundReasonText({ reasonCode: 'SHOP_FAULT', feeAmount: 0 }).text).toBe(REFUND_REASONS.SHOP_FAULT.explanation);
+    expect(refundReasonText({ reasonCode: 'SHOP_FAULT', fee: 1000 })).toBeNull();
+  });
+
+  it('reads report dates as whole days in Vietnam and ignores anything else', () => {
+    expect(refundReportRange({ from: '2026-12-01', to: '2026-12-02' })).toEqual({ from: '2026-11-30T17:00:00.000Z', to: '2026-12-02T16:59:59.999Z' });
+    expect(refundReportRange({ from: '2026-12-01T00:00:00Z', to: "x' OR 1=1" })).toEqual({ from: '2026-12-01T00:00:00.000Z', to: null });
+    expect(refundReportRange({ from: '2026-13-45' })).toEqual({ from: null, to: null });
   });
 
   it('explains the breakdown to the customer', () => {
@@ -152,6 +174,29 @@ describe('refund ledger and revenue', () => {
     expect(listRefunds(db, { search: 'YouTube' }).total).toBe(1);
     expect(listRefunds(db, { search: 'Netflix' }).total).toBe(0);
     expect(listRefunds(db, { reasonCode: 'OTHER' }).total).toBe(1);
+  });
+
+  it('does not bill warranty waiting time, except for a rejected claim or after the plan ended', () => {
+    request();
+    const order = db.prepare('SELECT * FROM orders').get();
+    const log = db.prepare('INSERT INTO order_status_history (order_code, old_status, new_status, reason, created_at) VALUES (?,?,?,?,?)');
+    const wait = (from, to, reason = 'Warranty done') => {
+      db.prepare("DELETE FROM order_status_history").run();
+      log.run(order.order_code, 'COMPLETED', 'WARRANTY_OPEN', null, from);
+      log.run(order.order_code, 'WARRANTY_OPEN', 'COMPLETED', reason, to);
+      return previewOrderRefund(db, order, { reasonCode: 'SHOP_FAULT', cutoffAt: '2026-01-21T00:00:00.000Z' });
+    };
+    expect(wait('2026-01-06T00:00:00.000Z', '2026-01-11T00:00:00.000Z')).toMatchObject({ usedDays: 15, downtimeMs: 5 * DAY, usageDeduction: 150000, refund: 150000 });
+    expect(wait('2026-01-06T00:00:00.000Z', '2026-01-11T00:00:00.000Z', 'Warranty rejected')).toMatchObject({ usedDays: 20, downtimeMs: 0, refund: 100000 });
+    wait('2026-02-01T00:00:00.000Z', '2026-02-20T00:00:00.000Z');
+    expect(previewOrderRefund(db, order, { reasonCode: 'SHOP_FAULT', cutoffAt: '2026-03-01T00:00:00.000Z' })).toMatchObject({ usedDays: 30, downtimeMs: 0, refund: 0 });
+  });
+
+  it('groups daily revenue by the Vietnam day', () => {
+    const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+    // 00:30 in Vietnam is still the previous day in UTC.
+    insertOrder({ ...base, order_code: 'CN_100009', amount_paid: 70000, created_at: `${today}T00:30:00.000+07:00` });
+    expect(getDailyNetRevenue(db, { days: 3 }).find((row) => row.day === today)).toMatchObject({ gross: 70000 });
   });
 
   it('previews from the refund request time', () => {

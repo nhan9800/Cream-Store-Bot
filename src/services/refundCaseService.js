@@ -50,7 +50,8 @@ export function toCaseQuote(quote) {
   return {
     version: 2, kind: 'STANDARD', reasonCode: quote.reasonCode, paid: quote.paid,
     start: quote.start, end: quote.end, cutoff: quote.cutoff,
-    usedMs: ms(quote.usedDays), totalMs: ms(quote.totalDays), downtimeMs: 0,
+    usedMs: quote.usedMs ?? ms(quote.usedDays), totalMs: quote.totalMs ?? ms(quote.totalDays), downtimeMs: quote.downtimeMs ?? 0,
+    ...(quote.noTerm ? { noTerm: true } : {}),
     usageDeduction: quote.usageDeduction, feeBps: Math.round(quote.feePercent * 100), fee: quote.feeAmount,
     otherDeduction: quote.otherDeduction, refund: quote.refund,
     ...(quote.otherItems?.length ? { otherItems: quote.otherItems } : {}),
@@ -79,12 +80,11 @@ export function openStandardRefundCase(db, { orderCode, guildId, actorId, reason
     if (order.status !== 'REFUND_PENDING') fail('Đơn này không thể mở hồ sơ hoàn (đã hoàn hoặc trạng thái không hỗ trợ).');
     const existing = getRefundCase(db, orderCode);
     // A re-offer changes the shop's deductions, never the customer's usage: keep the cutoff
-    // (minus any warranty downtime, e.g. Gemini desk quotes) of the quote being replaced.
+    // and the warranty waiting time of the quote being replaced.
     const prior = reoffer && existing?.active ? existing.quote : null;
-    const priorCutoff = Date.parse(prior?.cutoff ?? '');
-    const cutoffAt = Number.isFinite(priorCutoff)
-      ? new Date(priorCutoff - Math.max(0, Number(prior.downtimeMs) || 0)).toISOString() : undefined;
-    const quote = toCaseQuote(previewOrderRefund(db, order, { reasonCode, feePercent, otherDeduction, otherItems, cutoffAt }));
+    const kept = Number.isFinite(Date.parse(prior?.cutoff ?? ''))
+      ? { cutoffAt: prior.cutoff, downtimeMs: Math.max(0, Number(prior.downtimeMs) || 0) } : {};
+    const quote = toCaseQuote(previewOrderRefund(db, order, { reasonCode, feePercent, otherDeduction, otherItems, ...kept }));
     if (quote.refund < 1) fail('Theo bảng tính không còn số tiền hoàn. Kiểm tra lại phí hoặc thời gian đã dùng.');
     if (prior && (prior.cutoffSource === 'WARRANTY' || prior.kind !== 'STANDARD')) quote.cutoffSource = 'WARRANTY';
     const now = new Date().toISOString();

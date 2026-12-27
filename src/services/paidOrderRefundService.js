@@ -44,10 +44,13 @@ export function recordPaidOrderRefund(db, { orderCode, guildId, actorId, action,
       if (!Number.isSafeInteger(amount) || amount < 1 || amount > received) {
         throw new PaidOrderRefundError('Nhập đúng số VND đã hoàn thực tế, từ 1đ đến số đã nhận.');
       }
-      if (refundCase && (refundCase.pending_status_at !== order.status_changed_at
-        || refundCase.stage !== 'READY_TO_PAY' || amount !== JSON.parse(refundCase.quote_json).refund
+      if (refundCase && (refundCase.pending_status_at !== order.status_changed_at || refundCase.stage !== 'READY_TO_PAY'
         || (refundCase.quote_revision != null && refundCase.accepted_quote_revision !== refundCase.quote_revision))) {
-        throw new PaidOrderRefundError('Hồ sơ Gemini chưa sẵn sàng hoặc số tiền khác bảng tính khách đã xác nhận. Cần đối soát lại trước khi ghi nhận đã hoàn.');
+        throw new PaidOrderRefundError('Khách chưa xác nhận bảng tính hiện tại nên hồ sơ hoàn chưa sẵn sàng. Xem lại bằng /hoantien tra-cuu trước khi ghi nhận đã hoàn.');
+      }
+      const agreed = refundCase ? JSON.parse(refundCase.quote_json).refund : amount;
+      if (amount !== agreed) {
+        throw new PaidOrderRefundError(`Số tiền khác bảng tính khách đã xác nhận (${Number(agreed).toLocaleString('vi-VN')}đ). Muốn đổi mức hoàn, dùng /hoantien chao-lai trước khi chuyển.`);
       }
       next = 'REFUNDED';
       metadata = { amount, currency: 'VND', ...(reasonCode ? { reasonCode } : {}),

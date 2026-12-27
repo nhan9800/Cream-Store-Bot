@@ -123,6 +123,11 @@ describe('Persistent refund intake', () => {
   it.each([29,41,30.5,NaN])('rejects a fee outside the 30–40 percent policy (%s)', feePercent => {
     const row=apply(); expect(()=>propose(row,feePercent)).toThrow();
   });
+  it('keeps extra costs on the quote when only the percentage changes', () => {
+    const row=apply(); const quote={...row.quote,otherDeduction:5000,otherItems:[{label:'Phí chuyển khoản',amount:5000}],refund:row.quote.refund-5000};
+    db.prepare('UPDATE order_refund_cases SET quote_json=? WHERE id=?').run(JSON.stringify(quote),row.id);
+    expect(propose(row).row.pendingQuote).toMatchObject({fee:40000,otherDeduction:5000,refund:45000});
+  });
   it('keeps an accepted old quote and bank details usable while a higher proposal awaits consent', () => {
     const row=submit(apply()); const saved=propose(row).row;
     expect(saved.quote).toEqual(row.quote);

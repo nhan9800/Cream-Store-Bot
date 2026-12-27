@@ -2,6 +2,8 @@
 // The ledger is the revenue source of truth for refunds: net revenue =
 // money received on orders (by order date) − money refunded (by refund date).
 // Rows are never deleted; reopening a refunded order voids its row.
+import { aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
+import { warrantyDowntime } from '../utils/warrantyDowntime.js';
 
 export const MAX_REFUND_FEE_PERCENT = 50;
 const DAY_MS = 86_400_000;
@@ -40,6 +42,14 @@ export const REFUND_REASONS = Object.freeze({
   }),
 });
 
+/** Why the fee on this quote exists, in the customer's words. Null when the stock text would contradict the numbers. */
+export function refundReasonText(quote) {
+  const reason = REFUND_REASONS[quote?.reasonCode];
+  if (!reason) return null;
+  if (Number(quote.fee ?? quote.feeAmount) > 0) return reason.defaultFeePercent > 0 ? { title: 'Vì sao có phí xử lý', text: reason.explanation } : null;
+  return { title: 'Không thu phí xử lý', text: reason.defaultFeePercent > 0 ? 'Shop không thu phí xử lý cho đơn này.' : reason.explanation };
+}
+
 export const REFUND_REASON_CODES = Object.freeze(Object.keys(REFUND_REASONS));
 
 export class RefundLedgerError extends Error {}
@@ -76,8 +86,12 @@ export function ensureRefundLedger(db) {
     voided_at TEXT,
     voided_by TEXT,
     void_reason TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    customer_notice_at TEXT
   )`);
+  if (!db.prepare('PRAGMA table_info(order_refunds)').all().some((column) => column.name === 'customer_notice_at')) {
+    db.exec('ALTER TABLE order_refunds ADD COLUMN customer_notice_at TEXT');
+  }
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_order_refunds_active
     ON order_refunds(order_code) WHERE voided_at IS NULL`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_order_refunds_refunded_at ON order_refunds(refunded_at)');
@@ -97,13 +111,26 @@ export function normalizeFeePercent(feePercent, reasonCode) {
   return Math.round(value * 100) / 100;
 }
 
+/** Lifetime items, one-off services and API credit have no end date, so time cannot be deducted from them. */
+export function orderHasTerm(order) {
+  if (toInt(order.duration_days) > 0) return true;
+  if (toInt(order.duration_months) === 0) return false;
+  const { days, months } = aiProductSubscriptionDuration({ ...order, name: order.product_name });
+  return days !== null || months !== null || order.duration_months == null;
+}
+
 /**
  * Service window of an order: start at delivery/completion, end at expiry or
  * start + plan duration, cut off when the customer asked for the refund.
+ * `downtimeMs` is time spent waiting for warranty; it is not used service.
  */
-export function serviceWindow(order, cutoffAt) {
+export function serviceWindow(order, cutoffAt, downtimeMs = 0) {
   const start = instant(order.completed_at) || instant(order.delivered_at);
-  if (!Number.isFinite(start)) return { start: null, end: null, cutoff: null, usedMs: 0, totalMs: 0 };
+  if (!Number.isFinite(start)) return { start: null, end: null, cutoff: null, usedMs: 0, totalMs: 0, downtimeMs: 0 };
+  if (!orderHasTerm(order)) {
+    const asked = Number.isFinite(instant(cutoffAt)) ? instant(cutoffAt) : Date.now();
+    return { start, end: null, cutoff: Math.max(asked, start), usedMs: 0, totalMs: 0, downtimeMs: 0, noTerm: true };
+  }
   let end = instant(order.expiry_at);
   if (!Number.isFinite(end) || end <= start) {
     const days = toInt(order.duration_days) || (toInt(order.duration_months) || 1) * 30;
@@ -111,7 +138,8 @@ export function serviceWindow(order, cutoffAt) {
   }
   const cutoffMs = Number.isFinite(instant(cutoffAt)) ? instant(cutoffAt) : Date.now();
   const cutoff = Math.min(Math.max(cutoffMs, start), end);
-  return { start, end, cutoff, usedMs: cutoff - start, totalMs: end - start };
+  const downtime = Math.min(Math.max(0, Number(downtimeMs) || 0), cutoff - start);
+  return { start, end, cutoff, usedMs: cutoff - start - downtime, totalMs: end - start, downtimeMs: downtime };
 }
 
 /**
@@ -132,7 +160,7 @@ export function normalizeOtherItems(items = []) {
   });
 }
 
-export function quoteStandardRefund(order, { reasonCode, feePercent, otherDeduction = 0, otherItems = [], cutoffAt } = {}) {
+export function quoteStandardRefund(order, { reasonCode, feePercent, otherDeduction = 0, otherItems = [], cutoffAt, downtimeMs = 0 } = {}) {
   const paid = Number(order.amount_paid);
   if (order.payment_status !== 'PAID' || !Number.isSafeInteger(paid) || paid < 1) {
     throw new RefundLedgerError('Đơn chưa có số tiền đã nhận để tính hoàn.');
@@ -145,7 +173,7 @@ export function quoteStandardRefund(order, { reasonCode, feePercent, otherDeduct
   const items = named.length && plain > 0 ? [...named, { label: 'Khấu trừ khác', amount: plain }] : named;
   const other = plain + named.reduce((sum, item) => sum + item.amount, 0);
   if (!Number.isSafeInteger(other) || other < 0 || other > paid) throw new RefundLedgerError('Khấu trừ khác không hợp lệ.');
-  const window = serviceWindow(order, cutoffAt);
+  const window = serviceWindow(order, cutoffAt, downtimeMs);
   const usageDeduction = window.totalMs > 0 ? Number(BigInt(paid) * BigInt(Math.round(window.usedMs)) / BigInt(Math.round(window.totalMs))) : 0;
   // Deductions never exceed what was paid: fee and other are capped by what is left.
   const feeAmount = Math.min(Math.floor((paid * Math.round(fee * 100)) / 10000), paid - usageDeduction);
@@ -163,6 +191,10 @@ export function quoteStandardRefund(order, { reasonCode, feePercent, otherDeduct
     otherCapped: otherApplied < other,
     usedDays: window.totalMs ? Math.round((window.usedMs / DAY_MS) * 10) / 10 : 0,
     totalDays: window.totalMs ? Math.round((window.totalMs / DAY_MS) * 10) / 10 : 0,
+    usedMs: Math.round(window.usedMs),
+    totalMs: Math.round(window.totalMs),
+    downtimeMs: Math.round(window.downtimeMs),
+    ...(window.noTerm ? { noTerm: true } : {}),
     start: isoOrNull(window.start),
     end: isoOrNull(window.end),
     cutoff: isoOrNull(window.cutoff),
@@ -177,8 +209,20 @@ function refundRequestedAt(db, order) {
   return row?.created_at || (order.status === 'REFUND_PENDING' ? order.status_changed_at : null);
 }
 
+/** Warranty waiting time between delivery and the refund request, from the order's own status history. */
+function orderDowntime(db, order, cutoffAt) {
+  const start = instant(order.completed_at) || instant(order.delivered_at);
+  if (!Number.isFinite(start)
+    || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='order_status_history'").get()) return 0;
+  const history = db.prepare('SELECT new_status, reason, created_at FROM order_status_history WHERE order_code = ? ORDER BY id')
+    .all(order.order_code).filter((event) => Number.isFinite(instant(event.created_at)));
+  // Waiting after the plan had already ended took nothing away from the customer.
+  return warrantyDowntime(history, start, serviceWindow(order, cutoffAt).cutoff, { skipRejected: true });
+}
+
 export function previewOrderRefund(db, order, options = {}) {
-  return quoteStandardRefund(order, { ...options, cutoffAt: options.cutoffAt ?? refundRequestedAt(db, order) });
+  const cutoffAt = options.cutoffAt ?? refundRequestedAt(db, order);
+  return quoteStandardRefund(order, { ...options, cutoffAt, downtimeMs: options.downtimeMs ?? orderDowntime(db, order, cutoffAt) });
 }
 
 /**
@@ -341,17 +385,31 @@ export function getRevenueSummary(db, { guildId, from, to } = {}) {
   };
 }
 
-/** Daily net revenue for the last `days` days (gross by order day, refunds by refund day). */
+/**
+ * Report dates chosen on the website. A plain date means that whole day in Vietnam;
+ * anything that is not a date is ignored.
+ */
+export function refundReportRange({ from, to } = {}) {
+  const read = (value, end) => {
+    const text = String(value ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/.test(text)) return null;
+    const ms = Date.parse(text.length === 10 ? `${text}T${end ? '23:59:59.999' : '00:00:00.000'}+07:00` : text);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  };
+  return { from: read(from, false), to: read(to, true) };
+}
+
+/** Daily net revenue for the last `days` days in Vietnam (gross by order day, refunds by refund day). */
 export function getDailyNetRevenue(db, { days = 30, guildId } = {}) {
   ensureRefundLedger(db);
   const guild = guildId ? ' AND guild_id = ?' : '';
   const args = guildId ? [guildId] : [];
-  const gross = db.prepare(`SELECT date(created_at) AS day, COALESCE(SUM(amount_paid),0) AS total FROM orders
-    WHERE payment_status = 'PAID' AND status != 'CANCELLED' AND created_at >= datetime('now', ?)${guild}
-    GROUP BY date(created_at)`).all(`-${days} days`, ...args);
-  const refunds = db.prepare(`SELECT date(refunded_at) AS day, COALESCE(SUM(refund_amount),0) AS total FROM order_refunds
-    WHERE voided_at IS NULL AND refunded_at >= datetime('now', ?)${guild}
-    GROUP BY date(refunded_at)`).all(`-${days} days`, ...args);
+  const gross = db.prepare(`SELECT date(created_at, '+7 hours') AS day, COALESCE(SUM(amount_paid),0) AS total FROM orders
+    WHERE payment_status = 'PAID' AND status != 'CANCELLED' AND datetime(created_at) >= datetime('now', ?)${guild}
+    GROUP BY day`).all(`-${days} days`, ...args);
+  const refunds = db.prepare(`SELECT date(refunded_at, '+7 hours') AS day, COALESCE(SUM(refund_amount),0) AS total FROM order_refunds
+    WHERE voided_at IS NULL AND datetime(refunded_at) >= datetime('now', ?)${guild}
+    GROUP BY day`).all(`-${days} days`, ...args);
   const map = new Map();
   for (const row of gross) map.set(row.day, { day: row.day, gross: row.total, refunded: 0 });
   for (const row of refunds) {
