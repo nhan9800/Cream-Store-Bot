@@ -206,4 +206,14 @@ describe('review before payment', () => {
     expect(JSON.stringify(user.channelFixture.send.mock.calls)).not.toContain('secret provider detail');
     expect(mocks.close).not.toHaveBeenCalled();
   });
+
+  it('shows a typed username exactly, to the customer and to staff', async () => {
+    mocks.product = { ...mocks.product, product_key: 'other' };
+    const user = interaction(), note = 'Username Locket: _nguyen_van*a_';
+    await startCheckout(user, { productId: 1, note });
+    expect(last(user.editReply)).toContain(`\`${note}\``);
+    await press(user, 'wallet');
+    expect(mocks.createOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ note }));
+    expect(user.channelFixture.send.mock.calls.map(([message]) => message.content).join('\n')).toContain(`\`${note}\``);
+  });
 });

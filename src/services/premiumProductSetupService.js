@@ -343,8 +343,8 @@ export async function handlePremiumProductInteraction(interaction) {
 
   // Handle modals
   if (customId === 'product:locket:modal_buy') {
-    const username = interaction.fields.getTextInputValue('username');
-    
+    const username = interaction.fields.getTextInputValue('username').trim();
+
     const product = getProductByName('WEB', 'Locket Gold — 1 năm');
     if (!product) return interaction.reply({ content: `${createEmojiResolver(interaction.guildId)('status_warn')} Sản phẩm không khả dụng.`, flags: 64, allowedMentions: { parse: [] } });
 

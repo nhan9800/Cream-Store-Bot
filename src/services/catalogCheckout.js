@@ -43,6 +43,8 @@ const pending = new Map();
 
 const money = (value) => `${Number(value).toLocaleString('vi-VN')}đ`;
 const plain = (value, max = 300) => String(value ?? '').replace(/[*_`~|<>\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+/** Customer-typed details (a Locket username may contain _ or *) must reach staff exactly as typed. */
+const verbatim = (value) => `\`${String(value ?? '').replace(/`/g, "'").replace(/\s+/g, ' ').trim().slice(0, 300)}\``;
 const text = (...rows) => new TextDisplayBuilder().setContent(rows.filter(Boolean).join('\n'));
 const line = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
 const card = (accent, ...parts) => {
@@ -126,7 +128,7 @@ export function buildCheckoutReview({ guildId, product, quantity, unitPrice, bal
     text(`${E('order_product')} **Sản phẩm:** ${product.name}`,
       `${E('icon_duration')} **Thời hạn:** ${aiProductDuration(product)}`,
       `${E('panel_warranty')} **Bảo hành:** ${catalogWarrantyText(product) ?? 'chưa ghi trên bảng giá, bạn hỏi shop trước khi mua'}`,
-      note && `${E('icon_doc')} **Thông tin gửi shop:** ${plain(note)}`),
+      note && `${E('icon_doc')} **Thông tin gửi shop:** ${verbatim(note)}`),
     line(),
     text(`${E('payment_money')} **Đơn giá:** ${money(unitPrice)} × ${quantity}`, `### Tổng thanh toán: ${money(total)}`,
       `${E('icon_wallet')} **Ví của bạn:** ${money(balance)} · ${enough ? `còn ${money(balance - total)} sau khi trả` : `thiếu ${money(total - balance)}`}`),
@@ -282,7 +284,7 @@ async function announceOrder({ interaction, guildConfig, channel, ticket, order,
 
   const { container, flags } = buildTicketWelcomeV2(ticket.ticket_code, user.id, 'ORDER', order.order_code, product.name, guildId);
   await channel.send({ components: [container, ...buildTicketControlComponents(ticket.id, user.id)], flags });
-  await channel.send({ content: `${E('cenar_verified')} <@${user.id}> — Đơn hàng **${order.order_code}** đã được tạo!${order.note ? `\n> ${E('cenar_support')} ${plain(order.note)}` : ''}`,
+  await channel.send({ content: `${E('cenar_verified')} <@${user.id}> — Đơn hàng **${order.order_code}** đã được tạo!${order.note ? `\n> ${E('cenar_support')} ${verbatim(order.note)}` : ''}`,
     allowedMentions: { users: [user.id], parse: [] } }).catch(() => null);
   if (isCtv) await channel.send(buildCtvPriorityNotice(guildId, user.id, order, [guildConfig.support_role_id, guildConfig.shipper_role_id])).catch(() => null);
 
