@@ -67,6 +67,8 @@ export async function execute(interaction) {
           { name: `${E('icon_number')} Lượt dùng tối đa`, value: maxUses > 0 ? `${maxUses}` : 'Không giới hạn', inline: true },
           { name: `${E('icon_calendar')} Hết hạn`, value: expires || 'Không', inline: true },
         )
+        // No checkout reads these codes, so staff must take the discount off themselves.
+        .setDescription('Khách chưa tự nhập được mã này. Khi khách đưa mã, nhân viên lên đơn bằng `/order` và điền `gia_tien` là giá đã giảm.')
         .setTimestamp();
 
       await interaction.reply(buildLegacyFeatureCard({ embeds: [embed], ephemeral: true }));
