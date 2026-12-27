@@ -136,7 +136,7 @@ export async function execute(member) {
     const verifyChannel  = guild.channels.cache.find(c => (c.name.includes('xác-minh') || c.name === 'verify') && c.type === ChannelType.GuildText);
     const bangGiaChan    = guild.channels.cache.find(c => (c.name.includes('bảng-giá') || c.name === 'pricing')
       && (c.type === ChannelType.GuildText || (isServer1 && c.type === ChannelType.GuildForum)));
-    const hoTroChan      = guild.channels.cache.find(c => (c.name.includes('hỗ-trợ') || c.name === 'support-center') && c.type === ChannelType.GuildText && !c.name.startsWith('ticket'));
+    const hoTroChan      = guild.channels.cache.find(c => (/tạo-ticket|hỗ-trợ/.test(c.name) || c.name === 'support-center') && c.type === ChannelType.GuildText && !c.name.startsWith('ticket'));
 
     const accountAgeDays = Math.floor((Date.now() - user.createdTimestamp) / 86400000);
     const accountAgeText = international

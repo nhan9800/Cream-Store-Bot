@@ -13,6 +13,9 @@ import { createTicket } from '../src/services/ticketService.js';
 import { createOrder, getOrderByCode, setOrderStatus } from '../src/services/orderService.js';
 import { updateOrderFieldsRaw } from '../src/services/v11DbHelpers.js';
 import { memberOrders } from '../src/services/memberCare.js';
+import { attachMemberCare } from '../src/services/memberOrderCare.js';
+import { buildCustomerOrderView } from '../src/services/orderCustomerView.js';
+import { orderRefundStatus } from '../src/services/orderRefundStatus.js';
 import { recordPaidOrderRefund } from '../src/services/paidOrderRefundService.js';
 import { openStandardRefundCase } from '../src/services/refundCaseService.js';
 import { buildOrderCompletedV2, buildOrderCreatedV2, buildPaymentQrV2, buildWarrantySelectV2 } from '../src/utils/embeds.js';
@@ -122,5 +125,31 @@ describe('warranty saved on the order', () => {
     recordPaidOrderRefund(db, { orderCode: code, guildId: GUILD, actorId: 'manager', action: 'REFUNDED', amount: refundCase.quote.refund });
     expect(row().refund).toMatchObject({ stage: 'PAID', amount: refundCase.quote.refund });
     expect(row('323456789012345678')).toBeUndefined();
+  });
+
+  it('gives the website the same warranty and refund facts, for the owner only', () => {
+    const { order_code: code } = create({ warrantyText: 'Bảo hành 7 ngày' });
+    db.prepare("UPDATE orders SET payment_status='PAID', amount_paid=100000 WHERE order_code=?").run(code);
+    setOrderStatus(code, 'COMPLETED');
+    db.prepare("UPDATE orders SET completed_at='2026-12-01T00:00:00.000Z', expiry_at='2027-01-01T00:00:00.000Z' WHERE order_code=?").run(code);
+    const view = (options = { includeOwnership: true }) => { const order = getOrderByCode(code); return buildCustomerOrderView(order, { ...options, refund: orderRefundStatus(order) }); };
+    const list = () => { const rows = [getOrderByCode(code)]; attachMemberCare(rows); return rows[0]; };
+    const warranty = { text: 'Bảo hành 7 ngày', none: false, until: '2026-12-08T00:00:00.000Z' };
+    expect(view()).toMatchObject({ warranty, refund: null });
+    expect(list()).toMatchObject({ warranty, refund: null });
+    expect(view({})).not.toHaveProperty('warranty');
+    expect(view({})).not.toHaveProperty('refund');
+
+    const { quote: { refund: amount } } = openStandardRefundCase(db, { orderCode: code, guildId: GUILD, actorId: 'manager', reasonCode: 'SHOP_FAULT' });
+    expect(view().refund).toEqual({ stage: 'AWAITING_DETAILS', amount, at: null });
+    db.prepare("UPDATE order_refund_cases SET stage='READY_TO_PAY', accepted_quote_revision=quote_revision WHERE order_code=?").run(code);
+    expect(list().refund).toEqual({ stage: 'READY_TO_PAY', amount, at: null });
+    recordPaidOrderRefund(db, { orderCode: code, guildId: GUILD, actorId: 'manager', action: 'REFUNDED', amount });
+    expect(list().refund).toEqual({ stage: 'PAID', amount, at: expect.stringMatching(/^2\d{3}-.*Z$/) });
+    expect(orderRefundStatus({ ...getOrderByCode(code), customer_id: '323456789012345678' })).toBeNull();
+  });
+
+  it('does not promise a discount for a review', () => {
+    expect(text(buildOrderCompletedV2(create(), 'staff'))).not.toContain('giảm giá');
   });
 });

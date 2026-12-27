@@ -568,7 +568,7 @@ function buildSuccessPage(username, roleGranted, roleName, errorMsg, guildName) 
     ${roleGranted ? `
     <div class="steps">
       <div class="step"><span class="step-icon">&rarr;</span><span class="step-text">Xem bảng giá sản phẩm trong kênh <strong>bảng-giá</strong></span></div>
-      <div class="step"><span class="step-icon">&rarr;</span><span class="step-text">Mở ticket mua hàng trong kênh <strong>hỗ-trợ</strong></span></div>
+      <div class="step"><span class="step-icon">&rarr;</span><span class="step-text">Mở ticket mua hàng trong kênh <strong>tạo-ticket</strong></span></div>
       <div class="step"><span class="step-icon">&rarr;</span><span class="step-text">Tham gia trò chuyện trong kênh <strong>thảo-luận</strong></span></div>
     </div>
     ` : ''}

@@ -1,4 +1,5 @@
 import { decrypt, isEncrypted } from '../utils/crypto.js';
+import { orderCoverage } from '../utils/orderCoverage.js';
 
 function clean(value, max = 500) {
   if (value === null || value === undefined) return null;
@@ -42,12 +43,22 @@ function deliveryFor(order) {
   };
 }
 
+/** The promise saved on the order, for the website. Null when an older order has none. */
+export function orderWarrantyView(order) {
+  const { text, none, until } = orderCoverage(order);
+  return text ? { text, none, until: until?.toISOString() ?? null } : null;
+}
+
+/** The website shows dates itself, so a stored second becomes an ISO time. */
+export const orderRefundView = refund => (refund
+  ? { stage: refund.stage, amount: Number(refund.amount) || 0, at: refund.at ? new Date(refund.at * 1000).toISOString() : null } : null);
+
 /**
  * Strict allowlist for customer order views. Raw database rows contain payment
  * metadata and encrypted credentials, so they must never be spread into an API
  * response.
  */
-export function buildCustomerOrderView(order, { includeDelivery = false, includeOwnership = false, progress, reviewSubmitted } = {}) {
+export function buildCustomerOrderView(order, { includeDelivery = false, includeOwnership = false, progress, refund, reviewSubmitted } = {}) {
   const view = {
     order_code: clean(order?.order_code, 48),
     ...(includeOwnership ? {
@@ -76,6 +87,7 @@ export function buildCustomerOrderView(order, { includeDelivery = false, include
     discord_original_price: Number(order?.discord_original_price) || null,
     discord_nitro_eligible: Number(order?.discord_nitro_eligible) === 1,
     ...(includeDelivery ? { delivered_account: deliveryFor(order) } : {}),
+    ...(includeOwnership ? { warranty: orderWarrantyView(order), refund: orderRefundView(refund) } : {}),
     ...(includeOwnership && progress ? { order_progress: progress } : {}),
     ...(includeOwnership && typeof reviewSubmitted === 'boolean' ? { review_submitted: reviewSubmitted } : {}),
   };

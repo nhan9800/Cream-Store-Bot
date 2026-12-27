@@ -86,6 +86,7 @@ import { scheduleFeedbackTicketAutoClose } from './feedbackService.js';
 import { getOrderByCode, hasSubmittedFeedback, submitFeedback } from './orderService.js';
 import { isDiscordCustomerId, resolveOrderCustomer } from './orderCustomerIdentity.js';
 import { buildCustomerOrderView } from './orderCustomerView.js';
+import { orderRefundStatus } from './orderRefundStatus.js';
 import { getOrderProgress } from './orderProgressService.js';
 import { readLatestTicketTranscript, readTranscriptArchive } from './transcriptService.js';
 import {
@@ -935,7 +936,7 @@ export function registerBotApiRoutes(app) {
                     total_amount, amount_paid, payment_provider, payment_status,
                     payment_code, status, status_changed_at,
                     duration_months, duration_days, expiry_at,
-                    paid_at, completed_at, delivered_at, created_at, updated_at
+                    paid_at, completed_at, delivered_at, created_at, updated_at, warranty_text
                 FROM orders
                 WHERE 1=1
             `;
@@ -1031,7 +1032,7 @@ export function registerBotApiRoutes(app) {
             data: buildCustomerOrderView(order, {
                 includeDelivery: canAccess,
                 includeOwnership: canAccess,
-                ...(canAccess ? { progress: getOrderProgress(order), reviewSubmitted: hasSubmittedFeedback(order) } : {}),
+                ...(canAccess ? { progress: getOrderProgress(order), refund: orderRefundStatus(order), reviewSubmitted: hasSubmittedFeedback(order) } : {}),
             }),
         });
     });
