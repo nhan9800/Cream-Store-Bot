@@ -3,7 +3,7 @@ vi.mock('../src/utils/emojiHelper.js', () => ({
   createEmojiResolver: () => (slot) => `<:test_${slot}:100000000000000000>`,
   withButtonEmoji: (button) => button,
 }));
-import { quoteCard } from '../src/services/refundManagerCards.js';
+import { quoteCard, statsCard } from '../src/services/refundManagerCards.js';
 
 const order = { order_code: 'CN_123456', product_name: 'Test plan', customer_id: '223456789012345678' };
 const serialize = (quote) => JSON.stringify(quoteCard({ guildId: '123456789012345678', order, quote,
@@ -43,5 +43,18 @@ describe('manager refund quote readback', () => {
     expect(raw).toContain('48.3/548 ngày');
     expect(raw).toContain('Phí hoàn 30%');
     expect(raw).not.toContain('NaN');
+  });
+});
+
+describe('refund statistics', () => {
+  const card = (cancelled) => JSON.stringify(statsCard({ guildId: '123456789012345678', label: 'Tháng này', cancelled,
+    revenue: { gross: 500000, paidOrders: 2, net: 400000 },
+    refunds: { count: 1, refunded: 100000, retained: 0, usage: 0, fees: 0, other: 0, needsReview: 0, byReason: [], byProduct: [] },
+  }).components.map(c => c.toJSON()));
+
+  it('names the cancelled orders that still hold the money of a customer', () => {
+    const raw = card({ count: 3, amount: 210000, rows: [{ orderCode: 'CN_100012', amount: 70000, createdAt: 1772323200 }] });
+    for (const value of ['3 đơn · 210.000 VND', '`CN_100012` · 70.000 VND · <t:1772323200:d>', 'và 2 đơn cũ hơn', '/quanly-don']) expect(raw).toContain(value);
+    expect(card({ count: 0, amount: 0, rows: [] })).not.toContain('Đơn đã hủy');
   });
 });

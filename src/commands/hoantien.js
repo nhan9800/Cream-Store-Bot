@@ -8,7 +8,7 @@ import { PaidOrderRefundError } from '../services/paidOrderRefundService.js';
 import { updateOrderLogMessage } from '../services/notificationService.js';
 import { emitStaffLog } from '../services/staffLogService.js';
 import {
-  getActiveRefund, getRefundSummary, getRevenueSummary, MAX_REFUND_FEE_PERCENT, MAX_REFUND_OTHER_ITEMS, previewOrderRefund, REFUND_REASONS, RefundLedgerError,
+  getActiveRefund, getPaidCancelledOrders, getRefundSummary, getRevenueSummary, MAX_REFUND_FEE_PERCENT, MAX_REFUND_OTHER_ITEMS, previewOrderRefund, REFUND_REASONS, RefundLedgerError,
 } from '../services/refundLedgerService.js';
 import { getRefundCase, refundReview } from '../services/geminiRefundService.js';
 import { openStandardRefundCase } from '../services/refundCaseService.js';
@@ -104,7 +104,8 @@ export async function execute(interaction) {
     if (sub === 'thong-ke') {
       const period = refundPeriod(interaction.options.getString('thoi_gian', true));
       const range = { from: period.from, to: period.to, guildId };
-      await reply(statsCard({ guildId, label: period.label, revenue: getRevenueSummary(db, range), refunds: getRefundSummary(db, range) }));
+      await reply(statsCard({ guildId, label: period.label, revenue: getRevenueSummary(db, range), refunds: getRefundSummary(db, range),
+        cancelled: getPaidCancelledOrders(db, { guildId }) }));
       return;
     }
 

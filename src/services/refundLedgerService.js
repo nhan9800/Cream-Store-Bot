@@ -386,6 +386,23 @@ export function getRevenueSummary(db, { guildId, from, to } = {}) {
 }
 
 /**
+ * Cancelled orders whose money the shop received and that no refund record explains. Revenue leaves them out,
+ * so without this list the money shows up in no report at all. Always for all time: age is not an answer.
+ */
+export function getPaidCancelledOrders(db, { guildId, limit = 15 } = {}) {
+  ensureRefundLedger(db);
+  const has = (name) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+  const where = `FROM orders o WHERE o.guild_id = ? AND o.status = 'CANCELLED' AND o.payment_status = 'PAID' AND o.amount_paid > 0
+    AND NOT EXISTS (SELECT 1 FROM order_refunds r WHERE r.order_code = o.order_code AND r.voided_at IS NULL)
+    ${has('wallet_transactions') ? `AND NOT EXISTS (SELECT 1 FROM wallet_transactions w WHERE w.guild_id = o.guild_id
+      AND w.related_code = o.order_code AND w.amount > 0 AND upper(w.type) LIKE '%REFUND%')` : ''}`;
+  const totals = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(o.amount_paid), 0) AS amount ${where}`).get(guildId);
+  const rows = db.prepare(`SELECT o.order_code AS orderCode, o.amount_paid AS amount, unixepoch(o.created_at) AS createdAt ${where}
+    ORDER BY o.created_at DESC LIMIT ?`).all(guildId, limit);
+  return { ...totals, rows };
+}
+
+/**
  * Report dates chosen on the website. A plain date means that whole day in Vietnam;
  * anything that is not a date is ignored.
  */
