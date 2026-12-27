@@ -5,6 +5,7 @@ import { getOrderByCode } from '../services/orderService.js';
 import { updateOrderLogMessage } from '../services/notificationService.js';
 import { openWarrantyTicket } from '../services/warrantyService.js';
 import { isStaffMember } from '../utils/permissions.js';
+import { isTelegramCustomer } from '../utils/telegramCustomer.js';
 
 export const data = new SlashCommandBuilder()
   .setName('baohanh')
@@ -35,6 +36,11 @@ export async function execute(interaction) {
 
   if (!isOwner && !isStaff) {
     await interaction.reply({ content: `${E('status_warn')} Bạn không có quyền mở bảo hành cho đơn này.`, ephemeral: true });
+    return;
+  }
+
+  if (isTelegramCustomer(order.customer_id)) {
+    await interaction.reply({ content: `${E('status_info')} Đơn ${orderCode} mua trong bot Telegram nên không mở ticket ở đây. Khách bấm **Báo lỗi, bảo hành** ở đơn trong bot, chủ shop gõ \`/baohanh\` tại đó để xử lý.`, ephemeral: true });
     return;
   }
 

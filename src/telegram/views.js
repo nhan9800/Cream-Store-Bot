@@ -61,7 +61,7 @@ const CHANNEL_NOTE = {
   BOT_NOT_ADMIN: 'Bot chưa là quản trị viên có quyền đăng tin trong kênh, nên khách chưa xem được giá.',
 };
 
-export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, channel = null, noelFrom = null, ctv = false } = {}) {
+export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, claims = 0, channel = null, noelFrom = null, ctv = false } = {}) {
   return { media: 'home', caption: lines(
     ui.name(), '', `<b>Chào ${clip(firstName, 40) || 'bạn'}, mua hàng chỉ 3 bước</b>`,
     box(`${ui.e('cart')} Chọn gói bạn cần`,
@@ -70,7 +70,7 @@ export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting =
     `${ui.e('search')} Tìm nhanh: gõ tên gói, ví dụ <code>capcut 12 tháng</code>`,
     waiting !== null && CHANNEL_NOTE[channel] && `\n${ui.e('alert')} <i>${CHANNEL_NOTE[channel]}</i>`),
   keyboard: [
-    ...(waiting === null ? [] : [[ui.button('gift', `Đơn chờ bạn giao · ${waiting}`, go('dlist'), 'primary')], [ui.button('rocket', 'Đăng thông báo', go('news'))]]),
+    ...(waiting === null ? [] : [[ui.button('gift', `Đơn chờ bạn giao · ${waiting}`, go('dlist'), 'primary')], ...(claims ? [[ui.button('shield', `Bảo hành · ${claims}`, go('wlist'), 'danger')]] : []), [ui.button('rocket', 'Đăng thông báo', go('news'))]]),
     [ui.button('cart', 'Mua hàng', go('shop'), 'success')],
     ...(noelFrom ? [[ui.button('gift', `Giá Noel · từ ${money(noelFrom)}`, go('noel'), 'danger')]] : []),
     [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ui.button('search', 'Tìm gói', go('find'))],
@@ -196,17 +196,22 @@ export function quoteView(ui, quote, offer) {
 }
 
 export function orderState(order) {
-  if (order.status === 'PENDING_PAYMENT') return 'unpaid';
+  // Old Discord orders say PENDING. The website shows both the same way.
+  if (['PENDING_PAYMENT', 'PENDING'].includes(order.status)) return 'unpaid';
   if (['CANCELLED', 'REFUNDED'].includes(order.status)) return 'closed';
+  // Both happen to delivered orders, so they are read before the delivery.
+  if (order.status === 'REFUND_PENDING') return 'review';
+  if (['WARRANTY_OPEN', 'WARRANTY'].includes(order.status)) return 'warranty';
   if (order.status === 'COMPLETED' || order.deliveryStatus === 'DELIVERED') return 'done';
-  if (['REVIEW', 'BLOCKED'].includes(order.deliveryStatus) || ['REFUND_PENDING', 'FAILED'].includes(order.status)) return 'review';
+  if (['REVIEW', 'BLOCKED'].includes(order.deliveryStatus) || order.status === 'FAILED') return 'review';
   return order.hasGoods ? 'ready' : 'working';
 }
-export const STATE_MEDIA = Object.freeze({ unpaid: 'qr', working: 'work', ready: 'work', review: 'work', done: 'done', closed: 'home' });
+export const STATE_MEDIA = Object.freeze({ unpaid: 'qr', working: 'work', ready: 'work', review: 'work', warranty: 'work', done: 'done', closed: 'home' });
 const STATE_TEXT = {
   unpaid: ['clock', 'Chờ thanh toán'], working: ['loading', 'Đang chuẩn bị hàng'],
-  ready: ['rocket', 'Đang giao'], review: ['tools', 'Shop đang kiểm tra'], done: ['check', 'Đã giao'], closed: ['cross', 'Đã đóng'],
+  ready: ['rocket', 'Đang giao'], review: ['tools', 'Shop đang kiểm tra'], warranty: ['shield', 'Đang bảo hành'], done: ['check', 'Đã giao'], closed: ['cross', 'Đã đóng'],
 };
+const stateText = order => (order.status === 'REFUND_PENDING' ? ['price', 'Đang hoàn tiền'] : STATE_TEXT[orderState(order)]);
 
 /** The buyer never sees supplier names, balances or internal error codes. */
 export function orderView(ui, order, state = orderState(order)) {
@@ -216,6 +221,7 @@ export function orderView(ui, order, state = orderState(order)) {
     working: `${ui.e('check')} <b>Shop đã nhận tiền, đang chuẩn bị hàng</b>`,
     ready: `${ui.e('rocket')} <b>Hàng đã sẵn sàng, đang gửi cho bạn</b>`,
     review: refunding ? `${ui.e('price')} <b>Đơn đang được hoàn tiền</b>` : `${ui.e('tools')} <b>Shop đang kiểm tra đơn của bạn</b>`,
+    warranty: `${ui.e('shield')} <b>Shop đang xử lý bảo hành</b>`,
     done: `${ui.e('party')} <b>Đơn đã giao xong</b>`,
     closed: `${ui.e('cross')} <b>${order.status === 'REFUNDED' ? 'Đơn đã hoàn tiền' : 'Đơn đã hủy'}</b>`,
   }[state];
@@ -223,13 +229,16 @@ export function orderView(ui, order, state = orderState(order)) {
     working: 'Shop sẽ gửi hàng vào chat này, cần thêm thông tin thì shop hỏi bạn tại đây. Bạn không cần chuyển thêm hay đặt lại.', ready: 'Hàng đang được gửi vào chat này.',
     review: !refunding ? 'Tiền và đơn của bạn đã được ghi nhận. Cần gấp thì bấm Hỗ trợ và gửi mã đơn.'
       : order.refundCaseId ? 'Shop đã gửi bảng tính vào chat này. Chưa thấy thì bấm Xem bảng tính.' : 'Shop sẽ gửi bảng tính vào chat này để bạn xem trước.',
-    done: order.hasDelivery ? 'File hàng nằm ngay trong chat. Bạn có thể lấy lại bất cứ lúc nào.' : 'Shop đã giao hàng cho bạn. Chưa thấy hàng thì bấm Hỗ trợ và gửi mã đơn.',
+    warranty: 'Shop đã nhận báo lỗi và sẽ trả lời ngay trong chat này. Cần nói thêm thì bấm Hỗ trợ.',
+    done: order.renewed ? 'Đơn đã được bảo hành. Nếu shop đã gửi tài khoản mới thì dùng tin mới nhất trong chat, không dùng file cũ.'
+      : order.hasDelivery ? 'File hàng nằm ngay trong chat. Bạn có thể lấy lại bất cứ lúc nào.' : 'Shop đã giao hàng cho bạn. Chưa thấy hàng thì bấm Hỗ trợ và gửi mã đơn.',
     closed: order.paymentStatus === 'UNPAID' || order.paymentStatus === 'CANCELLED' ? 'Mã QR cũ không còn dùng được. Vui lòng không chuyển tiền vào mã đó.' : 'Cần đối chiếu thì bấm Hỗ trợ và gửi mã đơn.',
   }[state];
   const code = order.orderCode;
   const actions = {
     unpaid: [[ui.button('qr', 'Lấy mã QR', go(`pay:${code}`), 'success')], [ui.button('cross', 'Hủy đơn', go(`stop:${code}`), 'danger')]],
-    done: order.hasDelivery ? [[ui.button('gift', 'Nhận lại file', go(`file:${code}`), 'success'), ui.button('key', 'Hiện mã', go(`show:${code}`))]] : [],
+    done: [...(order.hasDelivery ? [[ui.button('gift', 'Nhận lại file', go(`file:${code}`), 'success'), ui.button('key', 'Hiện mã', go(`show:${code}`))]] : []),
+      ...(order.canClaim ? [[ui.button('shield', 'Báo lỗi, bảo hành', go(`wask:${code}`))]] : [])],
     closed: [[ui.button('cart', 'Mua gói khác', go('shop'), 'success')]],
     ...(order.refundCaseId ? { review: [[ui.button('receipt', 'Xem bảng tính', go(`rview:${order.refundCaseId}`), 'success')]] } : {}),
   }[state] ?? [[ui.button('refresh', 'Cập nhật', go(`view:${code}`), 'primary')]];
@@ -269,10 +278,10 @@ export function ordersView(ui, orders, page, hasMore) {
     keyboard: [[ui.button('cart', 'Mua hàng', go('shop'), 'success')], linkedRow(ui), homeRow(ui)] };
   return { media: 'home', caption: lines(`${ui.e('receipt')} <b>Đơn của bạn</b>`, '',
     ...orders.map(order => {
-      const [icon, text] = STATE_TEXT[orderState({ ...order, hasGoods: order.hasDelivery })];
+      const [icon, text] = stateText({ ...order, hasGoods: order.hasDelivery });
       return `${ui.e(icon)} <code>${esc(order.orderCode)}</code> · ${text}\n${clip(order.productName, 60)} · ${money(order.totalAmount)}`;
     })),
-  keyboard: [...orders.map(order => [ui.button(STATE_TEXT[orderState({ ...order, hasGoods: order.hasDelivery })][0], `${order.orderCode} · ${label(order.productName, 26)}`, go(`view:${order.orderCode}`))]),
+  keyboard: [...orders.map(order => [ui.button(stateText({ ...order, hasGoods: order.hasDelivery })[0], `${order.orderCode} · ${label(order.productName, 26)}`, go(`view:${order.orderCode}`))]),
     ...(page || hasMore ? [[...(page ? [ui.button('back', 'Mới hơn', go(`orders:${page - 1}`))] : []), ...(hasMore ? [ui.button('next', 'Cũ hơn', go(`orders:${page + 1}`))] : [])]] : []),
     linkedRow(ui), homeRow(ui)] };
 }
@@ -285,7 +294,7 @@ export function linkedOrdersView(ui, link, orders, page, hasMore, { websiteUrl }
   keyboard: [...(websiteUrl ? [[ui.button('globe', 'Mở website', { url: websiteUrl })]] : []), [ui.button('back', 'Đơn của tôi', go('orders:0')), ...homeRow(ui)]] };
   return { media: 'home', caption: lines(`${ui.e('globe')} <b>Đơn Discord, website</b>${link.discordName ? ` · <code>${esc(link.discordName)}</code>` : ''}`, '',
     ...(orders.length ? orders.map(order => {
-      const [icon, text] = STATE_TEXT[orderState(order)];
+      const [icon, text] = stateText(order);
       return `${ui.e(icon)} <code>${esc(order.orderCode)}</code> · ${text}\n${clip(order.productName, 60)} · ${money(order.totalAmount)} · ${when(order.createdAt)}\n`;
     }) : [`Chưa có đơn nào${page ? ' ở trang này' : ''}.`])),
   keyboard: [...(page || hasMore ? [[...(page ? [ui.button('back', 'Mới hơn', go(`web:${page - 1}`))] : []), ...(hasMore ? [ui.button('next', 'Cũ hơn', go(`web:${page + 1}`))] : [])]] : []),
@@ -320,7 +329,7 @@ keyboard: [...(websiteUrl ? [[ui.button('globe', 'Đăng ký làm CTV', { url: n
 export const helpView = (ui, { canTalk, websiteUrl, groupUrl = null }) => ({ media: 'home', caption: lines(`${ui.e('support')} <b>${canTalk ? 'Shop nghe đây, bạn nhắn ngay tại chat này' : 'Cần shop giúp?'}</b>`,
   box(canTalk && `${ui.e('next')} Gõ câu hỏi, gửi ảnh hoặc file như chat bình thường`,
     `${ui.e('receipt')} Hỏi về đơn thì kèm mã <code>CN_…</code>`,
-    `${ui.e('shield')} Bảo hành theo điều kiện ghi trên từng đơn`,
+    `${ui.e('shield')} Gói bị lỗi: mở Đơn của tôi, chọn đơn, bấm “Báo lỗi, bảo hành”`,
     `${ui.e('price')} Đổi ý khi chưa giao: hoàn 50% hoặc đổi sang gói khác`,
     `${ui.e('alert')} Che mã và mật khẩu trước khi gửi ảnh`),
   canTalk ? `Bot thả ${ui.e('like')} là shop đã nhận tin. Shop trả lời ngay trong chat này.` : 'Mở website để liên hệ shop.'),

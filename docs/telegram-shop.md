@@ -26,7 +26,7 @@ Check `telegramShop` in the bot health response: `status` should be `READY` and 
 
 ## Discord and website orders
 
-"Đơn của tôi" → "Đơn Discord, website" lists the orders of a linked Discord account: code, pack, total, state and date, never goods or logins. The buyer types `/telegram` in the Discord server and presses the private button (one use, ten minutes). One Discord account opens in one Telegram account; the newest link wins. "Ngắt nối" in Telegram or `/telegram huy_noi:True` on Discord ends it. Only a hash of the button's code is stored.
+"Đơn của tôi" → "Đơn Discord, website" lists the orders of a linked Discord account: code, pack, total, state and date, never goods or logins. The buyer types `/telegram` in the Discord server, or presses "Nối bot Telegram" on the website's account page (`POST /api/bot/telegram/link`), and gets a private button (one use, ten minutes). One Discord account opens in one Telegram account; the newest link wins. "Ngắt nối" in Telegram or `/telegram huy_noi:True` on Discord ends it. Only a hash of the button's code is stored.
 
 ## Hand an order over (owner)
 
@@ -37,6 +37,19 @@ When a payment arrives, the bot sends the owner one card per order. `/don`, or t
 - **"Đã giao riêng"** closes an order that was delivered outside the bot, after a confirmation.
 
 An order that is paid but not handed over after 30 minutes gets a reminder, then again every three hours. All late orders share one message with a button each; a new reminder replaces the old one, and it disappears when nothing is late. From 23:00 to 07:00 it arrives without a sound.
+
+## Warranty claims
+
+A delivered order shows "Báo lỗi, bảo hành" while its warranty runs. An order sold without warranty, or whose warranty has ended, says so instead; an order whose terms carry no date this code can read is left to the owner. The dates come from `src/utils/orderCoverage.js`, the same rule Discord uses.
+
+1. The buyer's next message, text or photo, is the claim. It is forgotten after 30 minutes, on a restart, or when they press another button or use a command.
+2. The owner gets a card with that message first. Only then does the order become `WARRANTY_OPEN`, so a claim that did not arrive changes nothing and the buyer can send it again.
+3. Replying to the card talks to the buyer, also to send a new account. Such a reply is copied, never stored: "Nhận lại file" still returns the first file, and the order card says to use the newest message.
+4. "Đã bảo hành xong" and "Không bảo hành" ask once more, then use `reviewOrderWarranty`, the decision of a Discord warranty ticket. Refund calculations therefore treat the waiting time the same way.
+
+- `/baohanh`, or the button on the owner's home screen, lists open claims. `/baohanh` on Discord refuses these orders, because the buyer has no Discord account to add to a ticket.
+- The buyer hears the result once, also when staff decide it elsewhere. An order that goes to a refund gets the refund messages instead.
+- `telegram_shop_warranties` holds the owner's card per order, never what the buyer wrote. `src/telegram/warranties.js` holds the messages.
 
 ## Refunds
 
