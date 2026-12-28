@@ -100,7 +100,7 @@ export async function handlePriceListSelect(interaction) {
       for (const [original, price] of NITRO_DECOR_TIERS) {
         desc += '> • ' + original.toLocaleString('vi-VN') + 'đ ' + arrow + ' `' + price.toLocaleString('vi-VN') + 'đ`\n';
       }
-      desc += 'Chỉ gửi liên kết vật phẩm. Giữ kín mật khẩu, OTP và mã dự phòng.\n\n';
+      desc += 'Gửi liên kết vật phẩm để shop báo giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.\n\n';
 
       desc += `${bullet} **Dành cho acc "KHÔNG" Nicho**\n`;
       desc += `> • 79.000đ ${arrow} \`35.000đ\`\n`;
@@ -109,7 +109,7 @@ export async function handlePriceListSelect(interaction) {
       desc += `> • 141.000đ ${arrow} \`90.000đ\`\n`;
       desc += `> • 146.000đ ${arrow} \`95.000đ\`\n`;
       desc += `> • 189.000đ ${arrow} \`110.000đ\`\n`;
-      desc += 'Chỉ gửi liên kết vật phẩm. Giữ kín mật khẩu, OTP và mã dự phòng.\n\n';
+      desc += 'Gửi liên kết vật phẩm để shop báo giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.\n\n';
 
       desc += `${bullet} **Dạng gip(bấm là nhận)**\n`;
       desc += `> • 66.000đ ${arrow} \`40.000đ\`\n`;

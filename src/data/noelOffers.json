@@ -5,7 +5,7 @@
   "endsAt": "2027-01-02T00:00:00+07:00",
   "ticketUrl": "https://discord.com/channels/1282637033340403754/1514607020098191393",
   "delivery": "Gửi tên gói và thời hạn bạn muốn mua. Shop sẽ kiểm tra điều kiện và xác nhận giá trong ticket trước khi bạn thanh toán.",
-  "security": "Nếu gói cần xác minh, bạn chuẩn bị 2FA theo hướng dẫn của shop và giữ kín mã dự phòng, OTP và mật khẩu.",
+  "security": "Đơn Nitro, Decor cần mã dự phòng Discord: bạn chỉ gửi trong ticket hoặc khung chat riêng của đơn, xong đơn thì tạo bộ mã mới. Không gửi mật khẩu hay mã ở kênh chung hoặc tin nhắn riêng.",
   "groups": [
     {
       "id": "discord",
