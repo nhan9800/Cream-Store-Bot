@@ -87,7 +87,7 @@ describe('current-catalog shop relaunch presentation', () => {
       .map((product, index) => ({ id: index + 1, name: product.name, key: product.product_key || String(index),
         price: product.price, originalPrice: product.original_price || 0, service_type: product.service_type, warranty: product.warranty_policy || '' }));
     const payloads = buildShopRelaunchPayloads({ products, E });
-    expect(payloads).toHaveLength(3);
+    expect(payloads).toHaveLength(4);
     const text = payloads.map(shopRelaunchPublicationInternals.textOf).join('\n');
     expect(text).toContain('850.000đ'); expect(text).toContain('530.000đ');
     expect(text).toContain('~~66.000đ~~ **25.000đ**');

@@ -95,11 +95,11 @@ function buildOfficialCtvPricePanel(guildId) {
 
   const youtube = new ContainerBuilder().setAccentColor(accentFor('danger'));
   youtube.addTextDisplayComponents(new TextDisplayBuilder().setContent([
-    `## ${E('brand_youtube')} YouTube Premium · Hai mức hỗ trợ`,
+    `## ${E('brand_youtube')} YouTube Premium · Ba loại`,
     officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.youtube),
     '',
-    `${E('cenar_verified')} Loại 1 dành cho tài khoản chưa từng xử lý lỗi đổi nhóm 12 tháng. Loại 2 hỗ trợ lỗi này và hỗ trợ thêm lại trong ngày nếu bị mất quyền Family. Áp dụng điều kiện của Google.`,
-    `${E('status_warn')} Dòng gia hạn/đổi Family mỗi tháng đã dừng bán từ ngày 01/09/2026. Đơn cũ vẫn được lưu để shop đối soát và hỗ trợ theo chính sách chuyển đổi.`,
+    `${E('cenar_verified')} Loại 1 dành cho tài khoản chưa từng xử lý lỗi đổi nhóm 12 tháng. Loại 2 hỗ trợ lỗi này và hỗ trợ thêm lại trong ngày nếu bị mất quyền Family. Loại 3 cần Gmail chưa từng vào nhóm gia đình khác, xong trong 24 giờ. Áp dụng điều kiện của Google.`,
+    `${E('status_warn')} Dòng đổi Family mỗi tháng đã dừng bán từ ngày 01/09/2026. Đơn cũ vẫn được lưu để shop đối soát và hỗ trợ theo chính sách chuyển đổi.`,
   ].join('\n')));
 
   const spotify = new ContainerBuilder().setAccentColor(accentFor('warning'));
