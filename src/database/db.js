@@ -155,6 +155,34 @@ export function initDatabase() {
       closed_by_id TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS support_warranty_transfers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      source_ticket_id INTEGER NOT NULL UNIQUE,
+      source_channel_id TEXT NOT NULL,
+      source_opened_at TEXT NOT NULL,
+      source_type TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      order_code TEXT,
+      prompt_message_id TEXT,
+      status TEXT NOT NULL CHECK(status IN ('ASKED','CONFIRMED','DONE','FAILED','DECLINED')),
+      target_ticket_id INTEGER,
+      target_channel_id TEXT,
+      transcript_id INTEGER,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      confirmed_at TEXT,
+      completed_at TEXT,
+      issue TEXT,
+      issue_since TEXT,
+      worker TEXT,
+      lease_until INTEGER,
+      delivered TEXT NOT NULL DEFAULT '{}',
+      pending TEXT,
+      source_snapshot TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_support_warranty_resume ON support_warranty_transfers(status, guild_id);
+
     CREATE TABLE IF NOT EXISTS ticket_response_metrics (
       ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
       guild_id TEXT NOT NULL,
@@ -1992,12 +2020,12 @@ export const DEFAULT_PRODUCT_CATALOG = [
     ...NITRO_DECOR_PRODUCTS.filter(product => product.aliases.length),
 
     // Decor Trang Trí - Không Nitro
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 35k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 35000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 79000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 60k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 60000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 105000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 80k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 80000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 131000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 90k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 90000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 141000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 95k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 95000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 146000 },
-    { name: 'Decor Discord (Acc Không Nitro) - Gói 110k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Chỉ gửi liên kết vật phẩm để shop đối chiếu. Giữ kín mật khẩu, OTP và mã dự phòng.', price: 110000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 189000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 35k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Gửi liên kết vật phẩm để shop đối chiếu giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.', price: 35000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 79000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 60k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Gửi liên kết vật phẩm để shop đối chiếu giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.', price: 60000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 105000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 80k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Gửi liên kết vật phẩm để shop đối chiếu giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.', price: 80000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 131000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 90k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Gửi liên kết vật phẩm để shop đối chiếu giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.', price: 90000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 141000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 95k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Gửi liên kết vật phẩm để shop đối chiếu giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.', price: 95000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 146000 },
+    { name: 'Decor Discord (Acc Không Nitro) - Gói 110k', description: 'Trang trí hồ sơ cho tài khoản CHƯA CÓ Nitro. Gửi liên kết vật phẩm để shop đối chiếu giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.', price: 110000, duration_months: 1, service_type: 'decor', emoji: 'brand_discord', original_price: 189000 },
 
     // Decor Trang Trí - Dạng Gift
     { name: 'Decor Discord Dạng Gift - Gói 50k', description: 'Trang trí hồ sơ dạng Gift (bấm nhận ngay). Tiết kiệm tối đa.', price: 50000, duration_months: 1, service_type: 'decor', emoji: '🎁', original_price: 66000 },

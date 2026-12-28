@@ -60,7 +60,7 @@ export function buildScamRecoveryDmV2({ guildId, quarantineMinutes }) {
     `${E('icon_search')} **5.** Quét malware, gỡ extension/trình duyệt lạ và không quét QR hay chạy file do người lạ gửi.`,
     '',
     `${E('cenar_cooldown')} Quyền nhắn tin được cách ly tối đa **${quarantineMinutes} phút** và tự mở lại; bạn **không bị ban khỏi server**. Nếu đã bảo mật xong sớm, hãy liên hệ staff để được gỡ cách ly.`,
-    `-# ${E('cenar_support')} Cenar Store không bao giờ yêu cầu token Discord, mã dự phòng hoặc QR đăng nhập của bạn.`,
+    `-# ${E('cenar_support')} Cenar Store không bao giờ hỏi token Discord hay QR đăng nhập. Mã dự phòng chỉ dùng cho đơn Nitro, Decor bạn đã đặt và chỉ gửi trong ticket riêng của đơn đó.`,
   ].join('\n')));
 
   const accountButton = withButtonEmoji(

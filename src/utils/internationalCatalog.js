@@ -94,6 +94,8 @@ export function translateProductDescription(value) {
     .replace(/Theo ghi nhận của shop, đa số tài khoản dùng được từ 2 tuần trở lên; đây là ghi nhận thực tế, phạm vi bảo hành vẫn là 12 giờ\./g, 'The shop reports that most accounts last 2 weeks or longer; this is shop-reported experience, and warranty coverage remains 12 hours.')
     .replace(/<a?:[A-Za-z0-9_]+:\d+>/g, '')
     .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/Gửi liên kết vật phẩm để shop đối chiếu giá/gi, 'Send the item link so the shop can confirm the price')
+    .replace(/Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới/gi, 'This order needs Discord backup codes: send them only in the private ticket of your order, then create new codes once it is done')
     .replace(/Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng khi mua/gi, 'Please provide the account credentials and 4–5 backup codes after ordering')
     .replace(/Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng/gi, 'Please provide the account credentials and 4–5 backup codes')
     .replace(/Đăng nhập gia hạn/gi, 'Login-based renewal')

@@ -27,7 +27,7 @@ export const NITRO_DECOR_PRODUCTS = NITRO_DECOR_TIERS.map(([original_price, pric
     name: packageName(price / 1000),
     // Match old rows by their previous name, preserving order links and catalog IDs.
     aliases: legacy ? [packageName(legacy)] : [],
-    description: 'Decor và Nameplate cho tài khoản đã có Nitro. Gửi liên kết vật phẩm để shop đối chiếu giá. Giữ kín mật khẩu, mã OTP và mã dự phòng.',
+    description: 'Decor và Nameplate cho tài khoản đã có Nitro. Gửi liên kết vật phẩm để shop đối chiếu giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.',
     price, original_price, duration_months: 1, service_type: 'decor', emoji: 'icon_sparkle',
   };
 });

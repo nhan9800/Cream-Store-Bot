@@ -61,6 +61,7 @@ describe('Store 1 ticket intake', () => {
     const support = interaction('ticket:intake:form:support', { topic: 'Đăng nhập', issue: 'Cần hướng dẫn' });
     await handleTicketIntakeInteraction(support);
     expect(mocks.create).toHaveBeenCalledWith(support, 'SUPPORT', null, { intake: { title: 'Hỗ trợ',
+      supportForm: expect.objectContaining({ topic: 'Đăng nhập', issue: 'Cần hướng dẫn' }),
       text: `### ${icon('mic')} Hỗ trợ\n${icon('location')} **Chủ đề** · Đăng nhập\n${icon('edit')} **Nội dung** · Cần hướng dẫn` } });
   });
 

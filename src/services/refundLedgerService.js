@@ -122,14 +122,15 @@ export function orderHasTerm(order) {
 /**
  * Service window of an order: start at delivery/completion, end at expiry or
  * start + plan duration, cut off when the customer asked for the refund.
- * `downtimeMs` is time spent waiting for warranty; it is not used service.
+ * `downtimeMs` is time spent waiting for warranty and `lostMs` is time the item was already broken
+ * before the buyer reported it. Neither is used service: used + lost + waiting = cutoff - start.
  */
-export function serviceWindow(order, cutoffAt, downtimeMs = 0) {
+export function serviceWindow(order, cutoffAt, downtimeMs = 0, lostMs = 0) {
   const start = instant(order.completed_at) || instant(order.delivered_at);
-  if (!Number.isFinite(start)) return { start: null, end: null, cutoff: null, usedMs: 0, totalMs: 0, downtimeMs: 0 };
+  if (!Number.isFinite(start)) return { start: null, end: null, cutoff: null, usedMs: 0, totalMs: 0, downtimeMs: 0, lostMs: 0 };
   if (!orderHasTerm(order)) {
     const asked = Number.isFinite(instant(cutoffAt)) ? instant(cutoffAt) : Date.now();
-    return { start, end: null, cutoff: Math.max(asked, start), usedMs: 0, totalMs: 0, downtimeMs: 0, noTerm: true };
+    return { start, end: null, cutoff: Math.max(asked, start), usedMs: 0, totalMs: 0, downtimeMs: 0, lostMs: 0, noTerm: true };
   }
   let end = instant(order.expiry_at);
   if (!Number.isFinite(end) || end <= start) {
@@ -139,7 +140,8 @@ export function serviceWindow(order, cutoffAt, downtimeMs = 0) {
   const cutoffMs = Number.isFinite(instant(cutoffAt)) ? instant(cutoffAt) : Date.now();
   const cutoff = Math.min(Math.max(cutoffMs, start), end);
   const downtime = Math.min(Math.max(0, Number(downtimeMs) || 0), cutoff - start);
-  return { start, end, cutoff, usedMs: cutoff - start - downtime, totalMs: end - start, downtimeMs: downtime };
+  const lost = Math.min(Math.max(0, Number(lostMs) || 0), cutoff - start - downtime);
+  return { start, end, cutoff, usedMs: cutoff - start - downtime - lost, totalMs: end - start, downtimeMs: downtime, lostMs: lost };
 }
 
 /**
@@ -160,7 +162,8 @@ export function normalizeOtherItems(items = []) {
   });
 }
 
-export function quoteStandardRefund(order, { reasonCode, feePercent, otherDeduction = 0, otherItems = [], cutoffAt, downtimeMs = 0 } = {}) {
+export function quoteStandardRefund(order, { reasonCode, feePercent, otherDeduction = 0, otherItems = [], cutoffAt, downtimeMs = 0,
+  lostMs = 0, failedAt = null } = {}) {
   const paid = Number(order.amount_paid);
   if (order.payment_status !== 'PAID' || !Number.isSafeInteger(paid) || paid < 1) {
     throw new RefundLedgerError('Đơn chưa có số tiền đã nhận để tính hoàn.');
@@ -173,7 +176,7 @@ export function quoteStandardRefund(order, { reasonCode, feePercent, otherDeduct
   const items = named.length && plain > 0 ? [...named, { label: 'Khấu trừ khác', amount: plain }] : named;
   const other = plain + named.reduce((sum, item) => sum + item.amount, 0);
   if (!Number.isSafeInteger(other) || other < 0 || other > paid) throw new RefundLedgerError('Khấu trừ khác không hợp lệ.');
-  const window = serviceWindow(order, cutoffAt, downtimeMs);
+  const window = serviceWindow(order, cutoffAt, downtimeMs, lostMs);
   const usageDeduction = window.totalMs > 0 ? Number(BigInt(paid) * BigInt(Math.round(window.usedMs)) / BigInt(Math.round(window.totalMs))) : 0;
   // Deductions never exceed what was paid: fee and other are capped by what is left.
   const feeAmount = Math.min(Math.floor((paid * Math.round(fee * 100)) / 10000), paid - usageDeduction);
@@ -194,6 +197,7 @@ export function quoteStandardRefund(order, { reasonCode, feePercent, otherDeduct
     usedMs: Math.round(window.usedMs),
     totalMs: Math.round(window.totalMs),
     downtimeMs: Math.round(window.downtimeMs),
+    ...(failedAt ? { failedAt: isoOrNull(instant(failedAt)), lostMs: Math.round(window.lostMs) } : {}),
     ...(window.noTerm ? { noTerm: true } : {}),
     start: isoOrNull(window.start),
     end: isoOrNull(window.end),
@@ -209,20 +213,62 @@ function refundRequestedAt(db, order) {
   return row?.created_at || (order.status === 'REFUND_PENDING' ? order.status_changed_at : null);
 }
 
-/** Warranty waiting time between delivery and the refund request, from the order's own status history. */
-function orderDowntime(db, order, cutoffAt) {
-  const start = instant(order.completed_at) || instant(order.delivered_at);
-  if (!Number.isFinite(start)
-    || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='order_status_history'").get()) return 0;
+const hasTable = (db, name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+
+/**
+ * When the buyer first asked in a support ticket that was then moved to warranty: the wait starts there.
+ * Only support tickets count. A purchase ticket was opened before the item even worked.
+ */
+export function supportWaitStart(db, orderCode) {
+  if (!hasTable(db, 'support_warranty_transfers')) return null;
+  return db.prepare(`SELECT source_opened_at FROM support_warranty_transfers
+    WHERE order_code = ? AND status = 'DONE' AND source_type = 'SUPPORT' ORDER BY id DESC LIMIT 1`).get(orderCode)?.source_opened_at ?? null;
+}
+
+function warrantyHistory(db, order) {
+  if (!hasTable(db, 'order_status_history')) return [];
   const history = db.prepare('SELECT new_status, reason, created_at FROM order_status_history WHERE order_code = ? ORDER BY id')
     .all(order.order_code).filter((event) => Number.isFinite(instant(event.created_at)));
-  // Waiting after the plan had already ended took nothing away from the customer.
-  return warrantyDowntime(history, start, serviceWindow(order, cutoffAt).cutoff, { skipRejected: true });
+  const asked = supportWaitStart(db, order.order_code);
+  const at = instant(asked);
+  // Placed right before the claim it became, so it can only make that same wait start earlier.
+  const claim = Number.isFinite(at) ? history.findIndex((event) => /^WARRANTY(_OPEN)?$/.test(event.new_status) && instant(event.created_at) >= at) : -1;
+  if (claim < 0) return history;
+  const from = Math.max(at, claim ? instant(history[claim - 1].created_at) : at);
+  return [...history.slice(0, claim), { new_status: 'WARRANTY_OPEN', reason: null, support: true, created_at: new Date(from).toISOString() }, ...history.slice(claim)];
+}
+
+/**
+ * Time the item was broken before the buyer opened a warranty ticket. `failedAt` is the date a manager
+ * verified; the buyer's own words in the ticket never move money by themselves.
+ */
+function lostBeforeReport(order, history, { cutoffAt, failedAt, downtimeMs }) {
+  const window = serviceWindow(order, cutoffAt);
+  const failed = instant(failedAt);
+  if (!Number.isFinite(failed)) throw new RefundLedgerError('Ngày bắt đầu hỏng không đọc được. Nhập dạng 20/12/2026 hoặc 20/12/2026 14:30.');
+  if (window.start === null) throw new RefundLedgerError('Đơn chưa giao nên không trừ thời gian dùng, không cần nhập ngày hỏng.');
+  if (window.noTerm) throw new RefundLedgerError('Gói này không có ngày hết hạn nên không trừ thời gian dùng, không cần nhập ngày hỏng.');
+  if (failed < window.start || failed > window.cutoff) throw new RefundLedgerError('Ngày bắt đầu hỏng phải nằm giữa ngày giao và ngày dừng tính của đơn.');
+  const waitedBefore = Math.min(downtimeMs, warrantyDowntime(history, window.start, failed, { skipRejected: true }) ?? 0);
+  return Math.max(0, window.cutoff - failed - (downtimeMs - waitedBefore));
 }
 
 export function previewOrderRefund(db, order, options = {}) {
   const cutoffAt = options.cutoffAt ?? refundRequestedAt(db, order);
-  return quoteStandardRefund(order, { ...options, cutoffAt, downtimeMs: options.downtimeMs ?? orderDowntime(db, order, cutoffAt) });
+  const start = instant(order.completed_at) || instant(order.delivered_at);
+  const history = Number.isFinite(start) ? warrantyHistory(db, order) : [];
+  // Waiting after the plan had already ended took nothing away from the customer.
+  const downtimeMs = options.downtimeMs ?? (Number.isFinite(start)
+    ? warrantyDowntime(history, start, serviceWindow(order, cutoffAt).cutoff, { skipRejected: true }) : 0);
+  const lostMs = options.lostMs ?? (options.failedAt ? lostBeforeReport(order, history, { cutoffAt, failedAt: options.failedAt, downtimeMs }) : 0);
+  const quote = quoteStandardRefund(order, { ...options, cutoffAt, downtimeMs, lostMs });
+  const support = history.find((event) => event.support);
+  if (support && options.downtimeMs == null) quote.supportWaitFrom = support.created_at;
+  // A claim finished after that date may mean the item worked again: the manager must look at it.
+  const failed = instant(options.failedAt);
+  const repaired = Number.isFinite(failed) ? history.findLast((event, index) => event.new_status === 'COMPLETED'
+    && event.reason !== 'Warranty rejected' && /^WARRANTY/.test(history[index - 1]?.new_status ?? '') && instant(event.created_at) > failed) : null;
+  return repaired ? { ...quote, repairedAt: isoOrNull(instant(repaired.created_at)) } : quote;
 }
 
 /**

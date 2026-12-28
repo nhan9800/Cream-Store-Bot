@@ -43,8 +43,28 @@ export function recordSupportMessage(db, ticket, message, staff) {
     .run(message.author.id, at, at, ticket.id, ticket.guild_id, at);
 }
 
+// Keep the original request time, including when an existing warranty is reused.
+// Retain the source measurements for audit, but count only the destination.
+export function carrySupportRequest(db, sourceId, targetId) {
+  db.prepare(`INSERT INTO ticket_response_metrics
+    (ticket_id,guild_id,first_request_ms,first_reply_ms,first_staff_id,waiting_since_ms,last_event_ms)
+    SELECT ?,guild_id,first_request_ms,first_reply_ms,first_staff_id,waiting_since_ms,last_event_ms
+    FROM ticket_response_metrics WHERE ticket_id=?
+    ON CONFLICT(ticket_id) DO UPDATE SET
+      first_request_ms=min(first_request_ms,excluded.first_request_ms),
+      first_staff_id=CASE WHEN first_reply_ms IS NULL OR excluded.first_reply_ms<first_reply_ms
+        THEN excluded.first_staff_id ELSE first_staff_id END,
+      first_reply_ms=coalesce(min(first_reply_ms,excluded.first_reply_ms),first_reply_ms,excluded.first_reply_ms),
+      waiting_since_ms=CASE WHEN first_reply_ms IS NULL AND excluded.first_reply_ms IS NULL
+        THEN coalesce(min(waiting_since_ms,excluded.waiting_since_ms),waiting_since_ms,excluded.waiting_since_ms)
+        WHEN excluded.last_event_ms > last_event_ms THEN excluded.waiting_since_ms ELSE waiting_since_ms END,
+      last_event_ms=max(last_event_ms,excluded.last_event_ms)`).run(targetId, sourceId);
+}
+
 const source = `FROM ticket_response_metrics r JOIN tickets t ON r.ticket_id=t.id AND r.guild_id=t.guild_id
-  WHERE r.guild_id=@guild AND t.ticket_type IN ('SUPPORT','WARRANTY')`;
+  WHERE r.guild_id=@guild AND t.ticket_type IN ('SUPPORT','WARRANTY')
+  AND NOT EXISTS (SELECT 1 FROM support_warranty_transfers x WHERE x.source_ticket_id=t.id
+    AND x.source_type='SUPPORT' AND x.status='DONE')`;
 const period = source + ' AND r.first_request_ms BETWEEN @start AND @now';
 
 export function readSupportQuality(db, guild, days, now = Date.now()) {
