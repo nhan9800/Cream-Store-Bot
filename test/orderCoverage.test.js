@@ -21,7 +21,9 @@ import { openStandardRefundCase } from '../src/services/refundCaseService.js';
 import { buildOrderCompletedV2, buildOrderCreatedV2, buildPaymentQrV2, buildWarrantySelectV2 } from '../src/utils/embeds.js';
 import { buildWarrantyCustomerConfirmV2, buildWarrantyLogV2 } from '../src/services/warrantyService.js';
 import { buildWarrantyOrderPicker } from '../src/utils/warrantyIntakeView.js';
-import { cleanWarrantyText, coverageText, orderCoverage } from '../src/utils/orderCoverage.js';
+import { catalogWarrantyText, cleanWarrantyText, coverageText, orderCoverage } from '../src/utils/orderCoverage.js';
+import { translateProductWarranty } from '../src/utils/internationalCatalog.js';
+import { readWebCatalog } from '../src/services/webCatalog.js';
 
 const GUILD = '1282637033340403754';
 const BUYER = '223456789012345678';
@@ -66,6 +68,30 @@ describe('warranty end date', () => {
     expect(coverageText(order, Date.parse('2026-12-03'))).toBe(`7 ngày theo công bố nguồn · đến ${end}`);
     expect(coverageText(order, Date.parse('2026-12-20'))).toBe(`7 ngày theo công bố nguồn · đã hết ngày ${end}`);
     expect(coverageText(DONE)).toBeNull();
+  });
+});
+
+describe('warranty in the catalogue', () => {
+  // Spotify is off sale and its warranty is still open, so it is left out until the shop sells it again.
+  const sold = () => readWebCatalog(db).filter(p => p.service_type !== 'decor' && !/spotify/i.test(p.name));
+
+  it('is stated for every package; decorations are bought once and have none', () => {
+    expect(sold().length).toBeGreaterThan(35);
+    expect(sold().filter(p => !catalogWarrantyText(p)).map(p => p.name)).toEqual([]);
+  });
+
+  it('lasts as long as the package for the groups the owner set on 2026-12-28', () => {
+    const groups = sold().filter(p => /nitro|server boost|netflix|capcut|gearup|office 365/i.test(p.name) || p.service_type === 'SERVICE');
+    expect(groups).toHaveLength(19);
+    for (const p of groups) {
+      const week = /7 Ngày/.test(p.name), warranty = catalogWarrantyText(p);
+      expect(warranty, p.name).toBe(week ? 'Full 7 ngày' : `Full ${p.duration_months} tháng`);
+      const plan = week ? { duration_days: 7, expiry_at: '2026-12-08T00:00:00.000Z' } : { duration_months: p.duration_months };
+      expect(until(warranty, plan), p.name).toBe(plan.expiry_at ?? DONE.expiry_at);
+      expect(translateProductWarranty(warranty), p.name).toMatch(/^Full \d+-(month|day) coverage$/);
+    }
+    // Staff sometimes save the week plan as one month; the warranty still ends after seven days.
+    expect(until('Full 7 ngày')).toBe('2026-12-08T00:00:00.000Z');
   });
 });
 

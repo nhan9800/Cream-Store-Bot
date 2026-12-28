@@ -71,6 +71,8 @@ export function translateProductWarranty(value) {
   return String(value || '')
     .replace(/Full (\d+) tháng · không bảo hành nếu tài khoản bị khóa/gi, 'Full $1-month subscription warranty; locked accounts are excluded')
     .replace(/Bảo hành theo điều khoản CDK iOS · không bảo đảm kích hoạt 100%/gi, 'Coverage follows the iOS CDK terms; activation is not guaranteed 100%')
+    .replace(/^Full (\d+) tháng$/gi, 'Full $1-month coverage')
+    .replace(/^Full (\d+) ngày$/gi, 'Full $1-day coverage')
     .replace(/^Bảo hành (\d+) giờ$/gi, '$1 hours of warranty')
     .replace(/^Bảo hành (\d+) ngày$/gi, '$1 days of warranty')
     .replace(/Bảo hành gói 1 tháng · không bảo hành tài khoản/gi, 'Subscription coverage for 1 month; the account is excluded')

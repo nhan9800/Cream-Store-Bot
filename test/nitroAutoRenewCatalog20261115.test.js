@@ -41,7 +41,7 @@ describe('Nitro annual package with two-month service cycles', () => {
       const rows = database.prepare('SELECT * FROM product_catalog WHERE product_key=?').all(key);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ id: first.id, price: 650000, duration_months: 12, service_type: 'GAME',
-        is_active: 1, original_price: 0, activation_method: 'OWN_ACCOUNT', ctv_price: null, warranty_policy: null });
+        is_active: 1, original_price: 0, activation_method: 'OWN_ACCOUNT', ctv_price: null, warranty_policy: 'Full 12 tháng' });
       expect(rows[0].name).toContain('12 Tháng'); expect(rows[0].name).toContain('2 Tháng/Lần');
       expect(rows[0].description).toContain('650.000đ cho toàn bộ 12 tháng');
       expect(rows[0].description).toContain('6 kỳ, mỗi kỳ 2 tháng');
