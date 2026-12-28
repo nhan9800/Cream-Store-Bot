@@ -155,6 +155,34 @@ export function initDatabase() {
       closed_by_id TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS support_warranty_transfers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      source_ticket_id INTEGER NOT NULL UNIQUE,
+      source_channel_id TEXT NOT NULL,
+      source_opened_at TEXT NOT NULL,
+      source_type TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      order_code TEXT,
+      prompt_message_id TEXT,
+      status TEXT NOT NULL CHECK(status IN ('ASKED','CONFIRMED','DONE','FAILED','DECLINED')),
+      target_ticket_id INTEGER,
+      target_channel_id TEXT,
+      transcript_id INTEGER,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      confirmed_at TEXT,
+      completed_at TEXT,
+      issue TEXT,
+      issue_since TEXT,
+      worker TEXT,
+      lease_until INTEGER,
+      delivered TEXT NOT NULL DEFAULT '{}',
+      pending TEXT,
+      source_snapshot TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_support_warranty_resume ON support_warranty_transfers(status, guild_id);
+
     CREATE TABLE IF NOT EXISTS ticket_response_metrics (
       ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
       guild_id TEXT NOT NULL,

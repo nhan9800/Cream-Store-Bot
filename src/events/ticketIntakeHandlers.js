@@ -182,6 +182,7 @@ export async function handleTicketIntakeInteraction(interaction) {
     ].filter(([, , value]) => value)
       .map(([key, label, value]) => `${icon(key)} **${label}** · ${escapeMarkdown(value)}`)].join('\n');
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  await handleTicketCreate(interaction, type.toUpperCase(), null, { intake: { title, text } });
+  const intake = type === 'support' ? { title, text, supportForm: data } : { title, text };
+  await handleTicketCreate(interaction, type.toUpperCase(), null, { intake });
   return true;
 }

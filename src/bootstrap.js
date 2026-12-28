@@ -165,6 +165,11 @@ export async function buildClient({ serveStartupReads = false, connect = false, 
     // Defer optional FFmpeg/extractor setup until the store is online.
     void initializeMusicPlayer(readyClient).catch(() => null);
     const discordSafety = await startDiscordSafetyMonitor(readyClient);
+    if (config.supportToWarrantyEnabled) {
+      void import('./services/supportWarrantyTransferService.js')
+        .then(({ resumeWarrantyTransfers }) => resumeWarrantyTransfers(readyClient))
+        .catch(() => console.warn('[SUPPORT-WARRANTY] Không thể tiếp tục chuyển ticket.'));
+    }
     console.log('[DISCORD-SAFETY]', JSON.stringify(discordSafety));
     // Probe from this hosting process only after it owns the HTTP port. The
     // runtime restricts credentials to Store 1 and never submits a purchase.
