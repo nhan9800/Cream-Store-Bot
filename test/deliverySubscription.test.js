@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SPOTIFY_PRODUCTS } from '../src/config/spotifyIndividual.js';
+import { addOrderDuration } from '../src/utils/formatters.js';
 import { db, initDatabase } from '../src/database/db.js';
 import { decrypt, encrypt } from '../src/utils/crypto.js';
 import {
-  deleteSubscription, findSubscriptions, getSubscriptionById, getSubscriptionHistory, markCustomerResponse,
+  getSubscriptionProgress, deleteSubscription, findSubscriptions, getSubscriptionById, getSubscriptionHistory, markCustomerResponse,
 } from '../src/services/subscriptionService.js';
 import {
   backfillRecentDeliverySubscriptions,
@@ -40,6 +42,25 @@ describe('/giaohang subscription synchronization', () => {
     db.prepare('DELETE FROM tickets WHERE channel_id = ?').run(BACKFILL_TICKET_CHANNEL);
     if (originalEncryptionKey === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = originalEncryptionKey;
+  });
+
+  it('tracks email-only Spotify Family through the full 13 months even after redelivery', () => {
+    const order = { ...netflixOrder, order_code: ORDER_CODE + '_FAMILY', product_name: SPOTIFY_PRODUCTS[0].name,
+      service_type: 'spotify', duration_months: 13, delivered_at: '2027-01-31T12:00:00.000Z' };
+    const input = { order, gmailEmail: 'family@example.test' };
+    expect(() => buildDeliverySubscriptionInput({ order })).toThrow(/email/i);
+    expect(() => buildDeliverySubscriptionInput({ ...input, order: netflixOrder })).toThrow(/mật khẩu/);
+    const expiry = '2028-02-29T12:00:00.000Z';
+    expect(addOrderDuration(order.delivered_at, order).toISOString()).toBe(expiry);
+    try {
+      const sub = syncDeliverySubscription(input);
+      expect(sub).toMatchObject({ service_type: 'spotify_family', gmail_password: '', renewal_mode: 'full_paid',
+        total_duration_months: 13, renewal_cycle_months: 0, next_renewal_at: null, expiry_at: expiry });
+      expect(getSubscriptionProgress(sub)).toMatchObject({ nextAction: 'DISCONNECT', nextActionAt: expiry });
+      expect(syncDeliverySubscription(input)).toMatchObject({ id: sub.id, gmail_password: '', expiry_at: expiry });
+    } finally {
+      db.prepare('DELETE FROM subscription_accounts WHERE related_order_code = ?').run(order.order_code);
+    }
   });
 
   it('tracks Individual renewals without assigning old Family data', () => {

@@ -137,51 +137,52 @@ describe('Cenar price board V3', () => {
     expect(panels.find((panel) => panel.group.key === 'chatgpt')?.items.length).toBeGreaterThan(0);
     expect(panels.find((panel) => panel.group.key === 'gemini')?.items.length).toBeGreaterThan(0);
     expect(panels.find((panel) => panel.group.key === 'adobe')?.items.length).toBeGreaterThan(0);
-    expect(panels.find((panel) => panel.group.key === 'youtube_stable')?.items).toHaveLength(6);
+    expect(panels.find((panel) => panel.group.key === 'youtube_stable')?.items).toHaveLength(10);
     expect(panels.some((panel) => panel.group.key === 'youtube_family_switch')).toBe(false);
-    expect(panels.some((panel) => panel.group.key === 'spotify')).toBe(false);
+    expect(panels.find((panel) => panel.group.key === 'spotify')?.items).toHaveLength(1);
     expect(panels.find((panel) => panel.group.key === 'server_boost')?.items).toHaveLength(1);
     expect(panels.find((panel) => panel.group.key === 'netflix')?.items).toHaveLength(1);
     expect(panels.some((panel) => panel.group.key === 'other')).toBe(false);
   });
 
-  it('keeps paused Spotify out of public Discord and website catalog surfaces', () => {
-    const products = getActiveProducts(GUILD_ID).filter(p => p.product_key?.startsWith('spotify-premium-'));
-    const panels = buildPriceForumEntries(GUILD_ID, {}, getActiveProducts(GUILD_ID));
-    expect(products).toEqual([]);
-    expect(panels.some((panel) => panel.key === 'spotify')).toBe(false);
+  it('sells just the 13-month Spotify Family plan on the existing post', () => {
+    const products = getActiveProducts(GUILD_ID).filter(p => p.service_type === 'spotify');
+    expect(products).toMatchObject([{
+      product_key: 'spotify-premium-13-months', name: 'Spotify Premium 13 Tháng (Family riêng theo quốc gia)',
+      duration_months: 13, price: 380000, ctv_price: null, warranty_policy: 'Full 13 tháng',
+      original_price: 0, activation_method: 'OWN_ACCOUNT', is_featured: 1, emoji: 'brand_spotify',
+    }]);
+    const entry = buildPriceForumEntries(GUILD_ID, {}, products).find(p => p.key === 'spotify');
+    expect(entry.name).toBe('12 · Spotify Premium');
+    const english = buildPriceForumEntries('1070676180103086132', {}, products).find(p => p.key === 'spotify');
+    expect(serialize(english.payloads[0])).toContain('The shop does not need your password.');
+    expect(serialize(english.payloads[0])).not.toMatch(/Tháng|quốc gia|Individual/);
+    const text = serialize(entry.payloads[0]);
+    for (const phrase of ['380.000đ', 'product:select', 'Shop không cần mật khẩu.', '1–2 tài khoản', 'sống cùng địa chỉ',
+      'Shop có công cụ sao lưu playlist', 'Đơn cũ vẫn được hỗ trợ', products[0].description]) expect(text).toContain(phrase);
+    expect(text).not.toMatch(/Individual|gia hạn định kỳ/);
+    expect(entry.payloads[0].components.at(-1).toJSON().components[0].options)
+      .toMatchObject([{ value: String(products[0].id), label: products[0].name }]);
   });
 
-  it('keeps the number of every price post when Spotify pauses, so no second post is created', () => {
-    const names = products => buildPriceForumEntries(GUILD_ID, {}, products).map(entry => entry.name);
-    const paused = names(getActiveProducts(GUILD_ID));
-    const all = names(getActiveProducts(GUILD_ID, { includePaused: true }));
-    expect(all).toContain('12 · Spotify Premium Individual');
-    expect(paused).toEqual(all.filter(name => !name.includes('Spotify')));
-    expect(all.slice(-5).map(name => name.slice(0, 2))).toEqual(['13', '14', '15', '16', '17']);
-    const numbers = PRICE_GROUPS.map(group => group.post);
-    expect(new Set(numbers).size).toBe(PRICE_GROUPS.length);
-    expect(numbers).not.toContain(18);
-  });
-
-  it('marks the Spotify post as paused and brings the prices back when it reopens', () => {
-    const board = () => buildPriceForumEntries(GUILD_ID, {}, getActiveProducts(GUILD_ID, { includePaused: true }))
-      .find(entry => entry.key === 'spotify').payloads;
-    const [closed] = board();
-    const text = serialize(closed);
-    expect(text).toContain('Tạm ngưng nhận đơn mới');
-    expect(text).toContain('không tự rời nhóm Family');
-    expect(text).not.toMatch(/350\.000|500\.000|product:select/);
-    const buttons = closed.components.at(-1).toJSON().components;
-    expect(buttons.map(button => [button.label, button.disabled])).toEqual([
-      ['6 tháng · Tạm ngưng bán', true], ['12 tháng · Tạm ngưng bán', true]]);
-    expect(buttons.every(button => /^product:paused:\d+$/.test(button.custom_id))).toBe(true);
+  it('keeps the post numbers and shows one disabled button when Spotify is paused', () => {
     const services = config.pausedCatalogServices;
-    config.pausedCatalogServices = [];
+    config.pausedCatalogServices = ['spotify'];
     try {
-      const open = serialize(board()[0]);
-      expect(open).toContain('product:select');
-      expect(open).toContain('350.000đ');
+      const visible = buildPriceForumEntries(GUILD_ID, {}, getActiveProducts(GUILD_ID));
+      const all = buildPriceForumEntries(GUILD_ID, {}, getActiveProducts(GUILD_ID, { includePaused: true }));
+      expect(visible.map(p => p.name)).toEqual(all.filter(p => p.key !== 'spotify').map(p => p.name));
+      expect(all.slice(-5).map(p => p.name.slice(0, 2))).toEqual(['13', '14', '15', '16', '17']);
+      const numbers = PRICE_GROUPS.map(group => group.post);
+      expect(new Set(numbers).size).toBe(PRICE_GROUPS.length);
+      expect(numbers).not.toContain(18);
+      const [closed] = all.find(entry => entry.key === 'spotify').payloads;
+      expect(serialize(closed)).toContain('Tạm ngưng nhận đơn mới');
+      expect(serialize(closed)).toContain('Đơn cũ vẫn được hỗ trợ');
+      expect(serialize(closed)).not.toMatch(/380\.000|product:select/);
+      expect(closed.components.at(-1).toJSON().components).toMatchObject([
+        { label: '13 tháng · Tạm ngưng bán', disabled: true, custom_id: expect.stringMatching(/^product:paused:\d+$/) },
+      ]);
     } finally { config.pausedCatalogServices = services; }
   });
 
@@ -190,14 +191,14 @@ describe('Cenar price board V3', () => {
     const start = day => serialize(buildPricePortalPayload(GUILD_ID, {}, panels, Date.parse(day)));
     const during = start('2026-12-27T12:00:00+07:00');
     const onSale = getPriceBoardProducts(getActiveProducts(GUILD_ID)).filter(p => !/gemini/i.test(p.name)).length;
-    expect(during).toContain(`${panels.length - 2} danh mục · ${onSale} sản phẩm đang mở bán`);
+    expect(during).toContain(`${panels.length - 1} danh mục · ${onSale} sản phẩm đang mở bán`);
     expect(during).toContain('Noel cùng Cenar · 01/12/2026 – 01/01/2027');
     expect(during).not.toMatch(/Cenar Studio|Bàn Làm Việc/);
     expect(start('2027-01-01T23:59:00+07:00')).toContain('Xem giá Noel');
     expect(start('2027-01-02T00:00:00+07:00')).not.toMatch(/Noel/);
   });
 
-  it('keeps Spotify out of Discord and website catalogs while paused', () => {
+  it('hides legacy Spotify plans while keeping the Family offer', () => {
     const products = [
       ...getActiveProducts(GUILD_ID),
       {
@@ -223,10 +224,10 @@ describe('Cenar price board V3', () => {
     const spotify = publicProducts.filter((product) => String(product.product_key || '').startsWith('spotify-premium-'));
     const serialized = buildPriceBoardPayloads(GUILD_ID, {}, products).map(serialize).join('\n');
 
-    expect(spotify).toEqual([]);
+    expect(spotify).toMatchObject([{ product_key: 'spotify-premium-13-months' }]);
     expect(serialized).not.toContain('Spotify Premium Individual');
     expect(serialized).not.toContain('Spotify Premium Add Family');
-    expect(serialized).not.toContain('cenar_spotify');
+    expect(serialized).toContain('Spotify Premium 13 Tháng');
     expect(serialized).not.toContain('5 Slot Spotify');
     expect(serialized).not.toContain('Sản Phẩm Khác');
     expect(publicProducts.map((product) => product.name)).not.toContain('Sản Phẩm Chưa Phân Loại');
@@ -431,7 +432,7 @@ describe('Cenar price board V3', () => {
   it('keeps each YouTube support tier and duration tied to its own live product and price', () => {
     const products = getActiveProducts(GUILD_ID);
     const youtube = products.filter(product => /youtube premium/i.test(product.name));
-    expect(youtube).toHaveLength(6);
+    expect(youtube).toHaveLength(10);
     const entries = buildPriceForumEntries(GUILD_ID, {}, [...products, {
       ...youtube[0], id: 9999, product_key: 'youtube-premium-continuous-6-months',
     }]);
@@ -444,18 +445,24 @@ describe('Cenar price board V3', () => {
     expect(text).toContain('chưa từng xử lý lỗi');
     expect(text).toContain('hỗ trợ thêm lại trong ngày');
     expect(text).toContain('cùng địa chỉ');
+    expect(text).toContain('Gmail phải chưa từng vào nhóm gia đình nào, trừ nhóm của shop');
+    expect(text).toContain('gia hạn trong vòng 3 ngày');
+    expect(new Set(panel.components.at(-1).toJSON().components[0].options.map(option => option.emoji?.id ?? option.value)).size).toBe(10);
     expect(text).not.toContain('Ổn Định Cao');
     const menu = panel.components.at(-1).toJSON().components[0];
     expect(menu.custom_id).toBe('product:select');
-    expect(menu.options).toHaveLength(6);
-    const prices = [100000, 200000, 390000, 190000, 380000, 600000];
+    const plans = [
+      ['standard', 3, 100000], ['standard', 6, 200000], ['standard', 12, 390000],
+      ['priority', 3, 190000], ['priority', 6, 380000], ['priority', 12, 600000],
+      ['renewal', 1, 35000], ['renewal', 3, 130000], ['renewal', 6, 250000], ['renewal', 12, 390000],
+    ];
+    expect(menu.options).toHaveLength(plans.length);
     menu.options.forEach((option, i) => {
-      const tier = i < 3 ? 'standard' : 'priority';
-      const months = [3, 6, 12][i % 3];
-      const price = prices[i].toLocaleString('vi-VN') + 'đ';
+      const [tier, months, amount] = plans[i];
+      const price = amount.toLocaleString('vi-VN') + 'đ';
       const item = youtube.find(product => product.id === Number(option.value));
-      expect(item).toMatchObject({ product_key: `youtube-premium-${tier}-${months}-months`,
-        price: prices[i], duration_months: months, name: option.label });
+      expect(item).toMatchObject({ product_key: `youtube-premium-${tier}-${months}-month${months > 1 ? 's' : ''}`,
+        price: amount, duration_months: months, name: option.label });
       expect(option.description).toContain(price);
       expect(text).toContain(price);
     });
@@ -560,8 +567,8 @@ describe('Cenar price board V3', () => {
           continue;
         }
         if (container.components[0].content.includes('YouTube Premium')) {
-          expect(productBlocks).toHaveLength(2);
-          expect(block.content.match(/tháng  ·  \*\*[\d.]+đ\*\*/g)).toHaveLength(3);
+          expect(productBlocks).toHaveLength(3);
+          expect(block.content.match(/tháng  ·  \*\*[\d.]+đ\*\*/g)).toHaveLength(block.content.includes('Loại 3') ? 4 : 3);
           continue;
         }
         expect(block.content).toContain('**Giá bán:**');

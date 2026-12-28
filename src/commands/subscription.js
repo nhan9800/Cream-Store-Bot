@@ -38,7 +38,7 @@ export const data = new SlashCommandBuilder()
   .addSubcommand(s =>
     s.setName('list').setDescription('Xem danh sách subscriptions')
       .addStringOption(o => o.setName('loai').setDescription('Lọc theo loại').setRequired(false)
-        .addChoices({ name: 'Nitro', value: 'nitro' }, { name: 'Spotify Individual', value: 'spotify' }, { name: 'Spotify Family (đơn cũ)', value: 'spotify_family' }, { name: 'YouTube', value: 'youtube' }, { name: 'Netflix', value: 'netflix' }))
+        .addChoices({ name: 'Nitro', value: 'nitro' }, { name: 'Spotify Individual', value: 'spotify' }, { name: 'Spotify Family', value: 'spotify_family' }, { name: 'YouTube', value: 'youtube' }, { name: 'Netflix', value: 'netflix' }))
   )
   .addSubcommand(s =>
     s.setName('check').setDescription('Xem cần gia hạn trong N ngày tới')

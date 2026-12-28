@@ -1,4 +1,4 @@
-import { SPOTIFY_PRODUCTS, SPOTIFY_NOTE } from '../config/spotifyIndividual.js';
+import { SPOTIFY_PRODUCTS, SPOTIFY_NOTE, SPOTIFY_TICKET, SPOTIFY_NOTICE, SPOTIFY_SUPPORT, SPOTIFY_BACKUP } from '../config/spotifyIndividual.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -18,7 +18,7 @@ import { formatCurrency } from '../utils/formatters.js';
 import { fmt, subtext } from '../utils/embedHelpers.js';
 import { config } from '../config.js';
 import { isInternationalGuild } from '../utils/locale.js';
-import { formatInternationalPrice, translateCatalogGroup, translateProductName, translateProductWarranty, translateProductDescription } from '../utils/internationalCatalog.js';
+import { SPOTIFY_EN, formatInternationalPrice, translateCatalogGroup, translateProductName, translateProductWarranty, translateProductDescription } from '../utils/internationalCatalog.js';
 import { getNitroTrialEligibility, isNitroTrialProduct } from '../constants/nitroTrial.js';
 import { API_CREDIT_DURATION, isApiCreditProduct } from '../config/apiCreditCatalog.js';
 import { AUTOMATIC_PRICE_BOARD_PAUSED } from '../config/marketingAutomationPolicy.js';
@@ -115,7 +115,7 @@ export const PRICE_GROUPS = [
     match: (p) => Boolean(youtubeTier(p.product_key)),
   },
   {
-    key: 'spotify', post: 12, titleSlot: 'brand_spotify', title: 'Spotify Premium Individual', accent: 0x1DB954,
+    key: 'spotify', post: 12, titleSlot: 'brand_spotify', title: 'Spotify Premium', accent: 0x1DB954,
     note: SPOTIFY_NOTE,
     match: (p) => String(p.product_key || '').startsWith('spotify-premium-') || p.service_type === 'spotify',
   },
@@ -232,12 +232,12 @@ export function priceBoardFacts(product) {
 }
 
 export function groupPriceProducts(products) {
-  // Bảng giá công khai chỉ nhận hai gói Spotify chính thức. Dữ liệu Spotify
+  // Bảng giá công khai chỉ nhận gói Spotify chính thức. Dữ liệu Spotify
   // thủ công cũ được giữ trong DB phục vụ lịch sử đơn hàng nhưng không xuất bản.
   const visibleProducts = products.filter((product) => {
     const key = String(product.product_key || '');
     if (key.startsWith('youtube-premium-') && !youtubeTier(key)) return false;
-    const isSpotify = product.service_type === 'spotify' || /spotify/i.test(String(product.name || ''));
+    const isSpotify = key.startsWith('spotify-premium-') || product.service_type === 'spotify' || /spotify/i.test(String(product.name || ''));
     return !isSpotify || OFFICIAL_SPOTIFY_PRODUCT_KEYS.has(key);
   });
   const used = new Set();
@@ -370,8 +370,9 @@ function buildYouTubePanel(E, group, products, international) {
   const select = new StringSelectMenuBuilder().setCustomId('product:select')
     .setPlaceholder(international ? 'Choose your plan and duration' : 'Chọn loại và thời hạn YouTube Premium');
   line(`## ${E('brand_youtube')} YouTube Premium\n${icon('tip')} ${international ? 'Choose your support level, then your subscription length.' : group.note}`);
-  const markers = ['clock', 'calendar', 'duration', 'shield', 'diamond', 'crown'];
-  const options = ['play', 'music', 'playlist', 'star', 'verified', 'trophy'];
+  const markers = ['clock', 'calendar', 'duration', 'shield', 'diamond', 'crown', 'loop', 'reminder', 'expiry', 'expiry_date'];
+  const options = ['play', 'music', 'playlist', 'star', 'verified', 'trophy', 'refresh', 'group', 'home', 'heart'];
+  const slots = YOUTUBE_TIERS.flatMap(tier => Object.keys(tier.prices).map(months => `${tier.key}-${months}`));
   for (const [index, tier] of YOUTUBE_TIERS.entries()) {
     const plans = products.filter(p => youtubeTier(p.product_key) === tier)
       .sort((a, b) => a.duration_months - b.duration_months);
@@ -380,8 +381,8 @@ function buildYouTubePanel(E, group, products, international) {
     divide();
     const block = [`### ${icon('num' + (index + 1))} ${label}`, international ? tier.noteEn : tier.note];
     for (const product of plans) {
-      const slot = index * 3 + [3, 6, 12].indexOf(Number(product.duration_months));
-      const duration = product.duration_months + (international ? ' months' : ' tháng');
+      const slot = slots.indexOf(`${tier.key}-${product.duration_months}`);
+      const duration = product.duration_months + (international ? ` month${product.duration_months > 1 ? 's' : ''}` : ' tháng');
       const price = international ? formatInternationalPrice(product.price) : Number(product.price).toLocaleString('vi-VN') + 'đ';
       block.push(`> ${icon(markers[slot])} ${duration}  ·  **${price}**`);
       const emoji = E.component('cenar_ui27_' + options[slot]);
@@ -389,6 +390,7 @@ function buildYouTubePanel(E, group, products, international) {
         value: String(product.id), description: price + ' · ' + (international ? label : tier.support),
         ...(emoji ? { emoji } : {}) });
     }
+    if (tier.monthly) block.push(international ? tier.monthlyEn : tier.monthly);
     line(block.join('\n'));
   }
   divide();
@@ -452,11 +454,9 @@ const PAUSED_BOARDS = {
       '**Already purchased?** Please send your order number in a private ticket for warranty support.'],
   },
   spotify: {
-    title: 'Spotify Premium Individual',
-    vi: ['**Tạm ngưng nhận đơn mới**\nShop đang rà soát nguồn hàng và độ ổn định của dịch vụ. Cenar sẽ thông báo trước khi mở bán trở lại.',
-      '**Đang dùng gói đã mua tại shop?** Đơn cũ vẫn được theo dõi và bảo hành. Bạn giữ nguyên tài khoản, không tự rời nhóm Family. Nếu gói gặp lỗi, gửi mã đơn trong ticket riêng để được hỗ trợ.'],
-    en: ['**New orders paused**\nWe will announce it before sales resume.',
-      '**Already purchased?** Keep your account as it is and send your order number in a private ticket for warranty support.'],
+    title: 'Spotify Premium',
+    vi: ['**Tạm ngưng nhận đơn mới**', SPOTIFY_SUPPORT],
+    en: ['**New orders paused**', SPOTIFY_EN.support],
   },
 };
 
@@ -489,6 +489,7 @@ export function buildPriceGroupPayload(guildId, group, products) {
     && products.every(item => Number(item.original_price) > 0 && Number(item.price) > 0)) {
     return buildNitroDecorPanel(E, group, products);
   }
+  if (group.key === 'spotify') return buildSpotifyPanel(E, group, products[0], international);
   if (group.key === 'exitlag') return buildExitLagPanel(E, group, products, international);
   if (group.key === 'youtube_stable') return buildYouTubePanel(E, group, products, international);
   const groupArt = { decor_nitro: 'cenar_decor27_pink', decor_no_nitro: 'cenar_decor27_gold', services: 'cenar_code27_dev' }[group.key];
@@ -747,42 +748,32 @@ export async function publishPriceBoard(guild, { force = false, keepMessageIds =
   };
 }
 
-// Keep the approved migration notice for existing Family customers in forum
-// previews. Amounts and menu IDs are always read from the active catalog.
-function buildForumPages(guildId, group, items) {
-  if (guildId !== STORE_FORUMS.guildId || group.key !== 'spotify' || items.every(isPaused)
-    || items.length > 2 || !items.every(item => SPOTIFY_PRODUCTS.some(p =>
-      p.product_key === item.product_key && p.name === item.name
-      && p.duration_months === Number(item.duration_months) && p.activation_method === item.activation_method
-      && Number(item.price) > 0 && !(Number(item.original_price) > Number(item.price))))) {
-    return buildPriceGroupPages(guildId, group, items);
-  }
-  const E = createPriceBoardEmojiResolver(guildId);
+function buildSpotifyPanel(E, group, product, international) {
+  const price = international ? formatInternationalPrice(product.price) : Number(product.price).toLocaleString('vi-VN') + 'đ';
+  const name = international ? translateProductName(product.name) : product.name;
   const panel = new ContainerBuilder().setAccentColor(group.accent);
   const text = content => panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
   const separator = (divider, spacing) => new SeparatorBuilder().setDivider(divider).setSpacing(spacing);
+  text(`## ${E(group.titleSlot)} ${group.title}\n> ${E('cenar_ui27_user')} ${group.note}`);
+  panel.addSeparatorComponents(separator(true, SeparatorSpacingSize.Large));
   text([
-    `## ${E(group.titleSlot)} ${group.title}`,
-    `> ${E('cenar_ui27_user')} Nâng cấp ngay trên **tài khoản chính chủ** của bạn.`,
-    `> ${E('cenar_ui27_playlist')} Giữ nguyên playlist, không cần sao lưu hay chuyển tài khoản.`,
-    `> ${E('cenar_ui27_music_refresh')} Shop gia hạn định kỳ. Gói cá nhân không phụ thuộc nhóm Family nên hạn chế gián đoạn khi nhóm thay đổi.`,
+    `### ${E(group.titleSlot)} ${name}`,
+    `> ${E('payment_money')} **${international ? 'Price' : 'Giá bán'}:** **${price}**`,
+    `> ${E('cenar_ui27_clock')} **${international ? 'Duration' : 'Thời hạn'}:** ${getDurationText(product, international)}`,
+    `> ${E('cenar_ui27_ticket_open')} ${international ? SPOTIFY_EN.ticket : SPOTIFY_TICKET}`,
+    `> ${E('cenar_ui27_playlist')} ${international ? SPOTIFY_EN.backup : SPOTIFY_BACKUP}`,
+    subtext(international ? SPOTIFY_EN.notice : SPOTIFY_NOTICE),
   ].join('\n'));
-  const menu = new StringSelectMenuBuilder().setCustomId('product:select').setPlaceholder('Chọn thời hạn Spotify Individual');
-  for (const product of [...items].sort((a, b) => a.duration_months - b.duration_months)) {
-    const yearly = Number(product.duration_months) === 12;
-    const price = Number(product.price).toLocaleString('vi-VN') + 'đ';
-    const emoji = E.component(yearly ? 'cenar_ui27_sparkles' : 'cenar_ui27_play') || E.component(group.titleSlot);
-    panel.addSeparatorComponents(separator(true, SeparatorSpacingSize.Large));
-    text(`### ${E(yearly ? 'cenar_ui27_diamond' : 'cenar_ui27_clock')} ${product.duration_months} tháng  ·  **${price}**`);
-    menu.addOptions({ label: product.name, value: String(product.id), description: price + ' · Tài khoản chính chủ',
-      ...(emoji ? { emoji } : {}) });
-  }
   panel.addSeparatorComponents(separator(true, SeparatorSpacingSize.Small));
-  text(`${E('cenar_ui27_ticket_open')} **Đã mua Family trước đây?** Shop vẫn duy trì nhóm đang hoạt động. Nếu nhóm ngừng, gửi mã đơn trong ticket để shop tính thời gian Individual có thể quy đổi và trao đổi với bạn trước khi chuyển.`);
-  return [{
+  text(`${E('cenar_ui27_shield')} ${international ? SPOTIFY_EN.support : SPOTIFY_SUPPORT}`);
+  const emoji = E.component(group.titleSlot);
+  const menu = new StringSelectMenuBuilder().setCustomId('product:select')
+    .setPlaceholder(international ? 'Select Spotify Premium' : 'Chọn Spotify Premium')
+    .addOptions({ label: name, value: String(product.id), description: price, ...(emoji ? { emoji } : {}) });
+  return {
     flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] },
     components: [panel, separator(false, SeparatorSpacingSize.Large), new ActionRowBuilder().addComponents(menu)],
-  }];
+  };
 }
 
 export function buildPriceForumEntries(guildId, guildConfig, products = getActiveProducts(guildId)) {
@@ -794,7 +785,7 @@ export function buildPriceForumEntries(guildId, guildConfig, products = getActiv
       tagName: /nitro|boost|decor/.test(group.key) ? 'Discord'
         : /chatgpt|gemini|claude|adobe|creative/.test(group.key) ? 'AI & công việc'
           : /youtube|spotify|netflix|streaming/.test(group.key) ? 'Giải trí' : 'Dịch vụ',
-      payloads: buildForumPages(guildId, group, items),
+      payloads: buildPriceGroupPages(guildId, group, items),
     })),
   ];
 }

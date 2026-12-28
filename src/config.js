@@ -148,9 +148,7 @@ export function collectProductionConfigIssues({
 }
 
 const isStoreTwoEnvironment = getEnv('GUILD_ID') === '1070676180103086132';
-const pausedCatalogServicesEnv = process.env.PAUSED_CATALOG_SERVICES === undefined
-  ? 'spotify'
-  : (normalizeEnvValue(process.env.PAUSED_CATALOG_SERVICES) ?? '');
+const pausedCatalogServicesEnv = normalizeEnvValue(process.env.PAUSED_CATALOG_SERVICES) ?? '';
 
 export const config = {
   botToken: getEnv('BOT_TOKEN'),

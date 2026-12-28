@@ -500,7 +500,10 @@ describe('Telegram shop with the real order engine', () => {
     const published = new Map(readPublishedProducts().map(product => [`shop:${product.id}`, product.price]));
     expect(products().length).toBeGreaterThan(30);
     expect(products().every(product => published.get(product.productKey) === product.unitPriceVnd)).toBe(true);
-    expect(products().some(product => /decor|spotify/i.test(product.name))).toBe(false);
+    expect(products().some(product => /decor/i.test(product.name))).toBe(false);
+    expect(products().filter(product => /spotify/i.test(product.name))).toMatchObject([
+      { name: 'Spotify Premium 13 Tháng (Family riêng theo quốc gia)', unitPriceVnd: 380000 },
+    ]);
 
     const { productKey, name } = products().find(product => /netflix/i.test(product.name)), id = Number(productKey.slice(5));
     const saved = db.prepare('SELECT price FROM product_catalog WHERE id=?').get(id).price;

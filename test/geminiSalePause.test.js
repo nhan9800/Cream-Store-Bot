@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 const database = vi.hoisted(() => {
   const filename = './data/test-gemini-pause-' + process.pid + '-' + Date.now() + '.sqlite';
   Object.assign(process.env, {
-    ENV_FILE: '.env.pause-test-absent', DATABASE_PATH: filename, WEB_CHECKOUT_ENABLED: 'true',
+    ENV_FILE: '.env.pause-test-absent', PAUSED_CATALOG_SERVICES: 'spotify', DATABASE_PATH: filename, WEB_CHECKOUT_ENABLED: 'true',
     BOT_API_KEY: 'gemini-local-test-api-key', GUILD_ID: '1282637033340403754', PAYMENT_PROVIDER: 'VIETQR',
   });
   return filename;
@@ -34,6 +34,16 @@ afterAll(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
   db.close();
   for (const ext of ['', '-shm', '-wal']) fs.rmSync(database + ext, { force: true });
+});
+
+it('blocks stale checkout with PAUSED_CATALOG_SERVICES=spotify', async () => {
+  const item = db.prepare("SELECT id, price FROM product_catalog WHERE product_key = 'spotify-premium-13-months' AND is_active = 1").get();
+  const response = await fetch(url + '/web-orders', { method: 'POST',
+    headers: { ...headers, 'x-idempotency-key': 'spotify_paused_request_' + item.id },
+    body: JSON.stringify({ items: [{ id: String(item.id), quantity: 1, expected_price: item.price }],
+      paymentProvider: 'WALLET', contact: 'local test' }) });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ ok: false, code: 'PRODUCT_TEMPORARILY_PAUSED' });
 });
 
 it('keeps both plans visible and prevents stale web, Discord and staff orders', async () => {

@@ -88,7 +88,7 @@ export async function handleWarrantyProductSelect(interaction) {
     .setLabel('Loại sản phẩm cần bảo hành')
     .setStyle(TextInputStyle.Short)
     .setRequired(true)
-    .setPlaceholder('VD: Netflix Profile, Spotify Personal, ChatGPT Plus...')
+    .setPlaceholder('VD: Netflix Profile, Spotify Premium, ChatGPT Plus...')
     .setMaxLength(100);
 
   const accountInput = new TextInputBuilder()
@@ -323,7 +323,7 @@ export async function handleWarrantyButton(interaction, orderCode) {
     .setLabel('Loại sản phẩm cần bảo hành')
     .setStyle(TextInputStyle.Short)
     .setRequired(true)
-    .setPlaceholder('VD: Netflix Profile, Spotify Personal, ChatGPT Plus...')
+    .setPlaceholder('VD: Netflix Profile, Spotify Premium, ChatGPT Plus...')
     .setMaxLength(100);
 
   const accountInput = new TextInputBuilder()

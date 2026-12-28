@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SPOTIFY_PRODUCTS } from '../src/config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS } from '../src/config/youtubePremiumPlans.js';
 const mocks = vi.hoisted(() => ({ livePrice: 100000, product: {}, quote: vi.fn(), wallet: vi.fn(), createOrder: vi.fn(), pay: vi.fn(), ticket: vi.fn(), close: vi.fn(),
   qr: vi.fn(), openTicket: vi.fn(), flag: {}, ctv: false, locks: new Set() }));
@@ -70,7 +71,7 @@ describe('YouTube plan selection', () => {
     const user = interaction();
     await handleProductSelect(user);
     const modal = user.showModal.mock.calls[0][0].toJSON();
-    const tier = product.product_key.includes('priority') ? 'Loại 2 · Ưu tiên' : 'Loại 1 · Tiết kiệm';
+    const tier = { standard: 'Loại 1 · Tiết kiệm', priority: 'Loại 2 · Ưu tiên', renewal: 'Loại 3 · Family gia hạn' }[product.product_key.split('-')[2]];
     expect(modal.title).toBe(`YouTube · ${tier} · ${product.duration_months} tháng`);
     expect(modal.title.length).toBeLessThanOrEqual(45);
     expect(modal.custom_id).toBe('product:purchase:modal:1');
@@ -189,6 +190,17 @@ describe('review before payment', () => {
     expect(await text(() => { mocks.product.price = 100000; mocks.openTicket.mockReturnValue({ id: 7, channel_id: 'open' }); })).toContain('<#open>');
     expect(await text(() => { mocks.product.is_active = 0; })).toContain('không còn mở bán');
     untouched();
+  });
+
+  it('lets a CTV buy Spotify at retail when no partner price is set', async () => {
+    mocks.ctv = true;
+    mocks.product = { ...SPOTIFY_PRODUCTS[0], id: 1, is_active: 1 };
+    const user = await review(null);
+    expect(last(user.editReply)).toContain('Tổng thanh toán: 380.000đ');
+    await press(user, 'qr');
+    expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      productName: mocks.product.name, totalAmount: 380000, durationMonths: 13,
+    }));
   });
 
   it('uses the partner price only when one is set', async () => {
