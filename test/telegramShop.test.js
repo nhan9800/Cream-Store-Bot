@@ -16,7 +16,7 @@ vi.mock('../src/services/adminOrderCenterService.js', () => ({
 }));
 
 import { db, initDatabase } from '../src/database/db.js';
-import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, recordOrderPayment, saveDelivery, savePaymentLinkData, updatePaidOrderRefund } from '../src/services/orderService.js';
+import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, recordOrderPayment, reviewOrderWarranty, saveDelivery, savePaymentLinkData, updatePaidOrderRefund } from '../src/services/orderService.js';
 import { closeTicketIfOpen, createTicket, getTicketById } from '../src/services/ticketService.js';
 import { encrypt, decrypt } from '../src/utils/crypto.js';
 import { createSupplierAutobuyCatalog } from '../src/services/supplierAutobuyCatalogService.js';
@@ -40,7 +40,10 @@ import { getOrCreateReferralCode } from '../src/services/referralService.js';
 import { noelSale } from '../src/services/noelOffers.js';
 import { linkedOrdersView } from '../src/telegram/views.js';
 import { saleItemView, saleProductView, saleView } from '../src/telegram/noel.js';
-import { createPackOrders, routeTelegramOrders, telegramShopServices } from '../src/telegram/index.js';
+import { createPackOrders, createWarrantyOrders, routeTelegramOrders, telegramShopServices } from '../src/telegram/index.js';
+import { askView, claimView, confirmView, listView as claimListView, resultView } from '../src/telegram/warranties.js';
+import { openWarrantyTicket } from '../src/services/warrantyService.js';
+import { upsertGuildConfig } from '../src/services/guildConfigService.js';
 import { isTelegramCustomer, telegramCustomerId, telegramIdFrom } from '../src/utils/telegramCustomer.js';
 import { createTelegramApi, TelegramError } from '../src/telegram/api.js';
 import { channelTarget, groupLink } from '../src/telegram/channel.js';
@@ -90,14 +93,14 @@ function fixture({ telegram = () => undefined, ownerId = 777, channelId = null, 
   const checkout = createSupplierAutobuyCheckout({ database: db, enabled: () => true, engine, payosLink, syncPayos: async () => null, verifyCancellation: async () => true, cancelUnpaid: cancelOrder,
     guildConfig: () => ({ order_log_channel_id: '1514607026247045121' }), customerFlag: () => ({}), ticketMute: () => ({}), publishOrder: async () => null });
   const at = args => ({ client, guildId: STORE_ONE_GUILD_ID, ...args });
-  const outside = { verifyCancellation: vi.fn(async () => {}), syncPayos: vi.fn(async () => null), publishOrder: vi.fn(async () => {}), refreshOrder: vi.fn(async () => {}), ticketMute: vi.fn(() => ({})) };
+  const outside = { verifyCancellation: vi.fn(async () => {}), syncPayos: vi.fn(async () => null), publishOrder: vi.fn(async () => {}), refreshOrder: vi.fn(async () => {}), ticketMute: vi.fn(() => ({})), staffLog: vi.fn(async () => {}) };
   const routed = routeTelegramOrders(createPackOrders({ products, now: () => clock, payosLink, guildConfig: () => ({ order_log_channel_id: '1514607026247045121' }), customerFlag: () => ({}), ...outside }), {
     quote: args => engine.prepareSupplierCheckout(args), confirm: args => checkout.confirm(args), pay: args => checkout.payment({ ...args, method: 'PAYOS' }), status: args => checkout.status(args),
     order: async args => engine.getSupplierOrderForCustomer(args), goods: async args => engine.getSupplierDeliveryForCustomer(args),
     delivered: async args => engine.acknowledgeSupplierDeliveryRetrieval(args), handOver: async args => engine.handOverTelegramOrder(args), cancel: args => checkout.cancel({ ...args, provider: 'dopermind' }),
   });
   const services = {
-    ...Object.fromEntries(Object.entries(routed).map(([name, operation]) => [name, name === 'readQuote' ? operation : vi.fn(async args => operation(at(args)))])),
+    ...Object.fromEntries(Object.entries({ ...routed, ...createWarrantyOrders(outside) }).map(([name, operation]) => [name, name === 'readQuote' ? operation : vi.fn(async args => operation(at(args)))])),
     products, offers: supplierPacks ? async () => (await catalog.getOffers()).offers : undefined, closeTicket: id => closeTicketIfOpen(id, client.user.id),
     refundConfirmed: vi.fn(async () => {}),
   };
@@ -624,6 +627,202 @@ describe('shop packs paid inside the chat', () => {
     expect(t.calls.filter(call => call.method === 'sendDocument')).toHaveLength(1);
     expect(t.posts).toHaveLength(0);
     expect(t.discordSend).not.toHaveBeenCalled();
+  });
+
+  describe('warranty claims', () => {
+    const DAY = 86400_000, link = (side, t) => db.prepare('SELECT message_id AS id FROM telegram_shop_talk_links WHERE side=? AND telegram_id=? ORDER BY message_id DESC').get(side, String(t.userId)).id;
+    const sentTo = (t, id, method) => t.calls.filter(call => call.method === method && String(call.params.chat_id) === String(id));
+    const told = (t, words) => sentTo(t, t.userId, 'sendMessage').filter(call => call.params.text.includes(words));
+    const claims = t => t.owner.messages().filter(call => call.params.text.includes('Khách báo lỗi, cần bảo hành'));
+    async function delivered(t, words) {
+      const code = await buy(t, words);
+      pay(code); await t.shop.tick(); await t.owner.give(GOODS);
+      expect(getOrderByCode(code).status).toBe('COMPLETED');
+      return code;
+    }
+    async function claim(t, code, words = 'Báo sai mật khẩu <từ sáng nay>', extra = {}) {
+      await t.tap(`view:${code}`); await t.press('Báo lỗi, bảo hành');
+      expect(t.shown()).toContain('Gói của bạn bị lỗi gì?');
+      await t.say(words, { message_id: 71, ...extra });
+    }
+
+    it('goes from the order to the owner, back to the buyer, and closes like a Discord warranty', async () => {
+      const t = make(), code = await delivered(t);
+      expect(t.buttons().some(button => button.callback_data === `wask:${code}`)).toBe(true);
+      await claim(t, code);
+      expect(getOrderByCode(code).status).toBe('WARRANTY_OPEN');
+      expect(t.shown()).toContain('Shop đang xử lý bảo hành');
+      expect(t.outside.refreshOrder).toHaveBeenLastCalledWith(t.client, expect.objectContaining({ order_code: code, status: 'WARRANTY_OPEN' }));
+      expect(t.outside.staffLog).toHaveBeenLastCalledWith(t.client, expect.objectContaining({ action: 'WARRANTY_OPEN', relatedOrderCode: code }));
+      expect(JSON.stringify(t.outside.staffLog.mock.calls)).not.toContain('sai mật khẩu');
+      expect(claims(t)).toHaveLength(1);
+      expect(claims(t)[0].params.text).toContain('Báo sai mật khẩu &lt;từ sáng nay&gt;');
+      expect(claims(t)[0].params.text).toContain(code);
+      expect(JSON.stringify(claims(t)[0].params)).not.toMatch(/tg:\/\/|t\.me\//);
+      expect(sentTo(t, t.userId, 'setMessageReaction').at(-1).params.message_id).toBe(71);
+      expect(t.shop.health().waitingWarranty).toBeGreaterThan(0);
+      // What the buyer wrote is only ever in the chat.
+      for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE 'telegram_%' OR name IN ('orders','order_status_history','staff_logs'))").all())
+        expect(JSON.stringify(db.prepare(`SELECT * FROM ${name}`).all()), name).not.toContain('sai mật khẩu');
+
+      // More details and the owner's answer use the ordinary chat. The new account is not goods for the order.
+      await t.say('Lỗi trên điện thoại', { message_id: 72 });
+      expect(t.owner.shown()).toContain('Lỗi trên điện thoại');
+      const card = db.prepare('SELECT owner_message_id AS id FROM telegram_shop_warranties WHERE order_code=?').get(code).id;
+      await t.owner.say('mới@example.invalid|123', { message_id: 801, reply_to_message: { message_id: card, from: { is_bot: true }, text: `Mã đơn: ${code}` } });
+      expect(sentTo(t, t.userId, 'copyMessage').at(-1).params).toMatchObject({ message_id: 801, from_chat_id: 777 });
+      expect(t.services.handOver).toHaveBeenCalledTimes(1);
+
+      await t.tap(`wask:${code}`);
+      expect(t.shown()).toContain('đang xử lý bảo hành đơn này rồi');
+      await t.owner.tap(`wdone:${code}`, card);
+      expect(getOrderByCode(code).status).toBe('WARRANTY_OPEN');
+      await t.owner.press('Đúng, đã xong');
+      expect(getOrderByCode(code)).toMatchObject({ status: 'COMPLETED', warranty_count: 1, warranty_completed_by_id: 'TELEGRAM_SHOP' });
+      expect(told(t, 'Shop đã bảo hành xong')).toHaveLength(1);
+      expect(t.owner.shown()).toContain('Bot đã báo cho khách');
+      expect(t.calls.some(call => call.method === 'editMessageText' && call.params.message_id === card && call.params.text.includes('Yêu cầu bảo hành đã đóng'))).toBe(true);
+      await t.shop.tick(); await t.restart().tick();
+      expect(told(t, 'Shop đã bảo hành xong')).toHaveLength(1);
+      // An old button decides nothing twice.
+      await t.owner.tap(`wyes:${code}:r`);
+      expect(t.owner.shown()).toContain('đã được xử lý');
+      expect(getOrderByCode(code).warranty_count).toBe(1);
+
+      await t.press('Vẫn còn lỗi');
+      await t.say('Vẫn bị', { message_id: 73 });
+      expect(getOrderByCode(code).status).toBe('WARRANTY_OPEN');
+      expect(claims(t).at(-1).params.text).toContain('Đã bảo hành 1 lần');
+      await t.owner.press('Không bảo hành'); await t.owner.press('Đúng, không nhận');
+      expect(getOrderByCode(code)).toMatchObject({ status: 'COMPLETED', warranty_count: 1 });
+      expect(told(t, 'không nhận bảo hành')).toHaveLength(1);
+      await t.tap(`view:${code}`);
+      expect(t.shown()).toContain('không dùng file cũ');
+      expect(t.discordSend).not.toHaveBeenCalled();
+    });
+
+    it('says why a pack cannot be claimed, and never touches another buyer\'s order', async () => {
+      const t = make(), stranger = make(), code = await delivered(t);
+      for (const action of ['wask', 'wdone', 'wno', 'wyes', 'wopen']) await stranger.tap(action === 'wyes' ? `wyes:${code}:a` : `${action}:${code}`);
+      expect(stranger.shown()).toContain('không tìm thấy đơn này');
+      await stranger.say('lỗi rồi');
+      expect(getOrderByCode(code).status).toBe('COMPLETED');
+      const set = (text, completed, expiry) => db.prepare('UPDATE orders SET warranty_text=?,completed_at=?,expiry_at=? WHERE order_code=?').run(text, completed, expiry, code);
+      const at = days => new Date(NOW + days * DAY).toISOString();
+      set('Không bảo hành', at(-1), at(30)); await t.tap(`view:${code}`);
+      expect(t.buttons().some(button => button.callback_data === `wask:${code}`)).toBe(false);
+      await t.tap(`wask:${code}`);
+      expect(t.shown()).toContain('không kèm bảo hành');
+      set('Bảo hành 7 ngày', at(-8), at(30)); await t.tap(`wask:${code}`);
+      expect(t.shown()).toContain('hết bảo hành từ ngày');
+      // Nothing saved, or words this code cannot date: the shop decides.
+      for (const text of [null, 'Hỗ trợ theo chính sách gói']) { set(text, at(-40), at(-10)); await t.tap(`wask:${code}`); expect(t.shown()).toContain('bị lỗi gì'); }
+      set('Bảo hành 7 ngày', at(-1), at(30)); await t.tap(`wask:${code}`);
+      expect(t.shown()).toContain('Bảo hành đến 16/11/2026');
+      expect(claims(t)).toHaveLength(0);
+    });
+
+    it('only takes the next message, and forgets the question when the buyer goes elsewhere', async () => {
+      const t = make(), code = await delivered(t), start = async () => { t.advance(11_000); await t.tap(`wask:${code}`); };
+      await start(); await t.press('Trang chủ'); await t.say('capcut');
+      expect(t.shown()).toContain('gói khớp');
+      await start(); await t.say('/donhang'); await t.say('capcut');
+      await start(); t.advance(31 * 60_000); await t.say('capcut');
+      expect(claims(t)).toHaveLength(0);
+      expect(getOrderByCode(code).status).toBe('COMPLETED');
+      // An answer to the shop stays an answer.
+      await t.owner.tap(`dtalk:${code}`); await t.owner.say('Bạn dùng ổn không?', { message_id: 900, reply_to_message: { message_id: link('shop', t), from: { is_bot: true }, text: code } });
+      await start(); await t.say('Ổn shop', { reply_to_message: { message_id: link('buyer', t) } });
+      expect(claims(t)).toHaveLength(0);
+      for (const id of [81, 82]) await t.say(undefined, { message_id: id, media_group_id: 'loi', photo: [{}] });
+      expect(claims(t)).toHaveLength(1);
+      expect(sentTo(t, 777, 'copyMessage').map(call => call.params.message_id)).toEqual([81, 82]);
+      expect(getOrderByCode(code).status).toBe('WARRANTY_OPEN');
+    });
+
+    it('opens nothing until the owner has the claim', async () => {
+      let failure = null;
+      const t = make({ telegram: (method, params) => (failure && method === 'sendMessage' && params.chat_id === 777 ? failure : undefined) }), code = await delivered(t);
+      failure = new TelegramError('NETWORK');
+      await claim(t, code);
+      expect(t.shown()).toContain('có thể chưa tới shop');
+      expect(getOrderByCode(code).status).toBe('COMPLETED');
+      failure = null;
+      await t.say('Gửi lại: sai mật khẩu', { message_id: 74 });
+      expect(getOrderByCode(code).status).toBe('WARRANTY_OPEN');
+      expect(claims(t)).toHaveLength(2);
+    });
+
+    it('tells the buyer once about a decision made elsewhere, and leaves refunds to their own messages', async () => {
+      const t = make(), first = await delivered(t), second = await delivered(t, 'capcut');
+      await claim(t, first); await claim(t, second);
+      reviewOrderWarranty(db, { orderCode: first, reviewerId: 'staff', decision: 'approve', guildId: STORE_ONE_GUILD_ID });
+      await t.shop.tick(); await t.shop.tick();
+      expect(told(t, 'Shop đã bảo hành xong')).toHaveLength(1);
+      const order = getOrderByCode(second);
+      updatePaidOrderRefund({ orderCode: second, guildId: STORE_ONE_GUILD_ID, actorId: 'manager', reason: 'Hoàn thay bảo hành', action: 'REFUND_PENDING', confirmation: second, expectedUpdatedAt: order.updated_at });
+      await t.shop.tick();
+      expect(told(t, second)).toHaveLength(0);
+      await t.tap(`view:${second}`);
+      expect(t.shown()).toContain('đang được hoàn tiền');
+      expect(t.buttons().some(button => /^(?:wask|file):/.test(button.callback_data ?? ''))).toBe(false);
+      await t.say('/donhang');
+      expect(t.shown()).toContain('Đang hoàn tiền');
+      await t.owner.tap(`wdone:${second}`);
+      expect(getOrderByCode(second).status).toBe('REFUND_PENDING');
+    });
+
+    it('is honest with the owner when the buyer blocked the bot, and retries only a refused message', async () => {
+      let failure = null;
+      const t = make({ telegram: (method, params) => (failure && method === 'sendMessage' && params.chat_id !== 777 ? failure : undefined) }), code = await delivered(t);
+      await claim(t, code);
+      failure = new TelegramError(403);
+      await t.owner.press('Đã bảo hành xong'); await t.owner.press('Đúng, đã xong');
+      expect(t.owner.shown()).toContain('chặn bot');
+      failure = null; await t.shop.tick();
+      expect(told(t, 'Shop đã bảo hành xong').length).toBe(1);
+
+      await claim(t, code, 'lại lỗi');
+      failure = new TelegramError(429, { parameters: { retry_after: 5 } });
+      await t.owner.press('Đã bảo hành xong'); await t.owner.press('Đúng, đã xong');
+      expect(t.owner.shown()).toContain('Chưa rõ tin báo');
+      failure = null; await t.shop.tick();
+      expect(told(t, 'Shop đã bảo hành xong')).toHaveLength(2);
+      t.advance(61_000); await t.shop.tick(); await t.shop.tick();
+      expect(told(t, 'Shop đã bảo hành xong')).toHaveLength(3);
+    });
+
+    it('lists open claims for the owner, and shows the button only while there are some', async () => {
+      const t = make(), code = await delivered(t);
+      await claim(t, code);
+      await t.owner.say('/start');
+      const home = t.owner.last().params.reply_markup.inline_keyboard.flat();
+      expect(home.find(button => button.callback_data === 'wlist').text).toMatch(/Bảo hành · \d+/);
+      const old = db.prepare('SELECT owner_message_id AS id FROM telegram_shop_warranties WHERE order_code=?').get(code).id;
+      await t.owner.say('/baohanh');
+      expect(t.owner.shown()).toContain('đang chờ bảo hành');
+      expect(t.owner.shown()).not.toMatch(/CN_/);
+      await t.owner.tap(`wopen:${code}`);
+      expect(claims(t)).toHaveLength(2);
+      expect(t.calls.some(call => call.method === 'deleteMessage' && call.params.message_id === old)).toBe(true);
+      await t.owner.press('Đã bảo hành xong'); await t.owner.press('Chưa');
+      expect(getOrderByCode(code).status).toBe('WARRANTY_OPEN');
+      await t.say('/baohanh');
+      expect(t.shown()).toContain('Đơn của bạn');
+      expect(t.shown()).toContain('Đang bảo hành');
+    });
+
+    it('never opens a Discord channel for a buyer who is not on Discord', async () => {
+      const t = make(), code = await delivered(t), create = vi.fn(), reply = vi.fn();
+      upsertGuildConfig({ guild_id: STORE_ONE_GUILD_ID, ticket_category_id: '1', order_log_channel_id: '1', feedback_channel_id: '1', support_role_id: '9' });
+      const guild = { id: STORE_ONE_GUILD_ID, channels: { create }, client: t.client, members: { fetch: async () => ({ roles: { cache: new Map([['9', {}]]) }, permissions: { has: () => true } }) } };
+      await expect(openWarrantyTicket({ guild, customerId: t.customerId, actorId: '1', orderCode: code })).rejects.toThrow('Telegram');
+      const { execute } = await import('../src/commands/baohanh.js');
+      await execute({ guildId: STORE_ONE_GUILD_ID, guild, user: { id: '1' }, options: { getString: name => (name === 'ma_don' ? code : null) }, reply });
+      expect(reply.mock.calls[0][0]).toMatchObject({ content: expect.stringContaining('mua trong bot Telegram'), ephemeral: true });
+      expect(create).not.toHaveBeenCalled();
+      expect(getOrderByCode(code).status).toBe('COMPLETED');
+    });
   });
 
   describe('renewal reminders', () => {
@@ -1155,6 +1354,21 @@ describe('collaborators in Telegram', () => {
   });
 });
 
+describe('order states', () => {
+  it('reads refunds and warranty before the delivery, like the website', () => {
+    const state = (status, deliveryStatus = null, hasGoods = false) => views.orderState({ status, deliveryStatus, hasGoods });
+    expect(state('REFUND_PENDING', 'DELIVERED')).toBe('review');
+    for (const status of ['WARRANTY_OPEN', 'WARRANTY']) { expect(state(status, 'DELIVERED')).toBe('warranty'); expect(state(status)).toBe('warranty'); }
+    expect(state('PENDING')).toBe('unpaid');
+    expect([state('COMPLETED'), state('PROCESSING', 'DELIVERED'), state('PROCESSING', 'PURCHASED', true), state('PROCESSING'), state('REFUNDED', 'DELIVERED'), state('PROCESSING', 'REVIEW')])
+      .toEqual(['done', 'done', 'ready', 'working', 'closed', 'review']);
+    const order = { orderCode: 'CN_123456', productName: 'Gói', totalAmount: 1000, createdAt: new Date(NOW).toISOString() }, ui = createUi(null, false);
+    const text = linkedOrdersView(ui, { discordName: 'a' }, [{ ...order, status: 'WARRANTY_OPEN' }, { ...order, status: 'REFUND_PENDING' }, { ...order, status: 'PENDING' }], 0, false).caption;
+    for (const words of ['Đang bảo hành', 'Đang hoàn tiền', 'Chờ thanh toán']) expect(text).toContain(words);
+    expect(text).not.toContain('Đang chuẩn bị hàng');
+  });
+});
+
 describe('/telegram on Discord', () => {
   it('answers privately with a one-time button, and only while the bot is on', async () => {
     const { data, execute } = await import('../src/commands/telegram.js'), { config } = await import('../src/config.js');
@@ -1611,9 +1825,9 @@ describe('animated emoji and media', () => {
     const ui = createUi({ id: slot => (EMOJI[slot] ? '1' : undefined) }, true), left = text => text.replace(/<tg-emoji.*?<\/tg-emoji>/g, '').match(/\p{Extended_Pictographic}/gu);
     const offer = { ref: 'a'.repeat(12), name: NAME, unitPriceVnd: 1000, stock: 9, category: 'Sáng tạo', termLabel: '30 ngày', warrantyLabel: 'BH', accountForm: 'x', comparisonDisclosure: 'y' };
     const order = { orderCode: 'CN_123456', productName: NAME, quantity: 1, totalAmount: 1000, status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID', hasDelivery: true };
-    const all = [views.homeView(ui, { waiting: 1, channel: 'NOT_SET', groupUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/a' }), views.groupsView(ui, views.groupOffers([offer])), views.searchView(ui, 'x', []),
+    const all = [views.homeView(ui, { waiting: 1, claims: 1, channel: 'NOT_SET', groupUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/a' }), views.groupsView(ui, views.groupOffers([offer])), views.searchView(ui, 'x', []),
       views.itemView(ui, offer, 5), views.quoteView(ui, { ...offer, quoteId: 'a', productName: NAME, totalPriceVnd: 1, quantity: 1 }, offer), views.helpView(ui, { canTalk: true, websiteUrl: 'https://a.vn', groupUrl: 'https://t.me/a' }),
-      ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, order, state)), views.cancelView(ui, order), views.ordersView(ui, [order], 1, true),
+      ...['unpaid', 'working', 'ready', 'review', 'warranty', 'done', 'closed'].map(state => views.orderView(ui, { ...order, canClaim: true }, state)), views.cancelView(ui, order), askView(ui, { code: 'CN_123456', productName: NAME }, new Date(NOW)), views.ordersView(ui, [order], 1, true),
       ...noelScreens(ui), linkedOrdersView(ui, null, [], 0, false, { websiteUrl: 'https://a.vn' }), linkedOrdersView(ui, { discordName: 'a' }, [{ ...order, createdAt: new Date(NOW).toISOString() }], 1, true, { websiteUrl: 'https://a.vn' })];
     for (const view of all) {
       expect(left(view.caption)).toBeNull();
@@ -1648,16 +1862,21 @@ describe('Telegram message limits', () => {
     const long = 'Rất dài & <đặc biệt> '.repeat(60);
     const offer = { ref: 'a'.repeat(12), name: long, unitPriceVnd: 99999999, stock: 999, category: 'AI', termLabel: long, warrantyLabel: long, accountForm: long, comparisonDisclosure: long };
     const order = { orderCode: 'CN_12345678901234567890', productName: long, quantity: 10, totalAmount: 99999999, termLabel: long, warrantyLabel: long, status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID' };
+    const claimed = { ...order, code: order.orderCode, warrantyCount: 99, firstName: long, username: 'a'.repeat(64) };
     const groups = views.groupOffers(Array.from({ length: 30 }, (_, i) => ({ ...offer, name: `ChatGPT ${i} ${long}` })));
-    const all = [views.homeView(ui, { firstName: long, waiting: 999, channel: 'BOT_NOT_ADMIN', groupUrl: 'https://t.me/CenarChat', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/CenarNews' }),
+    const all = [views.homeView(ui, { firstName: long, waiting: 999, claims: 999, channel: 'BOT_NOT_ADMIN', groupUrl: 'https://t.me/CenarChat', websiteUrl: 'https://a.vn' }), views.joinView(ui, { url: 'https://t.me/CenarNews' }),
       views.noticeView(ui, { productName: long, listed: 1, quantity: 10, source: 'web', paidAt: new Date(NOW).toISOString() }, { shopUrl: 'https://t.me/a', websiteUrl: 'https://a.vn' }), views.groupsView(ui, groups), views.listView(ui, groups[0], 1), views.searchView(ui, long, groups[0].offers, 2), views.itemView(ui, offer, 5), views.itemView(ui, { ...offer, onWebsite: true, originalPriceVnd: 99999999, description: long, url: 'https://a.vn' }),
       views.quoteView(ui, { ...offer, quoteId: 'a'.repeat(36), productName: long, totalPriceVnd: 1, quantity: 10 }, offer), views.cancelView(ui, order), views.helpView(ui, {}), views.helpView(ui, { canTalk: true, websiteUrl: 'https://a.vn', groupUrl: 'https://t.me/CenarChat' }),
-      ...['unpaid', 'working', 'ready', 'review', 'done', 'closed'].map(state => views.orderView(ui, { ...order, hasDelivery: true }, state)),
+      ...['unpaid', 'working', 'ready', 'review', 'warranty', 'done', 'closed'].map(state => views.orderView(ui, { ...order, hasDelivery: true, canClaim: true, renewed: true }, state)),
+      askView(ui, claimed, new Date(NOW)),
       views.paymentView(ui, order, { orderCode: order.orderCode, totalAmount: 1, expiresAt: new Date(NOW).toISOString() }), views.ordersView(ui, Array(5).fill(order), 1, true),
       views.goodsView(ui, { ...order, items: ['x'] }), views.itemView(ui, { ...offer, onWebsite: true, buyInChat: true, originalPriceVnd: 99999999, description: long, url: 'https://a.vn' }, 5),
       ...noelScreens(ui), linkedOrdersView(ui, null, [], 0, false, { websiteUrl: 'https://a.vn' }), linkedOrdersView(ui, { discordName: long.slice(0, 64) }, Array(5).fill({ ...order, createdAt: new Date(NOW).toISOString() }), 1, true, { websiteUrl: 'https://a.vn' })];
-    for (const view of all) {
-      expect(visible(view.caption).length).toBeLessThanOrEqual(1024);
+    // The owner's screens are ordinary messages, which may hold 4,096 characters.
+    const messages = [claimView(ui, claimed, { text: '&'.repeat(3000), until: new Date(NOW) }), confirmView(ui, claimed, true), confirmView(ui, claimed, false), resultView(ui, claimed, true), resultView(ui, claimed, false), claimListView(ui, Array(10).fill(claimed), 99)];
+    for (const { text } of messages) expect(visible(text).length).toBeLessThanOrEqual(4096);
+    for (const view of [...all, ...messages]) {
+      if (view.caption) expect(visible(view.caption).length).toBeLessThanOrEqual(1024);
       for (const button of view.keyboard.flat()) {
         if (button.callback_data) expect(Buffer.byteLength(button.callback_data)).toBeLessThanOrEqual(64);
         expect(button.text.length).toBeLessThanOrEqual(64);

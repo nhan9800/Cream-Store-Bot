@@ -14,6 +14,7 @@ import { config } from '../config.js';
 import { formatProductDisplayName } from './emojiService.js';
 import { isInternationalGuild } from '../utils/locale.js';
 import { coverageText } from '../utils/orderCoverage.js';
+import { isTelegramCustomer } from '../utils/telegramCustomer.js';
 import { formatInternationalPrice, translateProductName } from '../utils/internationalCatalog.js';
 import { db } from '../database/db.js';
 import {
@@ -444,6 +445,11 @@ export async function openWarrantyTicket({ guild, customerId, actorId, orderCode
 
   if (order.customer_id !== customerId) {
     throw new Error('Bạn không phải chủ đơn hàng này.');
+  }
+
+  // This buyer has no Discord account to add to a channel.
+  if (isTelegramCustomer(customerId)) {
+    throw new Error('Đơn này mua trong bot Telegram nên không mở ticket Discord. Khách bấm "Báo lỗi, bảo hành" ở đơn trong bot, chủ shop xử lý bằng /baohanh tại đó.');
   }
 
   if (!['COMPLETED', 'WARRANTY_OPEN'].includes(order.status)) {

@@ -1,3 +1,4 @@
+import { ensureStatusHistoryTable } from '../services/orderStateMachine.js';
 import { ensureTelegramPackTable } from '../services/telegramPackOrderService.js';
 import { telegramCustomerSql, telegramIdFrom } from '../utils/telegramCustomer.js';
 
@@ -36,12 +37,22 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     CREATE TABLE IF NOT EXISTS telegram_shop_notices (order_code TEXT PRIMARY KEY, message_id INTEGER, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_reminders (order_code TEXT PRIMARY KEY, message_id INTEGER NOT NULL, sent_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_renewals (order_code TEXT PRIMARY KEY, stage INTEGER NOT NULL, expiry_at TEXT, sent_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_warranties (order_code TEXT PRIMARY KEY, owner_message_id INTEGER, told INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_talks (telegram_id TEXT PRIMARY KEY, until TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_talk_links (
       side TEXT NOT NULL, chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, telegram_id TEXT NOT NULL, reply_to INTEGER, created_at TEXT NOT NULL,
       PRIMARY KEY(side,chat_id,message_id));`);
   ensureTelegramPackTable(db);
+  ensureStatusHistoryTable(db);
   const track = code => db.prepare('INSERT INTO telegram_shop_orders(order_code,updated_at) VALUES(?,?) ON CONFLICT(order_code) DO NOTHING').run(code, stamp());
+  function handOver(code) {
+    const row = db.prepare(`SELECT ${HAND_OVER} ${TELEGRAM_ORDERS} AND o.order_code=?`).get(code);
+    return row && { ...row, ...db.prepare('SELECT first_name AS firstName,username FROM telegram_shop_users WHERE telegram_id=?').get(telegramIdFrom(row.customerId)),
+      earlier: db.prepare(`SELECT o.order_code AS code,o.expiry_at AS expiryAt FROM telegram_pack_orders c JOIN telegram_pack_orders p ON p.customer_id=c.customer_id AND p.pack_key=c.pack_key
+        JOIN orders o ON o.order_code=p.order_code JOIN orders n ON n.order_code=c.order_code
+        WHERE c.order_code=? AND o.id<n.id AND o.status='COMPLETED' AND (${TIMED}) AND unixepoch(o.expiry_at)>unixepoch(n.created_at)-${7 * DAY}
+        ORDER BY unixepoch(o.expiry_at) LIMIT 1`).get(code) };
+  }
   return {
     touchUser(user) {
       db.prepare(`INSERT INTO telegram_shop_users(telegram_id,first_name,username,created_at,last_seen_at) VALUES(?,?,?,?,?)
@@ -75,14 +86,25 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
           AND (t.retry_at IS NULL OR t.retry_at<=?) ORDER BY o.id LIMIT ?`).all(stamp(), limit)
         .map(row => ({ ...row, telegramId: telegramIdFrom(row.customerId) }));
     },
-    handOver(code) {
-      const row = db.prepare(`SELECT ${HAND_OVER} ${TELEGRAM_ORDERS} AND o.order_code=?`).get(code);
-      return row && { ...row, ...db.prepare('SELECT first_name AS firstName,username FROM telegram_shop_users WHERE telegram_id=?').get(telegramIdFrom(row.customerId)),
-        earlier: db.prepare(`SELECT o.order_code AS code,o.expiry_at AS expiryAt FROM telegram_pack_orders c JOIN telegram_pack_orders p ON p.customer_id=c.customer_id AND p.pack_key=c.pack_key
-          JOIN orders o ON o.order_code=p.order_code JOIN orders n ON n.order_code=c.order_code
-          WHERE c.order_code=? AND o.id<n.id AND o.status='COMPLETED' AND (${TIMED}) AND unixepoch(o.expiry_at)>unixepoch(n.created_at)-${7 * DAY}
-          ORDER BY unixepoch(o.expiry_at) LIMIT 1`).get(code) };
+    handOver,
+    /** The same order with what decides its warranty. `row` is the full order, for the shared coverage rule. */
+    warrantyOrder(code) {
+      const order = handOver(code), row = order && db.prepare('SELECT * FROM orders WHERE order_code=?').get(code);
+      return order && { ...order, row, warrantyCount: Number(row.warranty_count ?? 0) };
     },
+    openWarranties: limit => db.prepare(`SELECT o.order_code AS code,i.product_name AS productName ${TELEGRAM_ORDERS} AND o.status='WARRANTY_OPEN'
+      ORDER BY unixepoch(o.status_changed_at),o.id LIMIT ?`).all(limit),
+    warrantyCount: () => db.prepare(`SELECT COUNT(*) AS n ${TELEGRAM_ORDERS} AND o.status='WARRANTY_OPEN'`).get().n,
+    warrantyCard: code => db.prepare('SELECT owner_message_id AS id FROM telegram_shop_warranties WHERE order_code=?').get(code)?.id ?? null,
+    /** The owner's card for an open claim. The buyer hears about its result once. */
+    saveWarranty: (code, messageId) => db.prepare(`INSERT INTO telegram_shop_warranties VALUES(?,?,0,?)
+      ON CONFLICT(order_code) DO UPDATE SET owner_message_id=excluded.owner_message_id,told=0,updated_at=excluded.updated_at`).run(code, messageId, stamp()),
+    closeWarranty: (code, told) => db.prepare('UPDATE telegram_shop_warranties SET told=?,updated_at=? WHERE order_code=?').run(Number(told), stamp(), code),
+    /** Decided claims whose buyer has not been told. A refund that is still open may yet go back to warranty. */
+    decidedWarranties: () => db.prepare(`SELECT w.order_code AS code,w.owner_message_id AS ownerMessageId,(SELECT h.reason FROM order_status_history h
+        WHERE h.order_code=w.order_code AND h.old_status='WARRANTY_OPEN' ORDER BY h.id DESC LIMIT 1) AS reason
+      FROM telegram_shop_warranties w JOIN orders o ON o.order_code=w.order_code
+      WHERE w.told=0 AND o.status NOT IN ('WARRANTY','WARRANTY_OPEN','REFUND_PENDING') LIMIT 10`).all(),
     /**
      * Delivered packs that end soon and whose buyer has not been told yet. A pack bought
      * again in its last week is left out. A new end date set by staff starts over.

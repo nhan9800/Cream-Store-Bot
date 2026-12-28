@@ -23,6 +23,8 @@ import { CLAUDE_PRO_TERMS_VERSION, acceptClaudeProTerms, isClaudeProProduct } fr
 import { attachReferral, bindReferral } from './commissionService.js';
 import { hasLiveCtvRole } from './ctvService.js';
 import { registerCtvRoutes } from './ctvRoutes.js';
+import { createTelegramLinks } from './telegramLinkService.js';
+import { getTelegramShopUsername } from '../telegram/index.js';
 import { getCapcutWebCheckoutPrice } from './capcutPricingService.js';
 import { config } from '../config.js';
 import { getAiKnowledge } from './aiKnowledgeService.js';
@@ -1062,6 +1064,17 @@ export function registerBotApiRoutes(app) {
         const id = String(req.header('x-discord-id') || '');
         return ownsInbox(req, id) ? id : null;
     } });
+    // The website's version of /telegram on Discord: a one-time button for the signed-in person's own orders.
+    app.post('/api/bot/telegram/link', (req, res) => {
+        const id = String(req.header('x-discord-id') || '');
+        res.set('Cache-Control','private, no-store');
+        if (!ownsInbox(req,id)) return res.status(403).json({ok:false,error:'Forbidden'});
+        const username = getTelegramShopUsername();
+        if (!username) return res.status(503).json({ok:false,error:'Bot Telegram của shop đang tạm nghỉ. Bạn thử lại sau ít phút nhé.'});
+        const links = createTelegramLinks(db), linked = links.isLinked(id);
+        const token = links.issue(id, req.app.locals.discordClient?.users?.cache?.get(id)?.username);
+        return res.json({ok:true,data:{url:`https://t.me/${username}?start=l_${token}`,linked}});
+    });
     app.post('/api/bot/customer/:discord_id/rewards', (req, res) => {
         const id = req.params.discord_id;
         res.set('Cache-Control','private, no-store');

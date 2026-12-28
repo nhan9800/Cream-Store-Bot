@@ -8,7 +8,7 @@ import { cancelSupplierCheckout, confirmSupplierCheckoutWithTicket, createSuppli
 import { closeTicketIfOpen, createTicket } from '../services/ticketService.js';
 import { createTelegramPackOrders } from '../services/telegramPackOrderService.js';
 import { noelPack } from '../services/noelOffers.js';
-import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, saveDelivery, saveOrderLogMessage } from '../services/orderService.js';
+import { cancelOrder, createOrder, getOrderByCode, markOrderCompleted, reviewOrderWarranty, saveDelivery, saveOrderLogMessage, setOrderStatus } from '../services/orderService.js';
 import { createOrLoadPayOSLink, syncPaymentStatusFromPayOS, verifyUnpaidPayOSCancellation } from '../services/paymentService.js';
 import { getCustomerFlag, getTicketMuteStatus } from '../services/blacklistService.js';
 import { attachReferral } from '../services/commissionService.js';
@@ -18,6 +18,7 @@ import { emitStaffLog } from '../services/staffLogService.js';
 import { decrypt, encrypt } from '../utils/crypto.js';
 import { formatCurrency } from '../utils/formatters.js';
 import { buildOrderLogV2Update } from '../utils/embeds.js';
+import { isTelegramCustomer } from '../utils/telegramCustomer.js';
 import { probeTelegramTransport } from '../services/backupTelegramTransport.js';
 import { createTelegramApi } from './api.js';
 import { channelTarget, groupLink } from './channel.js';
@@ -38,6 +39,29 @@ export const createPackOrders = ({ products, now, ...outside }) => createTelegra
   payosLink: createOrLoadPayOSLink, syncPayos: syncPaymentStatusFromPayOS, verifyCancellation: verifyUnpaidPayOSCancellation, paymentMetadata: privatePaymentMetadata,
   encrypt, decrypt, guildConfig: getGuildConfig, customerFlag: getCustomerFlag, ticketMute: getTicketMuteStatus, attachReferral, publishOrder, refreshOrder, ...(now ? { now } : {}), ...outside,
   findPack: key => (key.startsWith('noel:') ? noelPack(key, now?.()) : products().find(pack => pack.productKey === key && pack.buyInChat)) });
+
+/** The states and the decision of a Discord warranty ticket, for buyers who have no Discord channel. */
+export function createWarrantyOrders({ refreshOrder: refresh = refreshOrder, staffLog = emitStaffLog } = {}) {
+  const read = (guildId, orderCode) => {
+    const order = getOrderByCode(orderCode);
+    if (!order || order.guild_id !== guildId || !isTelegramCustomer(order.customer_id)) throw Object.assign(new Error('ORDER_NOT_FOUND'), { code: 'ORDER_NOT_FOUND' });
+    return order;
+  };
+  // Staff follow it on Discord. A failed post never holds up the buyer.
+  const publish = (client, order, action, detail) => Promise.allSettled([refresh(client, order), staffLog(client, { guildId: order.guild_id, action, relatedOrderCode: order.order_code, detail })]);
+  return {
+    async openWarranty({ client, guildId, customerId, orderCode }) {
+      const order = read(guildId, orderCode);
+      if (order.customer_id !== customerId || order.status !== 'COMPLETED') throw Object.assign(new Error('ORDER_NOT_FOUND'), { code: 'ORDER_NOT_FOUND' });
+      await publish(client, setOrderStatus(orderCode, 'WARRANTY_OPEN'), 'WARRANTY_OPEN', 'Khách Telegram báo lỗi. Xử lý bằng /baohanh trong bot Telegram.');
+    },
+    async decideWarranty({ client, guildId, orderCode, decision }) {
+      const result = reviewOrderWarranty(db, { orderCode: read(guildId, orderCode).order_code, reviewerId: 'TELEGRAM_SHOP', decision, guildId });
+      if (result.previous) await publish(client, result.order, result.outcome === 'approved' ? 'WARRANTY_APPROVED' : 'WARRANTY_REJECTED', 'Chủ shop quyết định trong bot Telegram.');
+      return result;
+    },
+  };
+}
 
 /** Every Telegram order is in one order book, but supplier packs (sold here before 2026-12-25) keep their own engine. */
 export function routeTelegramOrders(packs, supplier) {
@@ -69,7 +93,7 @@ export function telegramShopServices(client, guildId) {
   return {
     // The shop's own packs only (owner request 2026-12-25). Supplier AutoBuy packs stay on Discord.
     products,
-    ...Object.fromEntries(Object.entries(orders).map(([name, operation]) => [name, name === 'readQuote' ? operation : scoped(operation)])),
+    ...Object.fromEntries(Object.entries({ ...orders, ...createWarrantyOrders() }).map(([name, operation]) => [name, name === 'readQuote' ? operation : scoped(operation)])),
     refundConfirmed: ({ orderCode, amount }) => emitStaffLog(client, { guildId, action: 'ORDER_REFUND_DETAILS', relatedOrderCode: orderCode,
       detail: `Khách Telegram xác nhận nhận hoàn ${formatCurrency(amount)}. Dùng /hoantien qr để chuyển.` }),
     closeTicket: ticketId => closeTicketIfOpen(ticketId, client.user.id),

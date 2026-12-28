@@ -100,7 +100,7 @@ async function playMusicSearch(interaction, query, request) {
   } catch {
     // The track is already queued. A failed public reply should not invite a duplicate add.
     await interaction.editReply({
-      content: `${notice}\nDùng `/music` để mở bảng điều khiển.`, components: [], allowedMentions: NO_MENTIONS,
+      content: `${notice}\nDùng \`/music\` để mở bảng điều khiển.`, components: [], allowedMentions: NO_MENTIONS,
     });
   }
 }
