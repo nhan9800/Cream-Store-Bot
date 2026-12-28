@@ -107,7 +107,7 @@ export function buildTermsBoardPayload() {
 
   const footer = section(0xF59E0B, [
     `## ${E('icon_announce')} 07 · GIA HẠN, ỨNG XỬ & CẬP NHẬT`,
-    `${E('music_refresh')} Bot nhắc gia hạn khoảng **3 ngày** trước khi hết hạn; dùng \`/renew\` hoặc ticket.`,
+    `${E('music_refresh')} Bot nhắc khoảng **3 ngày** trước khi hết hạn; gia hạn ở bảng giá hoặc mở ticket.`,
     `${E('status_info')} Lăng mạ, đe doạ, quấy rối sau khi được nhắc: shop dừng hỗ trợ; đơn đã trả xử lý theo mục 02.`,
     '• Thay đổi đăng tại kênh này và website. Quyền người tiêu dùng theo luật luôn được giữ.',
     `-# ${policy.marker}`,
