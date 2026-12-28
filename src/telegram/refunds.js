@@ -29,7 +29,8 @@ function sums(ui, quote) {
   const items = quote.otherItems ?? [];
   return [`${ui.e('price')} Bạn đã trả: <b>${money(quote.paid)}</b>`,
     quote.noTerm ? `${ui.e('clock')} Gói không có ngày hết hạn, không trừ thời gian sử dụng` : quote.start ? `${ui.e('clock')} Đã dùng ${days(quote.usedMs)}/${days(quote.totalMs)} ngày: −${money(quote.usageDeduction)}` : `${ui.e('clock')} Đơn chưa giao, không trừ thời gian sử dụng`,
-    quote.downtimeMs > 1500 && `      Đã bỏ ${days(quote.downtimeMs)} ngày chờ bảo hành`,
+    quote.lostMs > 1500 && `      Không tính ${days(quote.lostMs)} ngày đã mất do lỗi`,
+    quote.downtimeMs > 1500 && `      Không tính ${days(quote.downtimeMs)} ngày chờ bảo hành`,
     `${ui.e('tools')} Phí xử lý ${percent(quote)}%: −${money(quote.fee)}`,
     quote.otherDeduction > 0 && `${ui.e('minus')} ${items.length ? 'Chi phí khác' : 'Khấu trừ khác'}: −${money(quote.otherDeduction)}`,
     ...(quote.otherDeduction > 0 ? items.map(item => `      ${clip(item.label, 60)}: −${money(item.amount)}`) : []),
