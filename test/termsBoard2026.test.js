@@ -80,9 +80,10 @@ describe('Cenar terms board V2 (owner-approved 2026-11-28)', () => {
       'đổi mật khẩu Gmail, bật 2FA',
       'Đăng nhập tối đa **3 thiết bị**',
       'bảo hành kích hoạt lần đầu',
-      'khoảng **3 ngày** trước khi hết hạn',
+      'khoảng **3 ngày** trước khi hết hạn; gia hạn ở bảng giá hoặc mở ticket.',
     ]) expect(copy).toContain(text);
-    for (const retired of ['2 tháng/lần', 'Gửi feedback sau khi hoàn tất đơn để ghi nhận quyền lợi bảo hành',
+    // /renew only works for staff, so buyers must never be sent to it.
+    for (const retired of ['/renew', '2 tháng/lần', 'Gửi feedback sau khi hoàn tất đơn để ghi nhận quyền lợi bảo hành',
       'có thể bị từ chối bảo hành', 'Điều khoản có thể đổi theo nhà cung cấp']) expect(copy).not.toContain(retired);
     expect(copy).not.toMatch(/\p{Extended_Pictographic}/u);
   });
