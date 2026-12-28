@@ -137,7 +137,7 @@ describe('Cenar price board V3', () => {
     expect(panels.find((panel) => panel.group.key === 'chatgpt')?.items.length).toBeGreaterThan(0);
     expect(panels.find((panel) => panel.group.key === 'gemini')?.items.length).toBeGreaterThan(0);
     expect(panels.find((panel) => panel.group.key === 'adobe')?.items.length).toBeGreaterThan(0);
-    expect(panels.find((panel) => panel.group.key === 'youtube_stable')?.items).toHaveLength(6);
+    expect(panels.find((panel) => panel.group.key === 'youtube_stable')?.items).toHaveLength(10);
     expect(panels.some((panel) => panel.group.key === 'youtube_family_switch')).toBe(false);
     expect(panels.some((panel) => panel.group.key === 'spotify')).toBe(false);
     expect(panels.find((panel) => panel.group.key === 'server_boost')?.items).toHaveLength(1);
@@ -431,7 +431,7 @@ describe('Cenar price board V3', () => {
   it('keeps each YouTube support tier and duration tied to its own live product and price', () => {
     const products = getActiveProducts(GUILD_ID);
     const youtube = products.filter(product => /youtube premium/i.test(product.name));
-    expect(youtube).toHaveLength(6);
+    expect(youtube).toHaveLength(10);
     const entries = buildPriceForumEntries(GUILD_ID, {}, [...products, {
       ...youtube[0], id: 9999, product_key: 'youtube-premium-continuous-6-months',
     }]);
@@ -444,18 +444,24 @@ describe('Cenar price board V3', () => {
     expect(text).toContain('chưa từng xử lý lỗi');
     expect(text).toContain('hỗ trợ thêm lại trong ngày');
     expect(text).toContain('cùng địa chỉ');
+    expect(text).toContain('Gmail phải chưa từng vào nhóm gia đình nào, trừ nhóm của shop');
+    expect(text).toContain('gia hạn trong vòng 3 ngày');
+    expect(new Set(panel.components.at(-1).toJSON().components[0].options.map(option => option.emoji?.id ?? option.value)).size).toBe(10);
     expect(text).not.toContain('Ổn Định Cao');
     const menu = panel.components.at(-1).toJSON().components[0];
     expect(menu.custom_id).toBe('product:select');
-    expect(menu.options).toHaveLength(6);
-    const prices = [100000, 200000, 390000, 190000, 380000, 600000];
+    const plans = [
+      ['standard', 3, 100000], ['standard', 6, 200000], ['standard', 12, 390000],
+      ['priority', 3, 190000], ['priority', 6, 380000], ['priority', 12, 600000],
+      ['renewal', 1, 35000], ['renewal', 3, 130000], ['renewal', 6, 250000], ['renewal', 12, 390000],
+    ];
+    expect(menu.options).toHaveLength(plans.length);
     menu.options.forEach((option, i) => {
-      const tier = i < 3 ? 'standard' : 'priority';
-      const months = [3, 6, 12][i % 3];
-      const price = prices[i].toLocaleString('vi-VN') + 'đ';
+      const [tier, months, amount] = plans[i];
+      const price = amount.toLocaleString('vi-VN') + 'đ';
       const item = youtube.find(product => product.id === Number(option.value));
-      expect(item).toMatchObject({ product_key: `youtube-premium-${tier}-${months}-months`,
-        price: prices[i], duration_months: months, name: option.label });
+      expect(item).toMatchObject({ product_key: `youtube-premium-${tier}-${months}-month${months > 1 ? 's' : ''}`,
+        price: amount, duration_months: months, name: option.label });
       expect(option.description).toContain(price);
       expect(text).toContain(price);
     });
@@ -560,8 +566,8 @@ describe('Cenar price board V3', () => {
           continue;
         }
         if (container.components[0].content.includes('YouTube Premium')) {
-          expect(productBlocks).toHaveLength(2);
-          expect(block.content.match(/tháng  ·  \*\*[\d.]+đ\*\*/g)).toHaveLength(3);
+          expect(productBlocks).toHaveLength(3);
+          expect(block.content.match(/tháng  ·  \*\*[\d.]+đ\*\*/g)).toHaveLength(block.content.includes('Loại 3') ? 4 : 3);
           continue;
         }
         expect(block.content).toContain('**Giá bán:**');

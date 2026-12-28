@@ -185,7 +185,7 @@ describe('November 6 catalog refresh', () => {
       seedProductCatalog(database);
       const active = database.prepare("SELECT id FROM product_catalog WHERE product_key LIKE 'youtube-premium-%' AND is_active = 1 ORDER BY id");
       const ids = active.all();
-      expect(ids).toHaveLength(6);
+      expect(ids).toHaveLength(10);
       seedProductCatalog(database);
       expect(active.all()).toEqual(ids);
       expect(database.prepare('SELECT amount FROM historical_orders WHERE product_id = ?').get(retained)).toEqual({ amount: 320000 });

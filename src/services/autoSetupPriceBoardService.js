@@ -370,8 +370,9 @@ function buildYouTubePanel(E, group, products, international) {
   const select = new StringSelectMenuBuilder().setCustomId('product:select')
     .setPlaceholder(international ? 'Choose your plan and duration' : 'Chọn loại và thời hạn YouTube Premium');
   line(`## ${E('brand_youtube')} YouTube Premium\n${icon('tip')} ${international ? 'Choose your support level, then your subscription length.' : group.note}`);
-  const markers = ['clock', 'calendar', 'duration', 'shield', 'diamond', 'crown'];
-  const options = ['play', 'music', 'playlist', 'star', 'verified', 'trophy'];
+  const markers = ['clock', 'calendar', 'duration', 'shield', 'diamond', 'crown', 'loop', 'reminder', 'expiry', 'expiry_date'];
+  const options = ['play', 'music', 'playlist', 'star', 'verified', 'trophy', 'refresh', 'group', 'home', 'heart'];
+  const slots = YOUTUBE_TIERS.flatMap(tier => Object.keys(tier.prices).map(months => `${tier.key}-${months}`));
   for (const [index, tier] of YOUTUBE_TIERS.entries()) {
     const plans = products.filter(p => youtubeTier(p.product_key) === tier)
       .sort((a, b) => a.duration_months - b.duration_months);
@@ -380,8 +381,8 @@ function buildYouTubePanel(E, group, products, international) {
     divide();
     const block = [`### ${icon('num' + (index + 1))} ${label}`, international ? tier.noteEn : tier.note];
     for (const product of plans) {
-      const slot = index * 3 + [3, 6, 12].indexOf(Number(product.duration_months));
-      const duration = product.duration_months + (international ? ' months' : ' tháng');
+      const slot = slots.indexOf(`${tier.key}-${product.duration_months}`);
+      const duration = product.duration_months + (international ? ` month${product.duration_months > 1 ? 's' : ''}` : ' tháng');
       const price = international ? formatInternationalPrice(product.price) : Number(product.price).toLocaleString('vi-VN') + 'đ';
       block.push(`> ${icon(markers[slot])} ${duration}  ·  **${price}**`);
       const emoji = E.component('cenar_ui27_' + options[slot]);
@@ -389,6 +390,7 @@ function buildYouTubePanel(E, group, products, international) {
         value: String(product.id), description: price + ' · ' + (international ? label : tier.support),
         ...(emoji ? { emoji } : {}) });
     }
+    if (tier.monthly) block.push(international ? tier.monthlyEn : tier.monthly);
     line(block.join('\n'));
   }
   divide();

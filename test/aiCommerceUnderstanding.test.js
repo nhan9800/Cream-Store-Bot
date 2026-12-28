@@ -52,6 +52,9 @@ describe('AI commerce understanding', () => {
     const match = content => rankCatalogProducts(YOUTUBE_PRODUCTS, { content });
     expect(match('YouTube 3 tháng').confidentProduct).toBeNull();
     expect(match('YouTube loại 1 3 tháng').confidentProduct?.price).toBe(100000);
+    expect(match('YouTube loại 3 3 tháng').confidentProduct?.price).toBe(130000);
+    expect(match('YouTube Family gia hạn 6 tháng').confidentProduct?.price).toBe(250000);
+    expect(match('YouTube 1 tháng').confidentProduct?.price).toBe(35000);
     expect(match('YouTube ưu tiên 6 tháng hỗ trợ lỗi 12 tháng').confidentProduct?.price).toBe(380000);
     expect(match('YouTube loại 2 3 tháng dưới 150k').products).toEqual([]);
     expect(match('YouTube lỗi đổi nhóm Family 12 tháng').requestedDuration.months).toBeFalsy();

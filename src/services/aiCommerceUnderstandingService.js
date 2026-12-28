@@ -260,11 +260,13 @@ export function rankCatalogProducts(products, { content, contextMessages = [], l
   }
   // YouTube durations overlap. Never silently replace a requested support tier with a cheaper one.
   if (groups.length === 1 && groups[0] === 'youtube') {
-    const standard = /\b(?:loai\s*1|tiet kiem)\b/.test(current);
-    const priority = /\b(?:loai\s*2|uu tien)\b/.test(current);
-    if (standard !== priority) {
-      const tier = priority ? 'priority' : 'standard';
-      ranked = ranked.filter(({ product }) => youtubeTier(product.product_key)?.key === tier);
+    const asked = Object.entries({
+      standard: /\b(?:loai\s*1|tiet kiem)\b/,
+      priority: /\b(?:loai\s*2|uu tien)\b/,
+      renewal: /\b(?:loai\s*3|family gia han|gia han family)\b/,
+    }).filter(([, words]) => words.test(current)).map(([key]) => key);
+    if (asked.length === 1) {
+      ranked = ranked.filter(({ product }) => youtubeTier(product.product_key)?.key === asked[0]);
     }
   }
   // When a customer compares plans ("1 tháng hay 3 tháng"), retaining only

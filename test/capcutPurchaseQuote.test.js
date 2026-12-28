@@ -70,7 +70,7 @@ describe('YouTube plan selection', () => {
     const user = interaction();
     await handleProductSelect(user);
     const modal = user.showModal.mock.calls[0][0].toJSON();
-    const tier = product.product_key.includes('priority') ? 'Loại 2 · Ưu tiên' : 'Loại 1 · Tiết kiệm';
+    const tier = { standard: 'Loại 1 · Tiết kiệm', priority: 'Loại 2 · Ưu tiên', renewal: 'Loại 3 · Family gia hạn' }[product.product_key.split('-')[2]];
     expect(modal.title).toBe(`YouTube · ${tier} · ${product.duration_months} tháng`);
     expect(modal.title.length).toBeLessThanOrEqual(45);
     expect(modal.custom_id).toBe('product:purchase:modal:1');
