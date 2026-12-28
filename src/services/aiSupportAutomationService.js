@@ -28,6 +28,7 @@ import { getProductById, isCatalogProductPaused } from './productCatalogService.
 import { getGuildConfig } from './guildConfigService.js';
 import { priceBoardChannelId } from '../config/storeForums202611.js';
 import { openWarrantyTicket } from './warrantyService.js';
+import { suggestWarranty, handleWarrantyTransfer, awaitingWarrantyOrder } from './supportWarrantyTransferService.js';
 import { sendOrRefreshPaymentQr, sendVietQRPayment } from './paymentService.js';
 import { buildQueuePositionV2 } from '../utils/embeds.js';
 import { buildOrderLogContent } from '../utils/formatters.js';
@@ -322,8 +323,29 @@ async function sendWarrantyOpened(message, result, orderCode) {
   await message.channel.send({ content: text, allowedMentions: { parse: [] } });
 }
 
+function beforePurchase(text) {
+  return /\b(?:chua (?:tung )?mua|truoc khi mua|dinh mua|tinh mua|neu (?:minh |em |toi )?mua)\b/.test(normalize(text));
+}
+
+export async function triageSupportForm(channel, ticket, form) {
+  if (!config.supportToWarrantyEnabled || ticket.ticket_type !== 'SUPPORT') return false;
+  const text = [form.topic, form.issue].join('\n');
+  if (beforePurchase(text) || ![text, form.topic, form.issue].some(value => classifyCustomerIntent(value) === 'WARRANTY')) return false;
+  if (classifyCustomerIntent(text) === 'PRODUCT_ADVICE' && classifyCustomerIntent(form.issue) !== 'WARRANTY') return false;
+  return suggestWarranty(channel, ticket, extractOrderCode(form.code) || extractOrderCode(text), text);
+}
+
 export async function triageWarrantyMessage(message, ticket) {
-  if (classifyCustomerIntent(message.content) !== 'WARRANTY') return false;
+  const intent = classifyCustomerIntent(message.content);
+  const code = extractOrderCode(message.content);
+  const answer = config.supportToWarrantyEnabled && code && intent === 'ORDER_LOOKUP'
+    && message.content.trim().toUpperCase() === code && awaitingWarrantyOrder(ticket.id);
+  if (!answer && intent !== 'WARRANTY') return false;
+  if (config.supportToWarrantyEnabled) {
+    if (message.author.id !== ticket.customer_id || message.guildId !== ticket.guild_id || beforePurchase(message.content)) return false;
+    if (code && ticket.ticket_type === 'WARRANTY' && ticket.related_order_code === code) return false;
+    return suggestWarranty(message.channel, ticket, code, answer ? '' : message.content);
+  }
   const key = `${message.guildId}:${ticket.id}`;
   const now = Date.now();
   if ((warrantyGuideSlots.get(key) || 0) > now) return true;
@@ -614,6 +636,10 @@ export async function handleAiSupportInteraction(interaction) {
   const E = createEmojiResolver(interaction.guildId);
 
   try {
+    if (action === 'transfer' || (config.supportToWarrantyEnabled && ['warranty_select', 'warranty_lookup'].includes(action))) {
+      await handleWarrantyTransfer(interaction, parts);
+      return true;
+    }
     if (!claimAiResponseSlot(
       `interaction:${interaction.guildId}:${interaction.user.id}:${action}`,
       action === 'order_confirm' ? 10 : 5,

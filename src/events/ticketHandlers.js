@@ -36,7 +36,7 @@ import { verifyPayOSInvoiceCancellation } from '../services/paymentService.js';
 import { canCancelUnpaidOrder, ORDER_CANCEL_BLOCKED } from '../services/orderStateMachine.js';
 import { ensureRateLimit } from '../services/abuseService.js';
 import { qualifiesForPayLater } from '../services/customerActivityService.js';
-import { sendTicketAiWelcome } from '../services/aiSupportAutomationService.js';
+import { sendTicketAiWelcome, triageSupportForm } from '../services/aiSupportAutomationService.js';
 import { getCenarHub } from '../services/cenarHub.js';
 import { buildTicketChannelName } from '../utils/formatters.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
@@ -179,6 +179,8 @@ export async function handleTicketCreate(interaction, ticketType = 'ORDER', gmai
             content: intake.text, allowedMentions: { parse: [] }, nonce: interaction.id, enforceNonce: true,
             ...(intake.attachment ? { files: [intake.attachment] } : {}),
           });
+          if (intake.supportForm) await triageSupportForm(existingChannel, existingTicket, intake.supportForm)
+            .catch(() => console.warn('[SUPPORT-WARRANTY] Không thể gợi ý trong ticket đang mở.'));
           await safeReply(interaction, { content: `${E('status_check')} Đã chuyển yêu cầu vào ticket đang mở: ${existingChannel}.`, ephemeral: true });
           return;
         }
@@ -441,7 +443,9 @@ export async function handleTicketCreate(interaction, ticketType = 'ORDER', gmai
           allowedMentions: { parse: [] },
         }).catch(() => null);
       }
-      if (!booking && !intake?.attachment) await sendTicketAiWelcome({
+      const suggested = intake?.supportForm && await triageSupportForm(channel, ticket, intake.supportForm)
+        .catch(() => console.warn('[SUPPORT-WARRANTY] Không thể gợi ý trong ticket mới.'));
+      if (!suggested && !booking && !intake?.attachment) await sendTicketAiWelcome({
         channel,
         ticket,
         guildId: interaction.guildId,

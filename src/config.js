@@ -293,6 +293,7 @@ export const config = {
   aiPublicCooldownSeconds: Math.max(10, Number.parseInt(getEnv('AI_PUBLIC_COOLDOWN_SECONDS', '45'), 10) || 45),
   aiTicketCooldownSeconds: Math.max(3, Number.parseInt(getEnv('AI_TICKET_COOLDOWN_SECONDS', '8'), 10) || 8),
   aiStaffPauseMinutes: Math.max(5, Number.parseInt(getEnv('AI_STAFF_PAUSE_MINUTES', '30'), 10) || 30),
+  supportToWarrantyEnabled: getBooleanEnv('SUPPORT_TO_WARRANTY_ENABLED', true),
   antiScamEnabled: getBooleanEnv('ANTI_SCAM_ENABLED', !isStoreTwoEnvironment),
   antiScamVisionModel: getEnv('ANTI_SCAM_VISION_MODEL', 'gemini-2.5-flash'),
   antiScamConfidenceThreshold: parseNumberEnv('ANTI_SCAM_CONFIDENCE_THRESHOLD', '0.9'),
