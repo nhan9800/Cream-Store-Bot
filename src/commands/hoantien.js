@@ -16,6 +16,7 @@ import { buildRefundPayout } from '../services/refundPresentation.js';
 import { publishStandardRefundCase, settleRefundTicket } from '../services/refundTicketNoticeService.js';
 import { caseStatusCard, ledgerCard, noticeCard, quoteCard, statsCard } from '../services/refundManagerCards.js';
 import { formatCurrency } from '../utils/formatters.js';
+import { parseVietnamTime } from '../utils/refundTime.js';
 import { isTelegramCustomer } from '../utils/telegramCustomer.js';
 import { sendTelegramRefund } from '../telegram/index.js';
 
@@ -29,6 +30,8 @@ const feeOption = (option) => option.setName('phi_phan_tram')
   .setDescription(`Phí hoàn tiền tự chỉnh, 0–${MAX_REFUND_FEE_PERCENT}%. Bỏ trống = mặc định theo lý do`)
   .setMinValue(0).setMaxValue(MAX_REFUND_FEE_PERCENT);
 const otherOption = (option) => option.setName('khau_tru_khac').setDescription('Khấu trừ khác không tên (VND)').setMinValue(0);
+const failedOption = (option) => option.setName('hong_tu')
+  .setDescription('Ngày bắt đầu hỏng đã kiểm tra, ví dụ 20/12/2026. Từ ngày đó không tính tiền khách').setMaxLength(20);
 const COST_SLOTS = Array.from({ length: MAX_REFUND_OTHER_ITEMS }, (_, i) => i + 1);
 // Up to three named extra costs, e.g. "Phí chuyển khoản liên ngân hàng" · 5.000đ. The customer sees each line.
 const withCosts = (sub) => {
@@ -46,16 +49,16 @@ export const data = new SlashCommandBuilder()
   .setDescription('Tính, gửi hồ sơ, quét QR, ghi nhận và thống kê hoàn tiền.')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .addSubcommand((sub) => withCosts(sub.setName('tinh').setDescription('Xem bảng tính hoàn tiền (chưa gửi khách, chưa ghi nhận)')
-    .addStringOption(orderOption).addStringOption(reasonOption(false)).addNumberOption(feeOption).addIntegerOption(otherOption)))
+    .addStringOption(orderOption).addStringOption(reasonOption(false)).addStringOption(failedOption).addNumberOption(feeOption).addIntegerOption(otherOption)))
   .addSubcommand((sub) => withCosts(sub.setName('mo-ho-so').setDescription('Mở hồ sơ, gửi bảng tính vào ticket hoặc chat Telegram của khách')
-    .addStringOption(orderOption).addStringOption(reasonOption(true)).addNumberOption(feeOption).addIntegerOption(otherOption)
+    .addStringOption(orderOption).addStringOption(reasonOption(true)).addStringOption(failedOption).addNumberOption(feeOption).addIntegerOption(otherOption)
     .addStringOption((option) => option.setName('ghi_chu').setDescription('Ghi chú nội bộ').setMaxLength(200))))
   .addSubcommand((sub) => withCosts(sub.setName('chao-lai').setDescription('Hủy mức hoàn cũ (kể cả khi khách đã nhập STK) và gửi mức mới')
     .addStringOption(orderOption)
     .addStringOption((option) => option.setName('ly_do_dieu_chinh').setDescription('Lý do hủy mức cũ, khách sẽ đọc').setRequired(true).setMinLength(5).setMaxLength(300))
     .addStringOption((option) => option.setName('xac_nhan').setDescription('Shop chưa chuyển tiền theo mức cũ?').setRequired(true)
       .addChoices({ name: 'Đúng, shop CHƯA chuyển tiền theo mức cũ', value: 'NOT_PAID' }))
-    .addStringOption(reasonOption(false)).addNumberOption(feeOption).addIntegerOption(otherOption)))
+    .addStringOption(reasonOption(false)).addStringOption(failedOption).addNumberOption(feeOption).addIntegerOption(otherOption)))
   .addSubcommand((sub) => sub.setName('qr').setDescription('Mở QR chuyển hoàn theo STK khách đã xác nhận (chỉ bạn thấy)')
     .addStringOption(orderOption))
   .addSubcommand((sub) => sub.setName('ghi-nhan').setDescription('Ghi nhận đã chuyển khoản hoàn cho khách (vào sổ doanh thu)')
@@ -120,8 +123,12 @@ export async function execute(interaction) {
     const otherDeduction = interaction.options.getInteger('khau_tru_khac') ?? 0;
     const otherItems = ['tinh', 'mo-ho-so', 'chao-lai'].includes(sub) ? readCosts(interaction.options) : [];
 
+    const failedText = ['tinh', 'mo-ho-so', 'chao-lai'].includes(sub) ? interaction.options.getString('hong_tu')?.trim() || null : null;
+    const failedAt = failedText ? parseVietnamTime(failedText) : null;
+    if (failedText && !failedAt) throw new RefundLedgerError('Ngày bắt đầu hỏng không đọc được. Nhập dạng 20/12/2026 hoặc 20/12/2026 14:30.');
+
     if (sub === 'tinh') {
-      await reply(quoteCard({ guildId, order, quote: previewOrderRefund(db, order, { reasonCode: reasonCode ?? 'OTHER', feePercent, otherDeduction, otherItems }), input: { otherDeduction, otherItems } }));
+      await reply(quoteCard({ guildId, order, quote: previewOrderRefund(db, order, { reasonCode: reasonCode ?? 'OTHER', feePercent, otherDeduction, otherItems, failedAt }), input: { otherDeduction, otherItems, failedText } }));
       return;
     }
 
@@ -140,7 +147,7 @@ export async function execute(interaction) {
         return;
       }
       const row = openStandardRefundCase(db, { orderCode, guildId, actorId: interaction.user.id, reasonCode: useReason, feePercent: useFee,
-        otherDeduction, otherItems, note, reoffer });
+        otherDeduction, otherItems, note, reoffer, failedAt });
       const opened = isTelegramCustomer(row.customer_id) ? await sendTelegramRefund(row.id)
         : await publishStandardRefundCase(db, { id: row.id, guild: interaction.guild, guildConfig });
       // Show the persisted quote that was sent to the customer. Re-offers retain the

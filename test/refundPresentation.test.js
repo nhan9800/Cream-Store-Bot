@@ -32,7 +32,7 @@ describe('refund transactional cards',()=>{
     const text=quote=>JSON.stringify(serialize(buildRefundOffer({...base,productName:'Locket Gold',quote})));
     const lifetime=text({...standard,noTerm:true,end:null,usedMs:0,totalMs:0,usageDeduction:0,refund:100000});
     expect(lifetime).toContain('không có ngày hết hạn'); expect(lifetime).not.toMatch(/NaN|Hết hạn:|Vì sao có phí/);
-    expect(text({...standard,downtimeMs:172800000})).toContain('Đã loại trừ thời gian chờ bảo hành:** 2 ngày');
+    expect(text({...standard,downtimeMs:172800000})).toContain('Chờ bảo hành, không tính tiền:** 2 ngày');
     expect(text({...standard,reasonCode:'CHANGE_OF_MIND',feeBps:5000,fee:50000})).toContain('Vì sao có phí xử lý');
   });
   it('closes the old card without buttons and announces the transfer to one customer',()=>{

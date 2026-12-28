@@ -3,6 +3,7 @@ import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Contai
 import QRCode from 'qrcode';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
 import { formatCurrency as money } from '../utils/formatters.js';
+import { refundDays, refundTimeline } from '../utils/refundTime.js';
 import { buildVerifiedRefundVietQR } from '../utils/refundVietQR.js';
 import { readRefundBank, refundReview } from './geminiRefundService.js';
 import { REFUND_REASONS, refundReasonText } from './refundLedgerService.js';
@@ -67,11 +68,20 @@ export function refundQuoteLines(q, d = {}) {
   ];
 }
 
+/** Used, lost and waiting time on separate lines, so the buyer can check each part of the sum. */
+function timeLines(q) {
+  const t = refundTimeline(q);
+  return [`**Đã dùng, có tính tiền:** ${refundDays(t.used)} trên ${refundDays(t.total)}`,
+    t.lost > 1500 && `**Đã mất do lỗi, không tính tiền:** ${refundDays(t.lost)} · hỏng từ ${stamp(q.failedAt)}`,
+    t.waited > 1500 && `**Chờ bảo hành, không tính tiền:** ${refundDays(t.waited)}`,
+    `**Còn lại của gói:** ${refundDays(t.left)}`].filter(Boolean).join('\n');
+}
+
 function timeSection(q, d) {
   if (!q.start) return `### ${d.calendar} Thời gian sử dụng\nĐơn chưa được giao nên **không trừ thời gian sử dụng**.`;
   if (q.noTerm) return `### ${d.calendar} Thời gian sử dụng\nĐã giao ${stamp(q.start)}. Gói này không có ngày hết hạn nên **không trừ thời gian sử dụng**.`;
   const stop = isStandard(q) && q.cutoffSource !== 'WARRANTY' ? 'ngày bạn yêu cầu hoàn' : 'mở bảo hành';
-  return `### ${d.calendar} Thời gian đối soát\n**Bắt đầu:** ${stamp(q.start)}\n**Hết hạn:** ${stamp(q.end)}\n**Dừng tính sử dụng:** ${stamp(q.cutoff)} · ${stop}\n**Đã dùng:** ${days(q.usedMs)} / ${days(q.totalMs)} ngày${q.downtimeMs > 1500 ? `\n**Đã loại trừ thời gian chờ bảo hành:** ${days(q.downtimeMs)} ngày` : ''}`;
+  return `### ${d.calendar} Thời gian đối soát\n**Bắt đầu:** ${stamp(q.start)}\n**Hết hạn:** ${stamp(q.end)}\n**Dừng tính sử dụng:** ${stamp(q.cutoff)} · ${stop}\n${timeLines(q)}`;
 }
 
 export function buildRefundOffer(row, { mentionCustomer = false } = {}) {

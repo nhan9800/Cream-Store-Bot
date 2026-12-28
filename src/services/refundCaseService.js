@@ -51,6 +51,7 @@ export function toCaseQuote(quote) {
     version: 2, kind: 'STANDARD', reasonCode: quote.reasonCode, paid: quote.paid,
     start: quote.start, end: quote.end, cutoff: quote.cutoff,
     usedMs: quote.usedMs ?? ms(quote.usedDays), totalMs: quote.totalMs ?? ms(quote.totalDays), downtimeMs: quote.downtimeMs ?? 0,
+    ...(quote.failedAt ? { failedAt: quote.failedAt, lostMs: quote.lostMs } : {}),
     ...(quote.noTerm ? { noTerm: true } : {}),
     usageDeduction: quote.usageDeduction, feeBps: Math.round(quote.feePercent * 100), fee: quote.feeAmount,
     otherDeduction: quote.otherDeduction, refund: quote.refund,
@@ -68,7 +69,7 @@ export function toCaseQuote(quote) {
  * reviews the new quote and confirms the preview again.
  */
 export function openStandardRefundCase(db, { orderCode, guildId, actorId, reasonCode, feePercent, otherDeduction = 0, otherItems = [],
-  note = null, reoffer = null }) {
+  note = null, reoffer = null, failedAt = null }) {
   ensureRefundDrafts(db);
   return db.transaction(() => {
     let order = db.prepare('SELECT * FROM orders WHERE order_code = ? AND guild_id = ?').get(orderCode, guildId);
@@ -80,11 +81,13 @@ export function openStandardRefundCase(db, { orderCode, guildId, actorId, reason
     if (order.status !== 'REFUND_PENDING') fail('Đơn này không thể mở hồ sơ hoàn (đã hoàn hoặc trạng thái không hỗ trợ).');
     const existing = getRefundCase(db, orderCode);
     // A re-offer changes the shop's deductions, never the customer's usage: keep the cutoff
-    // and the warranty waiting time of the quote being replaced.
+    // and the warranty waiting time of the quote being replaced. Only a newly verified failure date changes it.
     const prior = reoffer && existing?.active ? existing.quote : null;
     const kept = Number.isFinite(Date.parse(prior?.cutoff ?? ''))
-      ? { cutoffAt: prior.cutoff, downtimeMs: Math.max(0, Number(prior.downtimeMs) || 0) } : {};
-    const quote = toCaseQuote(previewOrderRefund(db, order, { reasonCode, feePercent, otherDeduction, otherItems, ...kept }));
+      ? { cutoffAt: prior.cutoff, downtimeMs: Math.max(0, Number(prior.downtimeMs) || 0),
+        ...(prior.failedAt && !failedAt ? { failedAt: prior.failedAt, lostMs: Math.max(0, Number(prior.lostMs) || 0) } : {}) } : {};
+    const quote = toCaseQuote(previewOrderRefund(db, order, { reasonCode, feePercent, otherDeduction, otherItems,
+      ...(failedAt ? { failedAt } : {}), ...kept }));
     if (quote.refund < 1) fail('Theo bảng tính không còn số tiền hoàn. Kiểm tra lại phí hoặc thời gian đã dùng.');
     if (prior && (prior.cutoffSource === 'WARRANTY' || prior.kind !== 'STANDARD')) quote.cutoffSource = 'WARRANTY';
     const now = new Date().toISOString();
