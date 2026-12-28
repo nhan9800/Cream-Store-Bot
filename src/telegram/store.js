@@ -30,6 +30,9 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
       created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS telegram_shop_media (
       name TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, file_id TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_shop_guides (
+      slug TEXT PRIMARY KEY, file_id TEXT NOT NULL, file_unique_id TEXT NOT NULL, duration INTEGER,
+      as_document INTEGER NOT NULL, warned INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS telegram_shop_orders (
       order_code TEXT PRIMARY KEY, message_id INTEGER, shown_state TEXT, goods_message_id INTEGER, owner_message_id INTEGER,
       attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, finished INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
@@ -65,6 +68,13 @@ export function createTelegramStore(db, { now = Date.now } = {}) {
     saveMedia: (name, fingerprint, fileId) => db.prepare(`INSERT INTO telegram_shop_media VALUES(?,?,?)
       ON CONFLICT(name) DO UPDATE SET fingerprint=excluded.fingerprint,file_id=excluded.file_id`).run(name, fingerprint, fileId),
     forgetMedia: name => db.prepare('DELETE FROM telegram_shop_media WHERE name=?').run(name),
+    guideSlugs: () => new Set(db.prepare('SELECT slug FROM telegram_shop_guides').pluck().all()),
+    guide: slug => db.prepare('SELECT file_id AS fileId,as_document AS asDocument FROM telegram_shop_guides WHERE slug=?').get(slug),
+    saveGuide: (slug, file, asDocument) => db.prepare(`INSERT INTO telegram_shop_guides(slug,file_id,file_unique_id,duration,as_document)
+      VALUES(?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET file_id=excluded.file_id,file_unique_id=excluded.file_unique_id,
+      duration=excluded.duration,as_document=excluded.as_document,warned=0`).run(slug, file.file_id, file.file_unique_id, file.duration ?? null, Number(asDocument)),
+    removeGuide: slug => db.prepare('DELETE FROM telegram_shop_guides WHERE slug=?').run(slug).changes,
+    markGuideWarned: (slug, fileId) => db.prepare('UPDATE telegram_shop_guides SET warned=1 WHERE slug=? AND file_id=? AND warned=0').run(slug, fileId).changes,
     openUnpaid: customerId => db.prepare("SELECT order_code AS code FROM orders WHERE customer_id=? AND status='PENDING_PAYMENT' ORDER BY id DESC").all(customerId).map(row => row.code),
     user: id => db.prepare('SELECT first_name AS firstName,username FROM telegram_shop_users WHERE telegram_id=?').get(String(id)),
     order: code => db.prepare('SELECT * FROM telegram_shop_orders WHERE order_code=?').get(code),
