@@ -169,6 +169,8 @@ describe('November 6 catalog refresh', () => {
       const oldProducts = [
         ['Discord Nitro Boost 12 Tháng (Login)', 'discord-nitro-boost-12-thang-login', 680000, 12, 'GAME'],
         ['Gemini Pro + 5 TB Google One 18 Tháng (Full BH)', 'gemini-pro-google-one-5tb-18-months-full-warranty', 280000, 18, 'AI'],
+        ['Spotify Premium Individual 6 Tháng', 'spotify-premium-6-months', 350000, 6, 'spotify'],
+        ['Spotify Premium Individual 12 Tháng', 'spotify-premium-12-months', 500000, 12, 'spotify'],
         ['Spotify Premium 3 Tháng', 'spotify-premium-3-months', 100000, 3, 'spotify'],
         ['YouTube Premium 1 Tháng (Ổn Định Cao)', 'youtube-premium-continuous-1-month', 60000, 1, 'STREAMING'],
         ['YouTube Premium 3 Tháng (Ổn Định Cao)', 'youtube-premium-continuous-3-months', 195000, 3, 'STREAMING'],
@@ -184,10 +186,14 @@ describe('November 6 catalog refresh', () => {
       database.prepare('INSERT INTO historical_orders VALUES (?, 320000)').run(retained);
       seedProductCatalog(database);
       const active = database.prepare("SELECT id FROM product_catalog WHERE product_key LIKE 'youtube-premium-%' AND is_active = 1 ORDER BY id");
+      const spotify = database.prepare("SELECT id,product_key,price,ctv_price FROM product_catalog WHERE service_type='spotify' AND is_active=1");
+      const plans = spotify.all();
+      expect(plans).toEqual([{ id: expect.any(Number), product_key: 'spotify-premium-13-months', price: 380000, ctv_price: null }]);
       const ids = active.all();
       expect(ids).toHaveLength(10);
       seedProductCatalog(database);
       expect(active.all()).toEqual(ids);
+      expect(spotify.all()).toEqual(plans);
       expect(database.prepare('SELECT amount FROM historical_orders WHERE product_id = ?').get(retained)).toEqual({ amount: 320000 });
       const find = database.prepare('SELECT price, is_active FROM product_catalog WHERE id = ?');
       oldIds.forEach((id, i) => expect(find.get(id)).toEqual({ price: oldProducts[i][2], is_active: 0 }));

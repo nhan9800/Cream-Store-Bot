@@ -1,6 +1,15 @@
 import { config } from '../config.js';
 import { GEMINI_PRO_CDK_DESCRIPTION, GEMINI_PRO_CDK_DESCRIPTION_EN, GEMINI_PRO_CDK_WARRANTY, GEMINI_PRO_CDK_WARRANTY_EN } from '../config/geminiProCdk202611.js';
 import { translateGeminiAntigravityDescription } from '../config/geminiProAntigravity202611.js';
+import { SPOTIFY_NOTE } from '../config/spotifyIndividual.js';
+
+export const SPOTIFY_EN = {
+  note: 'Upgrade your own Spotify account and keep your playlists. Each country has its own Family group. If you lose Premium during the 13 months, the shop will add you back, usually the same day.',
+  ticket: 'After purchase, send your Spotify account email and country in a private ticket. The shop does not need your password.',
+  backup: 'The shop has a playlist backup tool if you need it.',
+  notice: 'Of the 50 accounts the shop tested, 1–2 lost Premium. Spotify requires Family members to live at the same address, so you may still be removed from the group.',
+  support: 'Bought Spotify before? We still support existing orders. Send your order number in a ticket.',
+};
 
 const GROUP_COPY = Object.freeze({
   nitro: ['Discord Nitro', 'Login packages for 1 and 2 months, and a single 12-month activation on your own account.'],
@@ -13,7 +22,7 @@ const GROUP_COPY = Object.freeze({
   claude: ['Claude Pro', 'One month on your own account, with one month of subscription warranty. Locked accounts are excluded.'],
   adobe: ['Adobe Creative Cloud', 'All Apps, trial duration and device limits are shown per package.'],
   creative_tools: ['CapCut Pro & Microsoft 365', 'Video, productivity and cloud storage tools.'],
-  spotify: ['Spotify Premium Individual', 'Upgrade your own account without switching Family groups. Keep your playlists with regular renewals during the purchased term.'],
+  spotify: ['Spotify Premium', SPOTIFY_EN.note],
   streaming: ['YouTube Premium & Entertainment', 'Renewal cycles and account requirements are shown for every plan.'],
   gearup: ['GearUP Booster', 'Connection optimization packages for 3–12 months.'],
   exitlag: ['ExitLag', 'Full warranty throughout the selected term.'],
@@ -29,6 +38,7 @@ export function translateCatalogGroup(group) {
 
 export function translateProductName(value) {
   return String(value || '')
+    .replace(/Family riêng theo quốc gia/gi, 'Separate Family group for each country')
     .replace(/BH Kích Hoạt/gi, 'Activation Warranty')
     .replace(/<a?:[A-Za-z0-9_]+:\d+>/g, '')
     .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
@@ -82,6 +92,7 @@ export function translateProductWarranty(value) {
 }
 
 export function translateProductDescription(value) {
+  if (value === SPOTIFY_NOTE) return SPOTIFY_EN.note;
   if (value === GEMINI_PRO_CDK_DESCRIPTION) return GEMINI_PRO_CDK_DESCRIPTION_EN;
   const geminiAntigravityEn = translateGeminiAntigravityDescription(value);
   if (geminiAntigravityEn) return geminiAntigravityEn;

@@ -1,3 +1,4 @@
+import { SPOTIFY_PRODUCTS } from '../src/config/spotifyIndividual.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,7 +35,7 @@ function fixture(hooks = {}) {
   const code = `CN_${970000 + ++serial}`;
   const ticket = createTicket({ guildId, customerId, openedById: customerId, channelId: `test-${code}`, ticketType: 'ORDER' });
   const original = createOrder({ orderCode: code, guildId, ticketId: ticket.id, ticketChannelId: ticket.channel_id,
-    customerId, productName: 'Netflix Premium', quantity: 1, totalAmount: 100000, durationMonths: 3,
+    customerId, productName: hooks.plan?.name ?? 'Netflix Premium', quantity: 1, totalAmount: hooks.plan?.price ?? 100000, durationMonths: hooks.plan?.duration_months ?? 3,
     orderLogChannelId: 'test-order-log', createdById: staffId });
   markOrderPaid(code, { amountPaid: original.total_amount, transactionId: `receipt-${code}` });
   const receipt = { id: String(345678901234567890n + BigInt(serial)), edit: vi.fn(async () => {}) };
@@ -204,6 +205,20 @@ describe('manual delivery fences around Discord I/O', () => {
     expect(() => markOrderCompleted(f.code, 'synthetic-staff', 24, expected))
       .toThrow(expect.objectContaining({ code: 'ORDER_COMPLETION_CONFLICT' }));
     expect(getOrderByCode(f.code)).toMatchObject({ status: 'PROCESSING', total_amount: 120000, completed_at: null });
+  });
+  it('delivers the new Spotify Family plan with email only', async () => {
+    const f = fixture({ plan: SPOTIFY_PRODUCTS[0] });
+    const read = f.interaction.options.getString;
+    f.interaction.options.getString = name => name === 'mat_khau' ? null : read(name);
+    detectDeliverySubscriptionService.mockReturnValueOnce('spotify_family');
+    await execute(f.interaction);
+    expect(getOrderByCode(f.code)).toMatchObject({ status: 'COMPLETED', credential_password: null, duration_months: 13 });
+    const notice = JSON.stringify(f.send.mock.calls[0][0]);
+    expect(notice).toContain('Shop không cần mật khẩu.');
+    expect(notice).not.toMatch(/delivery:claim|nhận thông tin đăng nhập/);
+    expect(syncDeliverySubscription).toHaveBeenCalledWith(expect.objectContaining({
+      gmailEmail: 'synthetic@example.test', gmailPassword: null,
+    }));
   });
   it('still completes a paid delivery, saves its receipt and activates the subscription', async () => {
     const f = fixture();

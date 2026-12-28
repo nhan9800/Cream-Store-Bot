@@ -5,6 +5,8 @@ import {
 } from 'discord.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
 import { getGuildConfig } from '../services/guildConfigService.js';
+import { SPOTIFY_NOTE, SPOTIFY_TICKET, SPOTIFY_BACKUP, SPOTIFY_NOTICE, SPOTIFY_SUPPORT } from '../config/spotifyIndividual.js';
+import { isCatalogProductPaused } from '../services/productCatalogService.js';
 import { STORE_FORUMS } from '../config/storeForums202611.js';
 import { isManager } from '../utils/permissions.js';
 import { STORE_ONE_CHANNEL_NAMES } from '../config/storeOneChannelAesthetic.js';
@@ -69,13 +71,13 @@ const GUIDE_CHANNELS = [
     content: [
       '## Spotify Premium',
       '',
-      '**Tạm ngưng nhận đơn mới**',
-      '> Shop đang rà soát nguồn hàng và độ ổn định của dịch vụ. Cenar sẽ thông báo trước khi mở bán trở lại.',
+      ...(isCatalogProductPaused('spotify') ? ['**Tạm ngưng nhận đơn mới**'] : [
+        SPOTIFY_NOTE, SPOTIFY_TICKET, SPOTIFY_BACKUP, '-# ' + SPOTIFY_NOTICE,
+      ]),
       '',
-      '**Đang dùng gói đã mua tại shop?**',
       '> - Giữ nguyên tài khoản, không tự rời nhóm Family',
       '> - Không đổi email Spotify trong thời gian sử dụng',
-      '> - Gói gặp lỗi: gửi mã đơn trong ticket, shop kiểm tra theo từng hồ sơ',
+      SPOTIFY_SUPPORT,
     ],
   },
   {

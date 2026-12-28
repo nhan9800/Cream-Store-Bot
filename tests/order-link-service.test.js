@@ -1,3 +1,4 @@
+import { SPOTIFY_PRODUCTS } from '../src/config/spotifyIndividual.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -285,6 +286,28 @@ describe('Order link service', () => {
       discordId: '123456789012345678',
       purchasedMonths: 3,
     });
+  });
+
+  test('links the 13-month plan to Spotify Family with the order expiry', () => {
+    const [plan] = SPOTIFY_PRODUCTS;
+    insertOrder({ code: 'CN_SPOTIFY_13', channel: 'spotify-13', product: plan.name, serviceType: plan.service_type,
+      customerId: 'web-1', months: plan.duration_months, amount: plan.price });
+    db.prepare("UPDATE orders SET credential_password = NULL WHERE order_code = 'CN_SPOTIFY_13'").run();
+    const result = responseRecorder();
+    createSubscriptionHandler({ body: { relatedOrderCode: 'CN_SPOTIFY_13', serviceType: 'spotify_family' } }, result);
+    expect(result.statusCode).toBe(200);
+    expect(result.payload.data).toMatchObject({
+      service_type: 'spotify_family', total_duration_months: 13, renewal_mode: 'full_paid',
+      gmail_password: '', next_renewal_at: null,
+    });
+    const family = spotify.createSpotifyFamily({
+      guildId: 'TEST_GUILD', name: 'Family VN', loginEmail: 'owner@example.test', loginPassword: 'fixture',
+      cycleStartedAt: '2026-08-01T00:00:00.000Z', nextRenewalAt: '2026-09-01T00:00:00.000Z',
+    });
+    const member = spotify.createSpotifyFamilyMember(family.id, {
+      spotifyUsername: 'fixture-profile', relatedOrderCode: 'CN_SPOTIFY_13',
+    });
+    expect(member).toMatchObject({ purchasedMonths: 13, memberExpiryAt: '2027-09-01T00:00:00.000Z' });
   });
 
   test('autofills YouTube commitment data and rejects a wrong product link', () => {

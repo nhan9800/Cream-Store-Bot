@@ -6,7 +6,7 @@ import { readStoreHealth, readProbeSummary } from './operationsSnapshot.js';
 import { getAdminPriceIssues, getPendingBoards, rescanPrices, withPriceLock } from './priceSync.js';
 import { confirmRetail, previewRetail, retailHistory, retailOwner } from './retailSync.js';
 import { supplierAlerts } from './supplierAutobuyCatalogService.js';
-import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
+import { isSpotifyFamily13Months, isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { db } from '../database/db.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -321,7 +321,7 @@ export function registerAdminRoutes(app) {
   function linkedServiceForSubscription(serviceType) {
     const normalized = String(serviceType || '').trim().toLowerCase();
     if (normalized === 'nitro') return 'NITRO';
-    if (normalized === 'spotify') return 'SPOTIFY';
+    if (normalized === 'spotify' || normalized === 'spotify_family') return 'SPOTIFY';
     if (normalized === 'youtube') return 'YOUTUBE';
     if (normalized === 'netflix') return 'NETFLIX';
     return 'OTHER';
@@ -330,7 +330,7 @@ export function registerAdminRoutes(app) {
   function subscriptionServiceFromOrder(order) {
     return {
       NITRO: 'nitro',
-      SPOTIFY: 'spotify',
+      SPOTIFY: isSpotifyFamily13Months(order) ? 'spotify_family' : 'spotify',
       YOUTUBE: 'youtube',
       NETFLIX: 'netflix',
       OTHER: 'other',
@@ -384,12 +384,15 @@ export function registerAdminRoutes(app) {
       ? order.durationMonths
       : Math.max(1, Number(body.totalDurationMonths || 1));
     const individual = isSpotifyIndividual(order.productName);
+    const serviceType = subscriptionServiceFromOrder(order);
+    const emailOnly = serviceType === 'spotify_family';
     return {
       ...body,
-      serviceType: subscriptionServiceFromOrder(order),
+      serviceType,
+      renewalMode: emailOnly ? 'full_paid' : body.renewalMode,
       relatedOrderCode: order.orderCode,
       gmailEmail: order.credentialEmail || body.gmailEmail,
-      gmailPassword: order.credentialPassword || body.gmailPassword,
+      gmailPassword: emailOnly ? '' : order.credentialPassword || body.gmailPassword,
       customerId: order.discordId || order.customerId || body.customerId || null,
       customerDiscordName: order.customerName || body.customerDiscordName || null,
       purchaseDate: order.startedAt || body.purchaseDate,
@@ -1545,7 +1548,10 @@ export function registerAdminRoutes(app) {
         note
       } = linkedInput;
 
-      if (!gmailEmail || !gmailPassword || !purchaseDate) {
+      if (serviceType === 'spotify_family' && !String(gmailEmail || '').trim()) {
+        return res.status(400).json({ ok: false, error: 'Cần email tài khoản Spotify.' });
+      }
+      if (!gmailEmail || (!gmailPassword && serviceType !== 'spotify_family') || !purchaseDate) {
         return res.status(400).json({ ok: false, error: 'Thiếu email, mật khẩu hoặc ngày mua' });
       }
 
@@ -1610,6 +1616,7 @@ export function registerAdminRoutes(app) {
 
       const linkedInput = resolveSubscriptionOrder(req.body, { existingId: id });
       const resolvedServiceType = linkedInput?.serviceType || serviceType;
+      const resolvedMode = linkedInput?.renewalMode || renewalMode;
       const resolvedGmailEmail = linkedInput?.gmailEmail || gmailEmail;
       const resolvedGmailPassword = linkedInput?.gmailPassword ?? gmailPassword;
       const resolvedCustomerId = linkedInput?.customerId || customerId;
@@ -1652,7 +1659,7 @@ export function registerAdminRoutes(app) {
          WHERE id = ?
       `).run(
         resolvedServiceType || 'nitro',
-        renewalMode || 'auto_cycle',
+        resolvedMode || 'auto_cycle',
         resolvedGmailEmail,
         resolvedGmailPassword != null ? encrypt(resolvedGmailPassword) : existing.gmail_password,
         resolvedCustomerId || null,
@@ -1663,13 +1670,13 @@ export function registerAdminRoutes(app) {
         subService.getDefaultRenewalCycleMonths(
           resolvedServiceType || existing.service_type || 'nitro',
           Number(resolvedDuration || existing.total_duration_months || 1),
-          renewalMode || existing.renewal_mode || 'auto_cycle',
+          resolvedMode || existing.renewal_mode || 'auto_cycle',
         ),
         resolvedSpotifyFamilyName || null,
         Number((linkedInput?.spotifySlotsUsed ?? spotifySlotsUsed) || 0),
         note || null,
         status || 'ACTIVE',
-        nextRenewalAt || null,
+        linkedInput?.serviceType === 'spotify_family' ? null : nextRenewalAt || null,
         expiryAt,
         Number(timesRenewed || 0),
         id

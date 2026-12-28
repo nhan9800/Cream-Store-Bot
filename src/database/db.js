@@ -2333,13 +2333,6 @@ export function seedProductCatalog(dbInstance) {
           LOWER(name) LIKE '%netflix%'
           AND COALESCE(product_key, '') != 'netflix-extra-1-month-renewable'
         )
-        OR (
-          LOWER(name) LIKE '%spotify%'
-          AND COALESCE(product_key, '') NOT IN (
-            'spotify-premium-6-months',
-            'spotify-premium-12-months'
-          )
-        )
       )
   `);
   const retireReplacedNetflixCatalogStmt = dbInstance.prepare(`
@@ -2425,6 +2418,12 @@ export function seedProductCatalog(dbInstance) {
     retireNitroAndApiCatalogStmt.run();
     retireReplacedAiCatalogStmt.run();
     retireReplacedStreamingCatalogStmt.run(JSON.stringify(YOUTUBE_KEYS));
+    dbInstance.prepare(`
+      UPDATE product_catalog SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+      WHERE is_active = 1
+        AND (LOWER(name) LIKE '%spotify%' OR LOWER(service_type) = 'spotify' OR product_key LIKE 'spotify-premium-%')
+        AND COALESCE(product_key, '') != ?
+    `).run(SPOTIFY_PRODUCTS[0].product_key);
     retireReplacedNetflixCatalogStmt.run();
     retireReplacedBoostCatalogStmt.run();
     retireReplacedServiceCatalogStmt.run();

@@ -305,7 +305,7 @@ export function getDefaultCategoryDetails(category, guildId) {
     return { title: `${E('brand_youtube')} BẢNG GIÁ YOUTUBE PREMIUM (SIÊU ỔN ĐỊNH)`, color: 'ED4245', name: 'YouTube Premium' };
   }
   if (cat === 'spotify') {
-    return { title: `${E('brand_spotify')} BẢNG GIÁ SPOTIFY PREMIUM (SIÊU ỔN ĐỊNH)`, color: '57F287', name: 'Spotify Premium' };
+    return { title: `${E('brand_spotify')} BẢNG GIÁ SPOTIFY PREMIUM · FAMILY THEO QUỐC GIA`, color: '57F287', name: 'Spotify Premium' };
   }
   if (cat === 'netflix') {
     return { title: `${E('brand_netflix')} BẢNG GIÁ NETFLIX EXTRA PREMIUM`, color: 'E50914', name: 'Netflix Premium' };

@@ -37,11 +37,10 @@ function keyOf(product) {
 const byKey = (key) => PROMOTION_CATALOG_ROWS.find((row) => row.key === key);
 
 describe('Current promotion catalog data', () => {
-  it('uses only current Spotify Individual retail prices', () => {
+  it('uses only the current Spotify Family retail price', () => {
     expect(PROMOTION_CATALOG_ROWS.filter(row => row.label.startsWith('Spotify'))
       .map(row => [row.source, row.key, row.price])).toEqual([
-        ['CATALOG', 'spotify-premium-6-months', 350000],
-        ['CATALOG', 'spotify-premium-12-months', 500000],
+        ['CATALOG', 'spotify-premium-13-months', 380000],
       ]);
   });
 

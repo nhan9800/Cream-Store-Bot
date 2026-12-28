@@ -1,3 +1,4 @@
+import { isSpotifyFamily13Months } from '../config/spotifyIndividual.js';
 import { deliverInPrivateTicket } from '../services/privateTicketDelivery.js';
 import { getTicketByChannelId } from '../services/ticketService.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
@@ -44,7 +45,7 @@ export const data = new SlashCommandBuilder()
   .setDescription('Giao hàng riêng qua DM hoặc nút nhận trong ticket. Hoàn thành sau khi giao thành công.')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .addStringOption((option) => option.setName('ma_don').setDescription('Mã đơn hàng, ví dụ CN_123456').setRequired(true))
-  .addStringOption((option) => option.setName('gmail').setDescription('Gmail giao cho khách, nếu đơn cần tài khoản').setRequired(false))
+  .addStringOption((option) => option.setName('gmail').setDescription('Email giao cho khách hoặc email tài khoản Spotify Family của khách').setRequired(false))
   .addStringOption((option) => option.setName('mat_khau').setDescription('Mật khẩu Gmail giao cho khách').setRequired(false))
   .addStringOption((option) => option.setName('profile').setDescription('Profile hoặc slot được cấp').setRequired(false))
   .addStringOption((option) => option.setName('pin').setDescription('PIN profile nếu có').setRequired(false))
@@ -64,7 +65,6 @@ export async function execute(interaction) {
 
   const orderCode = interaction.options.getString('ma_don', true).trim().toUpperCase();
   const credentialEmail = interaction.options.getString('gmail');
-  const credentialPassword = interaction.options.getString('mat_khau');
   const credentialProfile = interaction.options.getString('profile');
   const credentialPin = interaction.options.getString('pin');
   const deliveryLoginUrl = interaction.options.getString('link_dang_nhap') ?? config.defaultLoginUrl;
@@ -86,10 +86,16 @@ export async function execute(interaction) {
   const subKeywords = ['youtube', 'netflix', 'spotify', 'canva', 'capcut', 'office', 'zoom', 'chatgpt', 'vpn', 'prime', 'hbo'];
   const productNameLower = order.product_name?.toLowerCase() || '';
   const isSubProduct = subKeywords.some(kw => productNameLower.includes(kw));
+  const emailOnly = isSpotifyFamily13Months(order);
+  const credentialPassword = emailOnly ? null : interaction.options.getString('mat_khau');
   const annual = annualNitroPlan(order.product_name, order.duration_months);
   const trackedSubscriptionService = annual && (!credentialEmail?.trim() || !credentialPassword?.trim())
     ? null : detectDeliverySubscriptionService(order);
 
+  if (emailOnly && !credentialEmail?.trim()) {
+    await interaction.editReply({ content: 'Nhập email tài khoản Spotify của khách vào trường `gmail`. Shop không cần mật khẩu.', ephemeral: true });
+    return;
+  }
   if (isSubProduct) {
     if (!credentialEmail || credentialEmail.trim() === '') {
       await interaction.editReply({
@@ -104,7 +110,7 @@ export async function execute(interaction) {
     await interaction.editReply({ content: 'Đơn AutoBuy dùng luồng giao hàng riêng. Vào Quản lý AutoBuy để đối soát, không giao lại bằng tay.', ephemeral: true });
     return;
   }
-  if (trackedSubscriptionService && (!credentialEmail?.trim() || !credentialPassword?.trim())) {
+  if (trackedSubscriptionService && (!credentialEmail?.trim() || (!emailOnly && !credentialPassword?.trim()))) {
     await interaction.editReply({
       content: `${E('status_warn')} Đơn **${order.product_name}** cần nhập đủ \`gmail\` và \`mat_khau\` để tạo bản ghi gia hạn trên website.`,
       ephemeral: true,

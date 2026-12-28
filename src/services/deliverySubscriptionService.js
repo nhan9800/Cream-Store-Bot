@@ -1,4 +1,4 @@
-import { isSpotifyIndividual } from '../config/spotifyIndividual.js';
+import { SPOTIFY_PRODUCTS, isSpotifyFamily13Months, isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { annualNitroPlan, classifyProduct } from '../utils/serviceDetection.js';
 import { db } from '../database/db.js';
 import { decrypt } from '../utils/crypto.js';
@@ -47,7 +47,9 @@ export function buildDeliverySubscriptionInput({
     // Đơn vĩnh viễn không có chu kỳ gia hạn và không được tạo hạn 1 tháng giả.
     return null;
   }
-  if (!String(gmailEmail || '').trim() || !String(gmailPassword || '').trim()) {
+  const emailOnly = serviceType === 'spotify_family' && isSpotifyFamily13Months(order);
+  if (emailOnly && !String(gmailEmail || '').trim()) throw new Error('Cần email tài khoản Spotify.');
+  if (!emailOnly && (!String(gmailEmail || '').trim() || !String(gmailPassword || '').trim())) {
     throw new Error('Đơn dịch vụ gia hạn cần đủ Gmail và mật khẩu để đồng bộ lên website.');
   }
 
@@ -57,7 +59,9 @@ export function buildDeliverySubscriptionInput({
 
   const annual = serviceType === 'nitro' && annualNitroPlan(order.product_name, totalDurationMonths);
   if (annual === 'review') progressStatus = 'NEEDS_REVIEW';
-  if (totalDurationMonths > 1 && annual !== 'once') {
+  if (emailOnly) {
+    renewalMode = 'full_paid';
+  } else if (totalDurationMonths > 1 && annual !== 'once') {
     renewalMode = 'auto_cycle';
     renewalCycleMonths = serviceType === 'nitro' ? Math.min(2, totalDurationMonths) : 1;
   }
@@ -67,7 +71,8 @@ export function buildDeliverySubscriptionInput({
     serviceType,
     renewalMode,
     gmailEmail: String(gmailEmail).trim(),
-    gmailPassword: String(gmailPassword),
+    // subscription_accounts.gmail_password is NOT NULL. Leave it empty for Family.
+    gmailPassword: emailOnly ? '' : String(gmailPassword),
     customerId: order.customer_id || null,
     customerDiscordName: customerDiscordName || null,
     relatedOrderCode: order.order_code,
@@ -99,11 +104,12 @@ export function backfillRecentDeliverySubscriptions({ lookbackDays = 3650 } = {}
       AND orders.status NOT IN ('CANCELLED', 'REFUNDED', 'FAILED')
       AND orders.payment_status IN ('PAID', 'FREE')
       AND orders.credential_email IS NOT NULL
-      AND orders.credential_password IS NOT NULL
+      AND (orders.credential_password IS NOT NULL
+        OR (orders.duration_months = ? AND orders.product_name LIKE ?))
       AND datetime(orders.delivered_at) >= datetime('now', ?)
       AND subscription_accounts.id IS NULL
     ORDER BY orders.delivered_at ASC
-  `).all(`-${safeDays} days`);
+  `).all(SPOTIFY_PRODUCTS[0].duration_months, '%' + SPOTIFY_PRODUCTS[0].name, `-${safeDays} days`);
 
   let created = 0;
   let skipped = 0;

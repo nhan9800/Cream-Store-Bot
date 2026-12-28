@@ -201,19 +201,20 @@ describe('Partner and CTV system', () => {
       expect(text).toContain('Đơn cũ vẫn được lưu');
       expect(text).not.toContain('Chỉ out khi có hướng dẫn từ shop');
       expect(text).toContain('shop còn nhiều mặt hàng khác');
-      expect(text).toContain('Tạm ngưng bán gói 6 và 12 tháng');
+      expect(text).toContain('Spotify Premium 13 Tháng (Family riêng theo quốc gia)');
+      expect(text).toContain('Giá CTV: hỏi shop trong ticket');
       expect(text).not.toMatch(/300\.000 VND|450\.000 VND/);
       expect(text).not.toContain('Spotify Premium Add Family');
     }
     const paused = config.pausedCatalogServices;
-    config.pausedCatalogServices = [];
+    config.pausedCatalogServices = ['spotify'];
     try {
-      const reopened = JSON.stringify(buildCtvPricePages('1282637033340403754').map(page => page.components.map(c => c.toJSON())));
-      expect(reopened).toContain('Spotify Premium Individual 12 Tháng');
-      expect(reopened).not.toContain('Tạm ngưng bán gói 6 và 12 tháng');
+      const closed = JSON.stringify(buildCtvPricePages('1282637033340403754').map(page => page.components.map(c => c.toJSON())));
+      expect(closed).toContain('Tạm ngưng nhận đơn mới');
+      expect(closed).not.toContain('Giá CTV: hỏi shop trong ticket');
     } finally { config.pausedCatalogServices = paused; }
     expect(CTV_OFFICIAL_PRICE_CATALOG.nitro.map((item) => item.price)).toEqual([85_000, 95_000, 795_000]);
-    expect(CTV_OFFICIAL_PRICE_CATALOG.spotify.map((item) => item.price)).toEqual([300_000, 450_000]);
+    expect(CTV_OFFICIAL_PRICE_CATALOG.spotify.map((item) => item.price)).toEqual([null]);
     expect(CTV_OFFICIAL_PRICE_CATALOG.gemini.map((item) => item.price)).toEqual([150_000, 280_000]);
     expect(CTV_OFFICIAL_PRICE_CATALOG).not.toHaveProperty('youtubeMonthly');
     expect(CTV_OFFICIAL_PRICE_CATALOG.youtube.map((item) => item.price)).toEqual([100_000, 200_000, 390_000, 190_000, 380_000, 600_000, 35_000, 130_000, 250_000, 390_000]);

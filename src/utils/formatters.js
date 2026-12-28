@@ -1,3 +1,5 @@
+import { isSpotifyFamily13Months } from '../config/spotifyIndividual.js';
+import { addCalendarMonths } from '../services/spotifyFamilyUtils.js';
 import { createEmojiResolver } from './emojiHelper.js';
 import { API_CREDIT_DURATION, isApiCreditProduct } from '../config/apiCreditCatalog.js';
 
@@ -83,6 +85,7 @@ export function addOrderDuration(baseDate, order = {}, fallbackMonths = 1) {
   if (duration.unit === 'day') {
     next.setUTCDate(next.getUTCDate() + duration.value);
   } else {
+    if (isSpotifyFamily13Months(order)) return new Date(addCalendarMonths(next, duration.value));
     next.setUTCMonth(next.getUTCMonth() + duration.value);
   }
   return next;

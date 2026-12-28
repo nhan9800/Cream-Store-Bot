@@ -133,9 +133,8 @@ export const PROMOTION_CATALOG_ROWS = Object.freeze([
     duration: '12 tháng', account: 'Chính chủ',
   }),
 
-  // 05: Use regular Individual prices after retiring the Spotify promotion.
   ...SPOTIFY_PRODUCTS.map(p => catalog('entertainment', p.product_key,
-    'Spotify Premium Individual', p.price, {
+    'Spotify Premium · Family riêng theo quốc gia', p.price, {
       duration: p.duration_months + ' tháng', account: 'Chính chủ',
     })),
   ...YOUTUBE_PRODUCTS.map(p => catalog('entertainment', p.product_key,

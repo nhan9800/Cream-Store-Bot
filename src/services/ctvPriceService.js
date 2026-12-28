@@ -1,5 +1,5 @@
 import { GEMINI_SALES_PAUSED, isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
-import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
+import { SPOTIFY_PRODUCTS, SPOTIFY_SUPPORT } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS } from '../config/youtubePremiumPlans.js';
 import {
   ActionRowBuilder,
@@ -103,11 +103,11 @@ function buildOfficialCtvPricePanel(guildId) {
   ].join('\n')));
 
   const spotify = new ContainerBuilder().setAccentColor(accentFor('warning'));
-  spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${E('brand_spotify')} Spotify Premium Individual · Chính chủ`));
+  spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${E('brand_spotify')} Spotify Premium · Family`));
   spotify.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(isCatalogProductPaused('spotify')
-    ? '- **Tạm ngưng bán gói 6 và 12 tháng** · Shop sẽ thông báo trước khi mở lại. Đơn cũ vẫn được hỗ trợ trong ticket.'
-    : officialPriceLines(CTV_OFFICIAL_PRICE_CATALOG.spotify)));
+    ? '- **Tạm ngưng nhận đơn mới** · ' + SPOTIFY_SUPPORT
+    : '- **' + CTV_OFFICIAL_PRICE_CATALOG.spotify[0].label + '** · Giá CTV: hỏi shop trong ticket'));
   spotify.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent([
     `${E('cenar_support')} Giá trên chỉ áp dụng cho tài khoản đã được duyệt role **CTV**.`,
@@ -161,6 +161,11 @@ export function buildCtvPricePages(guildId) {
   const products = getActiveProducts(guildId).filter(p => !isGeminiSalePaused(p));
   const lines = products.length
     ? products.map((product) => {
+        if (product.product_key === SPOTIFY_PRODUCTS[0].product_key && product.ctv_price == null) {
+          const name = international ? translateProductName(product.name) : product.name;
+          const note = international ? 'Reseller price: ask the shop in a ticket' : 'Giá CTV: hỏi shop trong ticket';
+          return `${customProductEmoji(guildId, product.emoji, E)} **${name}** · ${note}`;
+        }
         const retail = Number(product.price || 0);
         const ctvPrice = product.ctv_price === null ? retail : Number(product.ctv_price || 0);
         const saving = Math.max(0, retail - ctvPrice);
