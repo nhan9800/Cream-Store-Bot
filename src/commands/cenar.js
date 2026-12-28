@@ -59,7 +59,7 @@ function homeCard(i, { icon, button, row }) {
       ].join('\n') },
       links.length && { title: `${icon('folder', 'icon_clipboard')} Ticket của bạn`, content: links.join('\n') },
       { title: `${icon('shield', 'verify_shield')} Giao dịch an toàn`,
-        content: 'Chỉ trao đổi trong ticket của bạn. Giữ kín mật khẩu, OTP và mã dự phòng. Nếu đã chuyển tiền, hãy nhờ kiểm tra trước khi chuyển lại.' },
+        content: 'Chỉ trao đổi trong ticket của bạn, không gửi mật khẩu hay mã ở kênh chung hoặc tin nhắn riêng. Đơn Nitro, Decor cần mã dự phòng Discord: gửi trong ticket của đơn, xong đơn thì tạo bộ mã mới. Nếu đã chuyển tiền, hãy nhờ kiểm tra trước khi chuyển lại.' },
     ].filter(Boolean),
     actions: [row(button(site + '/products', 'Bảng giá', 'money', 'payment_money'),
       !verified && verify && button(`https://discord.com/channels/${guildId}/${verify.id}`, 'Xác minh', 'verified', 'verify_shield'))],

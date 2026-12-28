@@ -1,3 +1,4 @@
+import { NITRO_DECOR_PRODUCTS } from '../src/config/nitroDecor.js';
 import crypto from 'node:crypto';
 import { describe, expect, test } from 'vitest';
 import { isInternationalGuild, STORE_TWO_GUILD_ID } from '../src/utils/locale.js';
@@ -26,6 +27,8 @@ describe('Store 2 international isolation', () => {
     expect(translateProductName('🚀 Gia hạn Discord Nitro 12 Tháng')).toBe('Renewal Discord Nitro 12 Months');
     expect(translateProductDescription('Đăng nhập gia hạn. Vui lòng gửi tài khoản, mật khẩu và 4-5 mã dự phòng khi mua.'))
       .toBe('Login-based renewal. Please provide the account credentials and 4–5 backup codes after ordering.');
+    expect(translateProductDescription(NITRO_DECOR_PRODUCTS[0].description))
+      .toContain('This order needs Discord backup codes: send them only in the private ticket of your order, then create new codes once it is done.');
   });
 
   test('finds the canonical pricing channel after an international channel migration', async () => {

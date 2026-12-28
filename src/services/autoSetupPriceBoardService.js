@@ -434,7 +434,7 @@ function buildNitroDecorPanel(E, group, items) {
   divider();
   text([
     E('cenar_ui26_link') + ' **Combo** · Cộng giá Cenar của từng món. Nếu thiếu mức giá, gửi liên kết để shop báo giá.',
-    '-# ' + E('cenar_ui26_shield') + ' Chỉ gửi liên kết vật phẩm. Giữ kín mật khẩu, OTP và mã dự phòng.',
+    '-# ' + E('cenar_ui26_shield') + ' Gửi liên kết vật phẩm để shop báo giá. Đơn cần mã dự phòng Discord: chỉ gửi trong ticket riêng của đơn, xong đơn thì tạo bộ mã mới.',
   ].join('\n'));
   return {
     flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] },
