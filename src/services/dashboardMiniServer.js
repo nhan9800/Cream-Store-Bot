@@ -25,6 +25,8 @@ import { anonymizeCustomerEmail } from '../utils/productFormatting.js';
 import { config } from '../config.js';
 import { getSubscriptionProgress } from './subscriptionService.js';
 import { getPriceBoardProducts, PRICE_BOARD_VERSION } from './autoSetupPriceBoardService.js';
+import { isCatalogProductPaused } from './productCatalogService.js';
+import { publicSaleProduct } from '../config/geminiProAntigravity202611.js';
 import { buildCustomerOrderView } from './orderCustomerView.js';
 import {
   createSpotifyFamily,
@@ -137,7 +139,10 @@ export function registerDashboardRoutes(app) {
         WHERE guild_id = 'WEB' AND is_active = 1
         ORDER BY sort_order ASC
       `).all();
-      const products = getPriceBoardProducts(rows);
+      const products = getPriceBoardProducts(rows)
+        .filter(product => !isCatalogProductPaused(product))
+        .map(publicSaleProduct)
+        .map(({ stock_count, is_featured, ...product }) => product);
       res.set('X-Cenar-Catalog-Version', PRICE_BOARD_VERSION);
       res.json({ ok: true, catalogVersion: PRICE_BOARD_VERSION, data: products });
     } catch (e) {
