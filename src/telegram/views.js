@@ -50,6 +50,7 @@ export function groupOffers(offers) {
 
 const groupButton = (ui, url) => (url ? [ui.button('party', 'Nhóm chat', { url })] : []);
 const homeRow = ui => [ui.button('home', 'Trang chủ', go('home'))];
+const guideRows = (ui, hasGuides) => hasGuides ? [[ui.button('book', 'Hướng dẫn', go('guides'))]] : [];
 export const PAGE = 8;
 
 // Only the owner sees these, on their own home screen.
@@ -61,7 +62,7 @@ const CHANNEL_NOTE = {
   BOT_NOT_ADMIN: 'Bot chưa là quản trị viên có quyền đăng tin trong kênh, nên khách chưa xem được giá.',
 };
 
-export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, claims = 0, channel = null, noelFrom = null, ctv = false } = {}) {
+export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting = null, claims = 0, channel = null, noelFrom = null, ctv = false, hasGuides = false } = {}) {
   return { media: 'home', caption: lines(
     ui.name(), '', `<b>Chào ${clip(firstName, 40) || 'bạn'}, mua hàng chỉ 3 bước</b>`,
     box(`${ui.e('cart')} Chọn gói bạn cần`,
@@ -75,6 +76,7 @@ export function homeView(ui, { firstName, websiteUrl, groupUrl = null, waiting =
     ...(noelFrom ? [[ui.button('gift', `Giá Noel · từ ${money(noelFrom)}`, go('noel'), 'danger')]] : []),
     [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ui.button('search', 'Tìm gói', go('find'))],
     [ui.button('support', 'Hỗ trợ', go('help')), ...groupButton(ui, groupUrl)],
+    ...guideRows(ui, hasGuides),
     [ui.button('price', ctv ? 'Hoa hồng CTV' : 'Làm CTV', go('ctv'))],
     ...(websiteUrl ? [[ui.button('globe', 'Website', { url: websiteUrl })]] : []),
   ] };
@@ -326,7 +328,7 @@ export const ctvJoinView = (ui, { linked, websiteUrl }) => ({ media: 'home', cap
 keyboard: [...(websiteUrl ? [[ui.button('globe', 'Đăng ký làm CTV', { url: new URL('/ctv', websiteUrl).href }, 'success')]] : []), homeRow(ui)] });
 
 /** Support is a chat with the bot in between: whatever the buyer writes after opening this goes to the shop. */
-export const helpView = (ui, { canTalk, websiteUrl, groupUrl = null }) => ({ media: 'home', caption: lines(`${ui.e('support')} <b>${canTalk ? 'Shop nghe đây, bạn nhắn ngay tại chat này' : 'Cần shop giúp?'}</b>`,
+export const helpView = (ui, { canTalk, websiteUrl, groupUrl = null, hasGuides = false }) => ({ media: 'home', caption: lines(`${ui.e('support')} <b>${canTalk ? 'Shop nghe đây, bạn nhắn ngay tại chat này' : 'Cần shop giúp?'}</b>`,
   box(canTalk && `${ui.e('next')} Gõ câu hỏi, gửi ảnh hoặc file như chat bình thường`,
     `${ui.e('receipt')} Hỏi về đơn thì kèm mã <code>CN_…</code>`,
     `${ui.e('shield')} Gói bị lỗi: mở Đơn của tôi, chọn đơn, bấm “Báo lỗi, bảo hành”`,
@@ -335,7 +337,25 @@ export const helpView = (ui, { canTalk, websiteUrl, groupUrl = null }) => ({ med
   canTalk ? `Bot thả ${ui.e('like')} là shop đã nhận tin. Shop trả lời ngay trong chat này.` : 'Mở website để liên hệ shop.'),
 keyboard: [
   [ui.button('receipt', 'Đơn của tôi', go('orders:0'), 'primary'), ...(websiteUrl ? [ui.button('globe', 'Website', { url: websiteUrl })] : [])],
+  ...guideRows(ui, hasGuides),
   [...(websiteUrl ? [ui.button('shield', 'Điều khoản', { url: new URL('/terms', websiteUrl).href })] : []), ...groupButton(ui, groupUrl)], homeRow(ui)].filter(row => row.length) });
+
+export const guidesView = (ui, guides) => ({ media: 'home', caption: lines(`${ui.e('book')} <b>Hướng dẫn</b>`, '',
+  guides.length ? 'Chọn bài bạn muốn xem nhé.' : 'Shop chưa có video hướng dẫn. Bạn cần giúp gì thì bấm Hỏi shop nhé.'),
+keyboard: [...guides.map(guide => [ui.button('book', guide.title, go(`guide:${guide.slug}`))]),
+  [ui.button('support', 'Hỏi shop', go('help')), ...homeRow(ui)]] });
+
+export const guideView = (ui, guide) => ({ caption: lines(`${ui.e('book')} <b>${esc(guide.title)}</b>`, '', esc(guide.description),
+  guide.slug === 'ma-du-phong' && `${ui.e('shield')} Mã chỉ gửi trong cuộc trò chuyện của đơn hàng, xong đơn thì tạo bộ mã mới.`),
+keyboard: [[ui.button('cart', 'Xem gói đang bán', go('shop'), 'success')], [ui.button('support', 'Hỏi shop', go('help'))]] });
+
+export const guideErrorView = ui => ({ text: `${ui.e('info')} Video này đang gặp lỗi. Bạn gõ /hotro để shop hướng dẫn trực tiếp nhé.` });
+export const guideAlertView = (ui, guide) => ({ text: `${ui.e('alert')} Telegram không gửi được bài “${esc(guide.title)}”. Bạn gửi lại video kèm chú thích <code>/huongdan ${guide.slug}</code> nhé.` });
+
+export const guideDeskView = (ui, guides, saved, note) => ({ text: lines(note && esc(note), `${ui.e('book')} <b>Hướng dẫn</b>`, '',
+  ...guides.map(({ slug, title }) => `<code>${slug}</code> · ${esc(title)} · ${saved.has(slug) ? 'Đã có video' : 'Chưa có video'}`), '',
+  'Gửi video kèm chú thích <code>/huongdan nitro</code> để thêm hoặc thay video.',
+  'Gõ <code>/huongdan xoa nitro</code> để gỡ bài. Thay nitro bằng mã bài bạn chọn.') });
 
 export const messageView = (ui, icon, title, text, action) => ({ media: 'home', caption: lines(`${ui.e(icon)} <b>${esc(title)}</b>`, '', esc(text)),
   keyboard: [...(action ? [[ui.button(action.icon, action.text, go(action.data), 'success')]] : []), [ui.button('support', 'Hỗ trợ', go('help')), ...homeRow(ui)]] });

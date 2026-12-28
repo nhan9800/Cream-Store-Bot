@@ -10,6 +10,7 @@ import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { telegramCustomerId } from '../utils/telegramCustomer.js';
 import { createShopChannel } from './channel.js';
 import { createEmojiPack, createUi, mediaFile } from './emoji.js';
+import { createGuides } from './guides.js';
 import { createNews, KINDS } from './news.js';
 import { createNoelDesk, noelLowest, saleItemView, saleProductView, saleView } from './noel.js';
 import { createOwnerDesk } from './owner.js';
@@ -30,7 +31,7 @@ const ORDER_CODE = /^CN_\d{6,20}$/;
 const QUOTE_ID = /^[a-f0-9-]{36}$/i;
 /** Screens with prices, and everything that leads to a new order. Existing orders stay open to everyone. */
 const MEMBERS_ONLY = new Set(['shop', 'list', 'found', 'item', 'buy', 'ok', 'noel', 'nprod', 'nitem', 'nask']);
-const COMMANDS = [['start', 'Mở shop'], ['muahang', 'Chọn gói'], ['donhang', 'Đơn của tôi'], ['hotro', 'Nhắn với shop'], ['ctv', 'Hoa hồng CTV, đăng ký CTV']]
+const COMMANDS = [['start', 'Mở shop'], ['muahang', 'Chọn gói'], ['donhang', 'Đơn của tôi'], ['hotro', 'Nhắn với shop'], ['huongdan', 'Hướng dẫn bằng video'], ['ctv', 'Hoa hồng CTV, đăng ký CTV']]
   .map(([command, description]) => ({ command, description }));
 const OWNER_COMMANDS = [...COMMANDS, { command: 'don', description: 'Đơn chờ bạn giao' }, { command: 'baohanh', description: 'Đơn chờ bảo hành' }, { command: 'thongbao', description: 'Đăng thông báo bằng bot' }];
 const ABOUT = 'Discord, AI, thiết kế, giải trí, game, cùng giá với website Cenar Store. Chọn gói, quét QR và nhận hàng ngay trong chat. Cần giúp thì nhắn shop tại đây.\n\nBấm Bắt đầu để mở shop.';
@@ -77,6 +78,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     buttons: (ui = createUi(null, false)) => views.shopButtons(ui, shopLinks(username)) });
   const noelDesk = createNoelDesk({ ownerId, store, services, call, talk, log, maxUnpaid: MAX_UNPAID, present: (...args) => present(...args), showPayment: (...args) => showPayment(...args) });
   const links = createTelegramLinks(db, { now });
+  const guides = createGuides({ store, ownerId, call, log, present, screen });
   const renewals = createRenewals({ store, now, log, offers: () => offers(), send: (...args) => sendNew(...args), edit: (...args) => editTo(...args) });
   const refunds = createRefunds({ db, ownerId, store, call, now, log, websiteUrl, present: (...args) => present(...args), confirmed: services.refundConfirmed });
   const warranties = createWarranties({ ownerId, store, services, call, talk, now, log, present: (...args) => present(...args), screen: (...args) => screen(...args), showOrder: (...args) => showOrder(...args) });
@@ -364,9 +366,9 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     return text ? screen(ctx, ui => views.messageView(ui, 'info', 'Link giới thiệu', text, { icon: 'cart', text: 'Xem các gói', data: 'shop' })) : membersOnly(ctx, shop);
   }
   const home = async ctx => {
-    const isCtv = Boolean(await collaborator(ctx));
+    const isCtv = Boolean(await collaborator(ctx)), hasGuides = guides.hasGuides();
     return screen(ctx, ui => views.homeView(ui, { firstName: ctx.firstName, websiteUrl, groupUrl, waiting: desk.is(ctx.userId) ? store.waitingCount() : null, claims: desk.is(ctx.userId) ? store.warrantyCount() : 0, channel: channel.status(),
-    noelFrom: noelSale(now()) ? noelLowest(noelSale(now())) : null, ctv: isCtv }));
+    noelFrom: noelSale(now()) ? noelLowest(noelSale(now())) : null, ctv: isCtv, hasGuides }));
   };
   const shop = async ctx => { const groups = views.groupOffers(await offers()); return screen(ctx, ui => views.groupsView(ui, groups)); };
   /** Runs `open` for channel members. Anyone else is asked to join, then continues where they stopped. */
@@ -387,7 +389,10 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     await open(ctx);
     return null;
   }
-  const help = ctx => { const canTalk = talk.begin(ctx.userId); return screen(ctx, ui => views.helpView(ui, { canTalk, websiteUrl, groupUrl })); };
+  const help = ctx => {
+    const canTalk = talk.begin(ctx.userId), hasGuides = guides.hasGuides();
+    return screen(ctx, ui => views.helpView(ui, { canTalk, websiteUrl, groupUrl, hasGuides }));
+  };
   async function orders(ctx, page = 0) {
     const rows = await services.orders({ ...scope(ctx), limit: 6, offset: page * 5 });
     return screen(ctx, ui => views.ordersView(ui, rows.slice(0, 5), page, rows.length > 5));
@@ -416,7 +421,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     nitem: (ctx, index, variant) => noel(ctx, index, variant, (pack, sale) => screen(ctx, ui => saleItemView(ui, sale, pack, index, variant))),
     nask: (ctx, index, variant) => noel(ctx, index, variant, pack => askNoel(ctx, pack, index, variant)),
     web: (ctx, page) => linkedOrders(ctx, Math.min(999, Number(page) || 0)), unweb: ctx => { links.remove(ctx.userId); return linkedOrders(ctx); },
-    home, shop, help, joined, ctv, find: ctx => screen(ctx, views.findView),
+    home, shop, help, joined, ctv, guides: guides.list, guide: guides.play, find: ctx => screen(ctx, views.findView),
     list: async (ctx, id, page) => {
       const group = views.groupOffers(await offers()).find(item => item.id === id);
       return group ? screen(ctx, ui => views.listView(ui, group, Number(page) || 0)) : shop(ctx);
@@ -442,6 +447,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
   const TOASTS = { nask: 'Đang gửi cho shop…', nok: 'Đang tạo đơn và gửi QR…', buy: 'Đang kiểm tra giá và kho…', ok: 'Đang tạo đơn và mã QR…', dsend: 'Đang gửi cho khách…', wyes: 'Đang báo cho khách…', npost: 'Đang đăng…', pay: 'Đang lấy mã QR…', stopok: 'Đang hủy đơn…', rok: 'Đang gửi cho shop…', file: 'Đang gửi lại file…' };
   const valid = (action, args) => (['view', 'pay', 'paid', 'stop', 'stopok', 'file', 'show', 'quiet', 'dopen', 'dgive', 'dtalk', 'dask', 'ddone', 'dsend', 'ddrop', 'wask', 'wopen', 'wdone', 'wno', 'wyes', 'wdrop'].includes(action) ? ORDER_CODE.test(args[0])
     : ['ok', 'nok', 'rview', 'rstop'].includes(action) ? QUOTE_ID.test(args[0]) : ['rbank', 'rset', 'rok'].includes(action) ? QUOTE_ID.test(args[0]) && /^\d{1,4}$/.test(args[1]) && (action === 'rbank' || (args.length === 3 && (action === 'rset' ? /^\d{6}$/ : /^[a-z0-9]{6,10}$/).test(args[2])))
+      : action === 'guide' ? args.length === 1 && guides.valid(args[0])
       : ['item', 'buy'].includes(action) ? /^[a-f0-9]{12}$/.test(args[0]) && /^\d{1,2}$/.test(args[1])
       : /^(?:nprod|nitem|nask)$/.test(action) ? args.length === (action === 'nprod' ? 1 : 2) && args.every(arg => /^\d{1,2}$/.test(arg))
       : args.every(arg => /^[a-z0-9]{1,6}$/.test(arg)));
@@ -464,6 +470,8 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     }
   }
   async function onMessage(ctx, message) {
+    // Only the owner's guide caption acts as a command. Other media keep their usual reply routes.
+    if (desk.is(ctx.userId) && /^\/huongdan(?:@\w+)?(?:\s|$)/i.test(message.caption ?? '')) message = { ...message, text: message.caption };
     // Bank details never reach the support chat or a search.
     if (await refunds.takes(ctx, message)) return null;
     // A reply to a buyer is matched first, so an order code quoted in it is never read as a hand-over.
@@ -484,6 +492,7 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
     if (command === 'muahang') return membersOnly(ctx, shop);
     if (command === 'donhang') return orders(ctx);
     if (command === 'hotro') return help(ctx);
+    if (command === 'huongdan') return desk.is(ctx.userId) ? guides.manage(message) : guides.list(ctx);
     if (command === 'ctv') return ctv(ctx);
     if (command === 'don' && desk.is(ctx.userId)) return desk.list();
     if (command === 'baohanh') return desk.is(ctx.userId) ? warranties.list() : orders(ctx);
