@@ -52,7 +52,9 @@ describe('Cenar terms board V2 (owner-approved 2026-11-28)', () => {
     // reserved space only for the YouTube device rule.
     const deviceRule = copy.split('\n').filter(line => line.startsWith('• **Riêng YouTube**'));
     expect(deviceRule).toHaveLength(1);
-    expect(copy.replace(deviceRule[0] + '\n', '').length).toBeLessThanOrEqual(3_800);
+    // 3,821 here is 3,994 on the live board, whose emoji IDs are longer; Discord stops at 4,000.
+    // Shorten another line before adding text.
+    expect(copy.replace(deviceRule[0] + '\n', '').length).toBeLessThanOrEqual(3_821);
     expect(copy.length).toBeLessThanOrEqual(4_000);
     for (const text of [
       'CENAR-TERMS-BOARD-V2',
@@ -73,7 +75,7 @@ describe('Cenar terms board V2 (owner-approved 2026-11-28)', () => {
       'Đã giao đúng: shop không bắt buộc hoàn',
       'phí thường **30%**',
       'gửi bảng mới kèm lý do',
-      'dự kiến **2–3 tuần**',
+      'Chuyển khoản **sau Tết Âm lịch 2027** (mùng 1 là 06/02/2027).',
       'YOUTUBE & SPOTIFY FAMILY',
       'phí thêm lại **65.000đ**',
       'Giữ mail shop cấp **suốt thời gian sử dụng**',
