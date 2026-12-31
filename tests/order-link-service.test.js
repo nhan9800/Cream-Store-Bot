@@ -288,26 +288,27 @@ describe('Order link service', () => {
     });
   });
 
-  test('links the 13-month plan to Spotify Family with the order expiry', () => {
-    const [plan] = SPOTIFY_PRODUCTS;
-    insertOrder({ code: 'CN_SPOTIFY_13', channel: 'spotify-13', product: plan.name, serviceType: plan.service_type,
+  test.each([[6, '2027-02-01T00:00:00.000Z'], [13, '2027-09-01T00:00:00.000Z']])('links the %i-month plan to Spotify Family with the order expiry', (months, expiry) => {
+    const plan = SPOTIFY_PRODUCTS.find(item => item.duration_months === months);
+    const code = `CN_SPOTIFY_${months}`;
+    insertOrder({ code, channel: `spotify-${months}`, product: plan.name, serviceType: plan.service_type,
       customerId: 'web-1', months: plan.duration_months, amount: plan.price });
-    db.prepare("UPDATE orders SET credential_password = NULL WHERE order_code = 'CN_SPOTIFY_13'").run();
+    db.prepare('UPDATE orders SET credential_password = NULL WHERE order_code = ?').run(code);
     const result = responseRecorder();
-    createSubscriptionHandler({ body: { relatedOrderCode: 'CN_SPOTIFY_13', serviceType: 'spotify_family' } }, result);
+    createSubscriptionHandler({ body: { relatedOrderCode: code, serviceType: 'spotify_family' } }, result);
     expect(result.statusCode).toBe(200);
     expect(result.payload.data).toMatchObject({
-      service_type: 'spotify_family', total_duration_months: 13, renewal_mode: 'full_paid',
+      service_type: 'spotify_family', total_duration_months: months, renewal_mode: 'full_paid',
       gmail_password: '', next_renewal_at: null,
     });
     const family = spotify.createSpotifyFamily({
-      guildId: 'TEST_GUILD', name: 'Family VN', loginEmail: 'owner@example.test', loginPassword: 'fixture',
+      guildId: 'TEST_GUILD', name: `Family VN ${months}`, loginEmail: 'owner@example.test', loginPassword: 'fixture',
       cycleStartedAt: '2026-08-01T00:00:00.000Z', nextRenewalAt: '2026-09-01T00:00:00.000Z',
     });
     const member = spotify.createSpotifyFamilyMember(family.id, {
-      spotifyUsername: 'fixture-profile', relatedOrderCode: 'CN_SPOTIFY_13',
+      spotifyUsername: 'fixture-profile', relatedOrderCode: code,
     });
-    expect(member).toMatchObject({ purchasedMonths: 13, memberExpiryAt: '2027-09-01T00:00:00.000Z' });
+    expect(member).toMatchObject({ purchasedMonths: months, memberExpiryAt: expiry });
   });
 
   test('autofills YouTube commitment data and rejects a wrong product link', () => {

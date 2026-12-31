@@ -1,5 +1,5 @@
 import { NITRO_DECOR_PRODUCTS } from '../config/nitroDecor.js';
-import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
+import { SPOTIFY_PRODUCTS, SPOTIFY_KEYS } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS, YOUTUBE_KEYS } from '../config/youtubePremiumPlans.js';
 import fs from 'node:fs';
 import { GEMINI_PRO_ANTIGRAVITY_PRODUCTS } from '../config/geminiProAntigravity202611.js';
@@ -2422,8 +2422,8 @@ export function seedProductCatalog(dbInstance) {
       UPDATE product_catalog SET is_active = 0, updated_at = CURRENT_TIMESTAMP
       WHERE is_active = 1
         AND (LOWER(name) LIKE '%spotify%' OR LOWER(service_type) = 'spotify' OR product_key LIKE 'spotify-premium-%')
-        AND COALESCE(product_key, '') != ?
-    `).run(SPOTIFY_PRODUCTS[0].product_key);
+        AND COALESCE(product_key, '') NOT IN (SELECT value FROM json_each(?))
+    `).run(JSON.stringify(SPOTIFY_KEYS));
     retireReplacedNetflixCatalogStmt.run();
     retireReplacedBoostCatalogStmt.run();
     retireReplacedServiceCatalogStmt.run();

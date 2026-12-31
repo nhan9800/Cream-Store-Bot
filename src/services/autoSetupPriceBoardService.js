@@ -1,4 +1,4 @@
-import { SPOTIFY_PRODUCTS, SPOTIFY_NOTE, SPOTIFY_TICKET, SPOTIFY_NOTICE, SPOTIFY_SUPPORT, SPOTIFY_BACKUP } from '../config/spotifyIndividual.js';
+import { SPOTIFY_KEYS, SPOTIFY_NOTE, SPOTIFY_TICKET, SPOTIFY_NOTICE, SPOTIFY_SUPPORT, SPOTIFY_BACKUP } from '../config/spotifyIndividual.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -54,7 +54,7 @@ function createPriceBoardEmojiResolver(guildId) {
   return emoji;
 }
 const NOEL_BOARD_URL = 'https://discord.com/channels/1282637033340403754/1515008584549797979/1581933410065186836';
-const OFFICIAL_SPOTIFY_PRODUCT_KEYS = new Set(SPOTIFY_PRODUCTS.map(p => p.product_key));
+const OFFICIAL_SPOTIFY_PRODUCT_KEYS = new Set(SPOTIFY_KEYS);
 
 // `post` is the number in the forum title. A post is found by its title, so a
 // number never moves when a group is empty. 18 is the owner's own Facebook post.
@@ -489,7 +489,7 @@ export function buildPriceGroupPayload(guildId, group, products) {
     && products.every(item => Number(item.original_price) > 0 && Number(item.price) > 0)) {
     return buildNitroDecorPanel(E, group, products);
   }
-  if (group.key === 'spotify') return buildSpotifyPanel(E, group, products[0], international);
+  if (group.key === 'spotify') return buildSpotifyPanel(E, group, products, international);
   if (group.key === 'exitlag') return buildExitLagPanel(E, group, products, international);
   if (group.key === 'youtube_stable') return buildYouTubePanel(E, group, products, international);
   const groupArt = { decor_nitro: 'cenar_decor27_pink', decor_no_nitro: 'cenar_decor27_gold', services: 'cenar_code27_dev' }[group.key];
@@ -748,18 +748,23 @@ export async function publishPriceBoard(guild, { force = false, keepMessageIds =
   };
 }
 
-function buildSpotifyPanel(E, group, product, international) {
-  const price = international ? formatInternationalPrice(product.price) : Number(product.price).toLocaleString('vi-VN') + 'đ';
-  const name = international ? translateProductName(product.name) : product.name;
+function buildSpotifyPanel(E, group, products, international) {
+  const priceOf = product => international ? formatInternationalPrice(product.price) : Number(product.price).toLocaleString('vi-VN') + 'đ';
+  const nameOf = product => international ? translateProductName(product.name) : product.name;
   const panel = new ContainerBuilder().setAccentColor(group.accent);
   const text = content => panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
   const separator = (divider, spacing) => new SeparatorBuilder().setDivider(divider).setSpacing(spacing);
   text(`## ${E(group.titleSlot)} ${group.title}\n> ${E('cenar_ui27_user')} ${group.note}`);
   panel.addSeparatorComponents(separator(true, SeparatorSpacingSize.Large));
+  for (const product of products) {
+    text([
+      `### ${E(group.titleSlot)} ${nameOf(product)}`,
+      `> ${E('payment_money')} **${international ? 'Price' : 'Giá bán'}:** **${priceOf(product)}**`,
+      `> ${E('cenar_ui27_clock')} **${international ? 'Duration' : 'Thời hạn'}:** ${getDurationText(product, international)}`,
+    ].join('\n'));
+  }
+  panel.addSeparatorComponents(separator(true, SeparatorSpacingSize.Small));
   text([
-    `### ${E(group.titleSlot)} ${name}`,
-    `> ${E('payment_money')} **${international ? 'Price' : 'Giá bán'}:** **${price}**`,
-    `> ${E('cenar_ui27_clock')} **${international ? 'Duration' : 'Thời hạn'}:** ${getDurationText(product, international)}`,
     `> ${E('cenar_ui27_ticket_open')} ${international ? SPOTIFY_EN.ticket : SPOTIFY_TICKET}`,
     `> ${E('cenar_ui27_playlist')} ${international ? SPOTIFY_EN.backup : SPOTIFY_BACKUP}`,
     subtext(international ? SPOTIFY_EN.notice : SPOTIFY_NOTICE),
@@ -769,7 +774,9 @@ function buildSpotifyPanel(E, group, product, international) {
   const emoji = E.component(group.titleSlot);
   const menu = new StringSelectMenuBuilder().setCustomId('product:select')
     .setPlaceholder(international ? 'Select Spotify Premium' : 'Chọn Spotify Premium')
-    .addOptions({ label: name, value: String(product.id), description: price, ...(emoji ? { emoji } : {}) });
+    .addOptions(products.map(product => ({
+      label: nameOf(product), value: String(product.id), description: priceOf(product), ...(emoji ? { emoji } : {}),
+    })));
   return {
     flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] },
     components: [panel, separator(false, SeparatorSpacingSize.Large), new ActionRowBuilder().addComponents(menu)],

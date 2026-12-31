@@ -1,4 +1,4 @@
-import { SPOTIFY_PRODUCTS, isSpotifyFamily13Months, isSpotifyIndividual } from '../config/spotifyIndividual.js';
+import { SPOTIFY_PRODUCTS, isSpotifyFamilyPlan, isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { annualNitroPlan, classifyProduct } from '../utils/serviceDetection.js';
 import { db } from '../database/db.js';
 import { decrypt } from '../utils/crypto.js';
@@ -47,7 +47,7 @@ export function buildDeliverySubscriptionInput({
     // Đơn vĩnh viễn không có chu kỳ gia hạn và không được tạo hạn 1 tháng giả.
     return null;
   }
-  const emailOnly = serviceType === 'spotify_family' && isSpotifyFamily13Months(order);
+  const emailOnly = serviceType === 'spotify_family' && isSpotifyFamilyPlan(order);
   if (emailOnly && !String(gmailEmail || '').trim()) throw new Error('Cần email tài khoản Spotify.');
   if (!emailOnly && (!String(gmailEmail || '').trim() || !String(gmailPassword || '').trim())) {
     throw new Error('Đơn dịch vụ gia hạn cần đủ Gmail và mật khẩu để đồng bộ lên website.');
@@ -105,11 +105,13 @@ export function backfillRecentDeliverySubscriptions({ lookbackDays = 3650 } = {}
       AND orders.payment_status IN ('PAID', 'FREE')
       AND orders.credential_email IS NOT NULL
       AND (orders.credential_password IS NOT NULL
-        OR (orders.duration_months = ? AND orders.product_name LIKE ?))
+        OR EXISTS (SELECT 1 FROM json_each(?) AS plan
+          WHERE orders.duration_months = json_extract(plan.value, '$.duration_months')
+            AND orders.product_name LIKE '%' || json_extract(plan.value, '$.name')))
       AND datetime(orders.delivered_at) >= datetime('now', ?)
       AND subscription_accounts.id IS NULL
     ORDER BY orders.delivered_at ASC
-  `).all(SPOTIFY_PRODUCTS[0].duration_months, '%' + SPOTIFY_PRODUCTS[0].name, `-${safeDays} days`);
+  `).all(JSON.stringify(SPOTIFY_PRODUCTS), `-${safeDays} days`);
 
   let created = 0;
   let skipped = 0;

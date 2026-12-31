@@ -188,7 +188,10 @@ describe('November 6 catalog refresh', () => {
       const active = database.prepare("SELECT id FROM product_catalog WHERE product_key LIKE 'youtube-premium-%' AND is_active = 1 ORDER BY id");
       const spotify = database.prepare("SELECT id,product_key,price,ctv_price FROM product_catalog WHERE service_type='spotify' AND is_active=1");
       const plans = spotify.all();
-      expect(plans).toEqual([{ id: expect.any(Number), product_key: 'spotify-premium-13-months', price: 380000, ctv_price: null }]);
+      expect(plans).toEqual([
+        { id: expect.any(Number), product_key: 'spotify-premium-family-6-months', price: 270000, ctv_price: null },
+        { id: expect.any(Number), product_key: 'spotify-premium-13-months', price: 380000, ctv_price: null },
+      ]);
       const ids = active.all();
       expect(ids).toHaveLength(10);
       seedProductCatalog(database);

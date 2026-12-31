@@ -1,4 +1,4 @@
-import { isSpotifyFamily13Months } from '../config/spotifyIndividual.js';
+import { isSpotifyFamilyPlan } from '../config/spotifyIndividual.js';
 import { deliverInPrivateTicket } from '../services/privateTicketDelivery.js';
 import { getTicketByChannelId } from '../services/ticketService.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
@@ -86,7 +86,7 @@ export async function execute(interaction) {
   const subKeywords = ['youtube', 'netflix', 'spotify', 'canva', 'capcut', 'office', 'zoom', 'chatgpt', 'vpn', 'prime', 'hbo'];
   const productNameLower = order.product_name?.toLowerCase() || '';
   const isSubProduct = subKeywords.some(kw => productNameLower.includes(kw));
-  const emailOnly = isSpotifyFamily13Months(order);
+  const emailOnly = isSpotifyFamilyPlan(order);
   const credentialPassword = emailOnly ? null : interaction.options.getString('mat_khau');
   const annual = annualNitroPlan(order.product_name, order.duration_months);
   const trackedSubscriptionService = annual && (!credentialEmail?.trim() || !credentialPassword?.trim())

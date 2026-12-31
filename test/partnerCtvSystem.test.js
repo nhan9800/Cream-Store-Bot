@@ -201,7 +201,7 @@ describe('Partner and CTV system', () => {
       expect(text).toContain('Đơn cũ vẫn được lưu');
       expect(text).not.toContain('Chỉ out khi có hướng dẫn từ shop');
       expect(text).toContain('shop còn nhiều mặt hàng khác');
-      expect(text).toContain('Spotify Premium 13 Tháng (Family riêng theo quốc gia)');
+      for (const months of [6, 13]) expect(text).toContain(`Spotify Premium ${months} Tháng (Family riêng theo quốc gia)`);
       expect(text).toContain('Giá CTV: hỏi shop trong ticket');
       expect(text).not.toMatch(/300\.000 VND|450\.000 VND/);
       expect(text).not.toContain('Spotify Premium Add Family');
@@ -214,7 +214,7 @@ describe('Partner and CTV system', () => {
       expect(closed).not.toContain('Giá CTV: hỏi shop trong ticket');
     } finally { config.pausedCatalogServices = paused; }
     expect(CTV_OFFICIAL_PRICE_CATALOG.nitro.map((item) => item.price)).toEqual([85_000, 95_000, 795_000]);
-    expect(CTV_OFFICIAL_PRICE_CATALOG.spotify.map((item) => item.price)).toEqual([null]);
+    expect(CTV_OFFICIAL_PRICE_CATALOG.spotify.map((item) => item.price)).toEqual([null, null]);
     expect(CTV_OFFICIAL_PRICE_CATALOG.gemini.map((item) => item.price)).toEqual([150_000, 280_000]);
     expect(CTV_OFFICIAL_PRICE_CATALOG).not.toHaveProperty('youtubeMonthly');
     expect(CTV_OFFICIAL_PRICE_CATALOG.youtube.map((item) => item.price)).toEqual([100_000, 200_000, 390_000, 190_000, 350_000, 740_000, 35_000, 130_000, 250_000, 390_000]);
