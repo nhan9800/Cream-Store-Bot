@@ -10,6 +10,7 @@ import { workSummary } from './followUp.js';
 import { scanNitro } from './nitroCycles.js';
 import { readProbeSummary, readStoreHealth } from './operationsSnapshot.js';
 import { readWaitingTickets } from './ticketWaiting.js';
+import { lateTotals } from './lateOrders.js';
 
 const dayMs = 86400000;
 const vnDate = ms => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
@@ -102,6 +103,13 @@ function waitingLines(waiting) {
   ].join('\n');
 }
 
+// Buyers of late orders who already chose, so the next step is the shop's.
+function lateLine(late) {
+  const parts = late ? [['refund', 'muốn hoàn tiền'], ['swap', 'muốn đổi gói'], ['talk', 'nhắn shop']]
+    .filter(([key]) => late[key]).map(([key, label]) => late[key] + ' ' + label) : [];
+  return parts.length ? '\n**Khách đơn trễ đã chọn** · ' + parts.join(' · ') + ' · `/don-tre`' : '';
+}
+
 export function dailyMessage(report) {
   const E = createEmojiResolver(STORE);
   const display = content => new TextDisplayBuilder().setContent(content);
@@ -142,7 +150,7 @@ export function dailyMessage(report) {
     .addTextDisplayComponents(display('## ' + E('icon_chart') + ' Vận hành Cenar · ' + date(vnDate(report.at))),
       display(E('panel_order') + ' **' + report.processing + ' đơn đang xử lý** · ' + report.aged + ' đơn từ 7 ngày'
         + (report.oldest ? '\nĐơn cũ nhất tạo ngày ' + date(report.oldest) : '')
-        + '\n' + E('icon_wallet') + ' **' + report.refunds + ' đơn chờ hoàn**'),
+        + '\n' + E('icon_wallet') + ' **' + report.refunds + ' đơn chờ hoàn**' + lateLine(report.late)),
       ...(waiting !== undefined ? [display(E('ticket_open') + ' **Khách đang chờ shop trả lời**\n' + waitingLines(waiting))] : []))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
     .addTextDisplayComponents(display(summary+'\n[Phân công và xem hạn xử lý](https://cenarstore.xyz/admin/follow-up)'),
@@ -198,7 +206,9 @@ export function dailyRunner({ db, client, now = Date.now, read = getSupplierCata
       const backups = stores.map(store => store.backup ?? null);
       if (day !== vnDate(now())) return;
       const report = { ...dailySnapshot(db, time, read), backups, probe };
-      const card = dailyMessage({ ...report, waiting });
+      let late = null;
+      try { late = lateTotals(db); } catch { /* The rest of the morning card is still useful. */ }
+      const card = dailyMessage({ ...report, waiting, late });
       if (!reserve.run(day, JSON.stringify(report)).changes) return;
       try {
         const sent = await channel.send({ ...card, flags: card.flags | MessageFlags.SuppressNotifications,

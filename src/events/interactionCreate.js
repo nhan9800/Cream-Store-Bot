@@ -336,10 +336,15 @@ export function registerInteractionHandler(client, commandSource) {
       if (await handleAnnouncementDraftInteraction(interaction)) return;
 
       // These short-lived, user-bound confirmations are handled by message collectors.
-      if (/^(reversal-|private-delivery-|refund-page-)/.test(interaction.customId ?? '')) return;
+      if (/^(reversal-|private-delivery-|refund-page-|late-staff-)/.test(interaction.customId ?? '')) return;
       if (interaction.customId?.startsWith('refund:')) {
         const { handleRefundInteraction } = await import('./refundHandlers.js');
         if (await handleRefundInteraction(interaction)) return;
+      }
+      if (interaction.customId?.startsWith('late:')) {
+        const { handleLateOrderInteraction } = await import('./lateOrderHandlers.js');
+        await handleLateOrderInteraction(interaction);
+        return;
       }
 
       if (interaction.customId?.startsWith('gemini-warranty-survey:')) {
