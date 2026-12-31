@@ -54,7 +54,7 @@ export function refundView(ui, row, { websiteUrl = null, reference = null } = {}
     changed && lines(`${ui.e('alert')} Mức cũ ${money(changed.previousRefund)} đã hủy, shop chưa chuyển theo mức đó.`, `Lý do: ${esc(changed.note)}`,
       changed.wasAccepted && 'Tài khoản bạn gửi lần trước đã xóa, bạn nhập lại giúp shop nhé.', ''),
     stage === 'offer' && reason && quote.fee > 0 && `${ui.e('info')} ${esc(reason.text)}\n`,
-    stage === 'waiting' ? `Dự kiến chuyển trong 2–3 tuần. Chuyển xong bot báo ngay tại đây.\nCần sửa tài khoản thì bấm Hỗ trợ trước khi shop chuyển.`
+    stage === 'waiting' ? `Shop chuyển khoản sau Tết Âm lịch 2027 (mùng 1 là 06/02/2027). Chuyển xong bot báo ngay tại đây.\nCần sửa tài khoản thì bấm Hỗ trợ trước khi shop chuyển.`
       : 'Đồng ý thì bấm nút bên dưới để nhập tài khoản nhận tiền. Bạn được xem lại trước khi gửi cho shop.'),
   keyboard: [...(stage === 'offer' ? [[ui.button('check', `Đồng ý nhận ${money(quote.refund)}`, go(`rbank:${row.id}:${revision}`), 'success')]] : []), support] };
 }
