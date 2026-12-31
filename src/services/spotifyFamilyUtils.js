@@ -1,3 +1,5 @@
+import { addVietnamMonths } from '../utils/time.js';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AVERAGE_MONTH_DAYS = 30.4375;
 
@@ -10,13 +12,7 @@ export function addCalendarMonths(value, amount = 1) {
   const source = validDate(value);
   if (!source) throw new Error('Ngày gia hạn không hợp lệ.');
   const months = Math.max(1, Number.parseInt(String(amount), 10) || 1);
-  const day = source.getUTCDate();
-  const target = new Date(source.getTime());
-  target.setUTCDate(1);
-  target.setUTCMonth(target.getUTCMonth() + months);
-  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(day, lastDay));
-  return target.toISOString();
+  return addVietnamMonths(source, months).toISOString();
 }
 
 export function maskPaymentCard(value) {
@@ -31,12 +27,7 @@ export function calculateFamilyProgress(family, activeMembers = 0, now = new Dat
   const nextRenewal = validDate(family?.next_renewal_at, current);
   let cycleStart = validDate(family?.cycle_started_at);
   if (!cycleStart || cycleStart >= nextRenewal) {
-    const renewalDay = nextRenewal.getUTCDate();
-    cycleStart = new Date(nextRenewal.getTime());
-    cycleStart.setUTCDate(1);
-    cycleStart.setUTCMonth(cycleStart.getUTCMonth() - 1);
-    const lastDay = new Date(Date.UTC(cycleStart.getUTCFullYear(), cycleStart.getUTCMonth() + 1, 0)).getUTCDate();
-    cycleStart.setUTCDate(Math.min(renewalDay, lastDay));
+    cycleStart = addVietnamMonths(nextRenewal, -1);
   }
 
   const totalDays = Math.max(1, Math.ceil((nextRenewal - cycleStart) / DAY_MS));

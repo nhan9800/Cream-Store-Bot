@@ -1,6 +1,7 @@
 import { db, nowIso } from '../database/db.js';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { encrypt } from '../utils/crypto.js';
+import { addVietnamMonths } from '../utils/time.js';
 
 export class SubscriptionRenewalConflictError extends Error {
   constructor(message = 'Kỳ gia hạn này đã được xử lý. Vui lòng tải lại dữ liệu.') {
@@ -285,13 +286,7 @@ export function addSubscriptionMonths(baseDate, months) {
   const source = new Date(baseDate);
   if (!Number.isFinite(source.getTime())) throw new Error('Ngày bắt đầu không hợp lệ.');
   const amount = Math.max(0, Number.parseInt(String(months || 0), 10) || 0);
-  const day = source.getUTCDate();
-  const target = new Date(source.getTime());
-  target.setUTCDate(1);
-  target.setUTCMonth(target.getUTCMonth() + amount);
-  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(day, lastDay));
-  return target.toISOString();
+  return addVietnamMonths(source, amount).toISOString();
 }
 
 function computeNextRenewal(purchaseDate, cycleMonths, timesRenewed = 0) {
