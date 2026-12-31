@@ -25,7 +25,7 @@ const PARTY_EFFECT = '5046509860389126442';
 const ANIMATIONS = { home: { duration: 10 }, work: { duration: 4 }, done: { duration: 3 }, order: { duration: 3, height: 420 },
   ...Object.fromEntries(Object.values(KINDS).map(kind => [kind.media, { duration: 3, height: 420 }])) };
 /** Tết Đinh Mùi: the same days as the website's look (src/lib/season.ts there). */
-const TET = [Date.parse('2027-01-02T00:00:00+07:00'), Date.parse('2027-02-21T00:00:00+07:00')];
+const TET = [Date.parse('2027-01-01T00:00:00+07:00'), Date.parse('2027-02-21T00:00:00+07:00')];
 export const isTet = time => time >= TET[0] && time < TET[1];
 const MAX_UNPAID = 2;
 const TICK_MS = 4000;
