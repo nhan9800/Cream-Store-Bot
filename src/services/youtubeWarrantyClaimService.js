@@ -73,12 +73,36 @@ function normalizeGmail(value) {
   return email;
 }
 
-function isYoutubeOrder(order) {
-  const identity = `${order?.product_name || ''} ${order?.service_type || ''}`
+const YOUTUBE_NAME_PATTERN = /you\s*tube|yeu\s*to\s*bo|(?:^|[^a-z])yt(?:b|p)?(?=$|[^a-z]|pre)/;
+const OTHER_PRODUCT_PATTERN = new RegExp([
+  'gemi', 'ge\\s*hi\\s*hi', 'gmni', 'gmi', 'jio', 'antigravity', 'google\\s*one',
+  'spotify', '(?:^|[^a-z])spo(?=$|[^a-z])', 'so\\s*pot',
+  'nitro', 'nichu', 'trial', 'boost', '(?:^|[^a-z])bst', 'decor', 'discord',
+  'netflix', '(?:^|[^a-z])nf\\d', 'gpt', 'claude', 'adobe', 'capcut', 'canva',
+  'office', 'gearup', 'exitlag', 'locket', 'duolingo', 'windows',
+].join('|'));
+
+function plainText(value) {
+  return String(value || '')
+    .replace(/<a?:\w+:\d+>/g, ' ')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
-  return identity.includes('youtube');
+}
+
+/**
+ * Which product an order is for, from the names staff really use ("yt12m",
+ * "gehihi", "spo12m"). UNKNOWN means the name alone does not say.
+ */
+export function classifyWarrantyProduct(order) {
+  const identity = plainText(`${order?.product_name || ''} ${order?.service_type || ''}`);
+  if (YOUTUBE_NAME_PATTERN.test(identity)) return 'YOUTUBE';
+  if (OTHER_PRODUCT_PATTERN.test(identity)) return 'OTHER';
+  return 'UNKNOWN';
+}
+
+function isYoutubeOrder(order) {
+  return classifyWarrantyProduct(order) === 'YOUTUBE';
 }
 
 function claimUrl(rawToken) {
@@ -321,6 +345,17 @@ export function buildYoutubeWarrantyRequestPanel(claim) {
   return { components: [container, buttons], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 
+export function buildYoutubeWarrantyWithdrawnPanel(claim) {
+  const E = createEmojiResolver(claim.guildId);
+  const container = new ContainerBuilder().setAccentColor(accentFor('info'));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
+    `## ${E('warranty_shield')} Thông báo YouTube này gửi nhầm`,
+    `Đơn \`${claim.orderCode}\` không phải gói YouTube, bạn không cần điền Gmail ở đây. Shop xin lỗi vì đã làm bạn nhầm.`,
+    '-# Yêu cầu bảo hành của bạn vẫn được giữ trong ticket này.',
+  ].join('\n')));
+  return { components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+}
+
 export function buildYoutubeWarrantyCompletedPanel(claim, actorId) {
   const E = createEmojiResolver(claim.guildId);
   const container = new ContainerBuilder().setAccentColor(accentFor('success'));
@@ -389,13 +424,13 @@ async function channelHasYoutubeSignal(channel) {
   if (!channel?.isTextBased?.()) return false;
   const messages = await channel.messages.fetch({ limit: 40 }).catch(() => null);
   if (!messages) return false;
+  // Gemini and Spotify tickets also mention "Google" and "Family", and the bot
+  // itself writes "YouTube", so only a buyer or staff naming YouTube counts.
   const textContent = [...messages.values()]
-    .map((message) => String(message.content || ''))
-    .join('\n')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-  return /youtube|ytb|yt\s*(?:premium|\d+\s*m)|family|google/.test(textContent);
+    .filter((message) => !message.author?.bot)
+    .map((message) => plainText(message.content))
+    .join('\n');
+  return YOUTUBE_NAME_PATTERN.test(textContent);
 }
 
 async function resolveLegacyCustomerId(channel, botUserId) {
@@ -440,6 +475,22 @@ export async function publishYoutubeWarrantyClaim(client, claim, { notify = fals
   return { published: true, missingChannel: false, claim: getYoutubeWarrantyClaim(hydrated.id, { includeEmail: true, includeToken: true }) };
 }
 
+/** Closes a form opened by mistake for another product. A Gmail already sent stays for staff to read. */
+async function withdrawMistakenYoutubeClaim(client, ticketId) {
+  const claim = getYoutubeWarrantyClaimByTicket(ticketId);
+  if (!claim || claim.status !== 'AWAITING_CUSTOMER') return false;
+  if (claim.notificationMessageId) {
+    const channel = await resolveClaimChannel(client, claim);
+    const message = await channel?.messages?.fetch?.(claim.notificationMessageId).catch(() => null);
+    if (message) await message.edit(buildYoutubeWarrantyWithdrawnPanel(claim));
+  }
+  return db.prepare(`
+    UPDATE youtube_warranty_claims
+    SET status = 'CANCELLED', completion_note = ?, updated_at = ?, revision = revision + 1
+    WHERE id = ? AND status = 'AWAITING_CUSTOMER'
+  `).run('Đơn không phải YouTube', nowIso(), claim.id).changes > 0;
+}
+
 export async function syncYoutubeWarrantyClaims(client, { guildId = config.guildId } = {}) {
   const rows = db.prepare(`
     SELECT DISTINCT o.*, t.id AS warranty_ticket_id, t.ticket_code AS warranty_ticket_code,
@@ -475,8 +526,9 @@ export async function syncYoutubeWarrantyClaims(client, { guildId = config.guild
         WHERE guild_id = ? AND order_code IN (?, ?)
         LIMIT 1
       `).get(guildId, `CN_${suffix}`, `BST_${suffix}`) || null;
-      const youtubeSignal = (order && `${order.product_name || ''} ${order.service_type || ''}`.toLowerCase().includes('youtube'))
-        || await channelHasYoutubeSignal(channel);
+      const product = classifyWarrantyProduct(order);
+      const youtubeSignal = product === 'YOUTUBE'
+        || (product === 'UNKNOWN' && await channelHasYoutubeSignal(channel));
       if (!order && youtubeSignal) {
         const customerId = await resolveLegacyCustomerId(channel, client?.user?.id);
         if (customerId) {
@@ -493,7 +545,6 @@ export async function syncYoutubeWarrantyClaims(client, { guildId = config.guild
         }
       }
       if (!order) continue;
-      const identity = `${order.product_name || ''} ${order.service_type || ''}`.toLowerCase();
       const status = String(order.status || '').toUpperCase();
       if (!['WARRANTY_OPEN', 'WARRANTY', 'COMPLETED'].includes(status) || !youtubeSignal) continue;
       const ticket = ensureLegacyWarrantyTicket({ guildId, channel, order });
@@ -510,7 +561,7 @@ export async function syncYoutubeWarrantyClaims(client, { guildId = config.guild
       knownChannels.add(String(channel.id));
     }
   }
-  const result = { scanned: 0, created: 0, published: 0, current: 0, missingChannels: 0, skipped: 0, failed: 0, errors: [] };
+  const result = { scanned: 0, created: 0, published: 0, current: 0, missingChannels: 0, skipped: 0, withdrawn: 0, failed: 0, errors: [] };
   for (const row of candidates) {
     let order = row.order_code ? row : null;
     const ticket = {
@@ -564,8 +615,17 @@ export async function syncYoutubeWarrantyClaims(client, { guildId = config.guild
       result.skipped += 1;
       continue;
     }
-    const identity = `${order.product_name || ''} ${order.service_type || ''}`.toLowerCase();
-    if (!identity.includes('youtube')) {
+    const product = classifyWarrantyProduct(order);
+    if (product === 'OTHER') {
+      result.skipped += 1;
+      try {
+        if (await withdrawMistakenYoutubeClaim(client, ticket.id)) result.withdrawn += 1;
+      } catch (error) {
+        console.error(`[YOUTUBE-WARRANTY] Withdraw failed for ${order.order_code}:`, error);
+      }
+      continue;
+    }
+    if (product === 'UNKNOWN') {
       channel = channel || await resolveClaimChannel(client, { guildId, ticketChannelId: ticket.channel_id });
       if (!(await channelHasYoutubeSignal(channel))) {
         result.skipped += 1;
@@ -594,7 +654,7 @@ export async function syncYoutubeWarrantyClaimsAcrossGuilds(client, { guildIds =
     ...guildIds.map((id) => String(id || '')).filter(Boolean),
     ...(client?.guilds?.cache?.keys?.() || []),
   ])];
-  const total = { scanned: 0, created: 0, published: 0, current: 0, missingChannels: 0, skipped: 0, failed: 0, errors: [] };
+  const total = { scanned: 0, created: 0, published: 0, current: 0, missingChannels: 0, skipped: 0, withdrawn: 0, failed: 0, errors: [] };
   youtubeWarrantySyncState = { status: 'running', updatedAt: new Date().toISOString(), result: null };
   for (const guildId of ids) {
     try {
