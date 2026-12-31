@@ -217,7 +217,7 @@ describe('Partner and CTV system', () => {
     expect(CTV_OFFICIAL_PRICE_CATALOG.spotify.map((item) => item.price)).toEqual([null]);
     expect(CTV_OFFICIAL_PRICE_CATALOG.gemini.map((item) => item.price)).toEqual([150_000, 280_000]);
     expect(CTV_OFFICIAL_PRICE_CATALOG).not.toHaveProperty('youtubeMonthly');
-    expect(CTV_OFFICIAL_PRICE_CATALOG.youtube.map((item) => item.price)).toEqual([100_000, 200_000, 390_000, 190_000, 380_000, 600_000, 35_000, 130_000, 250_000, 390_000]);
+    expect(CTV_OFFICIAL_PRICE_CATALOG.youtube.map((item) => item.price)).toEqual([100_000, 200_000, 390_000, 190_000, 350_000, 740_000, 35_000, 130_000, 250_000, 390_000]);
   });
 
   it('recognizes only bot-authored official and legacy CTV price panels for cleanup', () => {
