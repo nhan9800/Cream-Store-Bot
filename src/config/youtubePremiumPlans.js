@@ -14,7 +14,7 @@ export const YOUTUBE_TIERS = [
     noteEn: 'Includes help with the 12-month switch restriction. If you lose Family access, we respond promptly and help you rejoin the same day.',
     support: 'Hỗ trợ lỗi 12 tháng và thêm lại trong ngày',
     warranty: 'Hỗ trợ thêm lại trong ngày nếu bị mất quyền Family',
-    prices: { 3: 190_000, 6: 380_000, 12: 600_000 },
+    prices: { 3: 190_000, 6: 350_000, 12: 740_000 },
   },
   {
     // Owner prices and rules of 2026-12-28. The Family stays the same; the retired line changed it every month.

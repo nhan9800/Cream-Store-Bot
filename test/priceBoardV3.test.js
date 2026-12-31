@@ -453,7 +453,7 @@ describe('Cenar price board V3', () => {
     expect(menu.custom_id).toBe('product:select');
     const plans = [
       ['standard', 3, 100000], ['standard', 6, 200000], ['standard', 12, 390000],
-      ['priority', 3, 190000], ['priority', 6, 380000], ['priority', 12, 600000],
+      ['priority', 3, 190000], ['priority', 6, 350000], ['priority', 12, 740000],
       ['renewal', 1, 35000], ['renewal', 3, 130000], ['renewal', 6, 250000], ['renewal', 12, 390000],
     ];
     expect(menu.options).toHaveLength(plans.length);
