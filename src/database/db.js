@@ -83,6 +83,16 @@ export function initDatabase() {
       sent_at INTEGER NOT NULL,
       chosen_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS order_due_dates (
+      order_code TEXT PRIMARY KEY,
+      due_at INTEGER NOT NULL,
+      starts_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      updated_by TEXT,
+      reason TEXT,
+      moves INTEGER NOT NULL DEFAULT 0,
+      warned_at INTEGER
+    );
     CREATE TABLE IF NOT EXISTS announcement_role_cooldowns (
       guild_id TEXT PRIMARY KEY,
       draft_id TEXT NOT NULL,

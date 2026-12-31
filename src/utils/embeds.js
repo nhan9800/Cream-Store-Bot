@@ -1064,7 +1064,7 @@ export function buildPaymentQrV2({ order, attachmentName = null, checkoutUrl = n
   return { container, actionRow, flags: MessageFlags.IsComponentsV2 };
 }
 
-export function buildPaymentSuccessEmbed(order, amountText = null, transactionContent = null, { deliveryNote } = {}) {
+export function buildPaymentSuccessEmbed(order, amountText = null, transactionContent = null, { deliveryNote, dueAt } = {}) {
   const E = createEmojiResolver(order.guild_id);
   const international = isInternationalGuild(order.guild_id);
 
@@ -1092,6 +1092,7 @@ export function buildPaymentSuccessEmbed(order, amountText = null, transactionCo
       joinLines(
         `${E('payment_received')} ${fmt.b(international ? 'Received:' : 'Đã nhận:')} ${fmt.b(amountDisplay)}`,
         `${E('order_product')} ${fmt.b(international ? 'Product:' : 'Sản phẩm:')} ${productDisplay}`,
+        ...(dueAt && !international ? [`${E('icon_clock')} ${fmt.b('Hẹn giao:')} trước <t:${Math.floor(dueAt / 1000)}:f>`] : []),
       )
     )
   );

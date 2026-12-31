@@ -249,7 +249,8 @@ export function orderView(ui, order, state = orderState(order)) {
       `${ui.e('package')} ${clip(order.productName, 110)} × ${order.quantity}`,
       `${ui.e('price')} <b>${money(order.totalAmount)}</b>`,
       order.termLabel && `${ui.e('clock')} ${clip(order.termLabel, 80)}`,
-      order.warrantyLabel && `${ui.e('shield')} ${clip(order.warrantyLabel, 170)}`),
+      order.warrantyLabel && `${ui.e('shield')} ${clip(order.warrantyLabel, 170)}`,
+      state === 'working' && order.dueAt && `${ui.e('rocket')} Hẹn giao: <b>trước ${when(order.dueAt)}</b>`),
     note),
   keyboard: [...actions, [ui.button('support', 'Hỗ trợ', go('help')), ...homeRow(ui)]] };
 }

@@ -1,5 +1,6 @@
 import { MessageFlags } from 'discord.js';
 import { config, getTranscriptViewerUrl } from '../config.js';
+import { db } from '../database/db.js';
 import { getGuildConfig } from './guildConfigService.js';
 import { applyCustomerRoles } from './roleService.js';
 import {
@@ -25,6 +26,7 @@ import { resolveOrderCustomer } from './orderCustomerIdentity.js';
 import { getTicketById, getTicketByChannelId } from './ticketService.js';
 import { normalizeMessagePresentation } from '../utils/discordEmojiBoundary.js';
 import { isDiscordDirectMessagePaused } from './discordSafetyService.js';
+import { promiseFor } from './orderDueDates.js';
 
 const COMPLETION_MESSAGE_SCAN_LIMIT = 500;
 const completionLocks = new Map();
@@ -323,6 +325,7 @@ export async function updateOrderLogMessage(guild, order) {
 export async function sendPaymentConfirmedFlow({ guild, order, amount, transactionContent = null }) {
   const ticketChannel = await guild.channels.fetch(order.ticket_channel_id).catch(() => null);
   const dmPaused = isDiscordDirectMessagePaused(guild.client);
+  const dueAt = promiseFor(db, order.order_code);
 
   if (ticketChannel?.isTextBased()) {
     await ticketChannel.send(
@@ -330,7 +333,7 @@ export async function sendPaymentConfirmedFlow({ guild, order, amount, transacti
         order,
         formatCurrency(amount ?? order.amount_paid ?? order.total_amount),
         transactionContent,
-        { deliveryNote: dmPaused ? 'Theo dõi tiến độ xử lý trong ticket này.' : undefined },
+        { deliveryNote: dmPaused ? 'Theo dõi tiến độ xử lý trong ticket này.' : undefined, dueAt },
       )
     ).catch(() => null);
   }

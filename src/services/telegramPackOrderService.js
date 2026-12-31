@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { STORE_ONE_GUILD_ID } from '../utils/locale.js';
 import { isTelegramCustomer, telegramTicketChannel } from '../utils/telegramCustomer.js';
+import { dueOf } from './orderDueDates.js';
 import { canCancelUnpaidOrder } from './orderStateMachine.js';
 
 const QUOTE_ID = /^[a-f0-9-]{36}$/i;
@@ -49,7 +50,7 @@ export function createTelegramPackOrders({ db, findPack, createOrder, readOrder,
   }
   const view = ({ row, order }) => ({ orderCode: order.order_code, productName: row.product_name, quantity: order.quantity, totalAmount: order.total_amount,
     status: order.status, paymentStatus: order.payment_status, deliveryStatus: row.status, createdAt: order.created_at, paidAt: order.paid_at,
-    termLabel: row.term_text, warrantyLabel: row.warranty_text, hasDelivery: Boolean(row.encrypted_payload), errorCode: null });
+    termLabel: row.term_text, warrantyLabel: row.warranty_text, hasDelivery: Boolean(row.encrypted_payload), errorCode: null, dueAt: dueOf(db, order.order_code) });
   function pack(key, quantity) {
     const found = findPack(key);
     if (!found) deny('PRODUCT_UNAVAILABLE');

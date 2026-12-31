@@ -22,6 +22,7 @@ import { getTopupByPayOSCode, finalizeTopup } from './walletService.js';
 import { syncCustomerRolesNow } from './customerRoleSyncService.js';
 import { emitStaffLog } from './staffLogService.js';
 import { sendPaymentConfirmedFlow, updateOrderLogMessage } from './notificationService.js';
+import { promiseFor } from './orderDueDates.js';
 import {
   buildPaymentQrV2,
 } from '../utils/embeds.js';
@@ -878,6 +879,7 @@ export async function finalizePaidOrder(client, order, paymentData, transactionI
   if (isTelegramCustomer(payment.updated.customer_id)) {
     const { updated, duplicate } = payment;
     if (duplicate && hasPaymentConfirmationLog(updated.order_code)) return { updated, duplicate: true };
+    promiseFor(db, updated.order_code);
     const guild = await client.guilds.fetch(updated.guild_id).catch(() => null);
     if (guild) await updateOrderLogMessage(guild, updated).catch(() => null);
     const late = updated.status === 'CANCELLED';

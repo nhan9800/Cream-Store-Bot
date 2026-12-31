@@ -3,6 +3,7 @@ import { backupDatabase, latestTelegramSentAt, readLatestBackupStatus } from './
 import { BACKUP_CHECK_INTERVAL_MS, STARTUP_BACKUP_DELAY_MS, scheduledBackupReason } from './backupStartupPolicy.js';
 import { db } from '../database/db.js';
 import { startDailyCenter, stopDailyCenter } from './dailyOperations.js';
+import { startDueDates, stopDueDates } from './orderDueRunner.js';
 import { config } from '../config.js';
 import { startFeedbackTicketAutoClose, stopFeedbackTicketAutoClose } from './feedbackTicketAutoCloseService.js';
 import { runAutoVinhDanh } from './vinhDanhService.js';
@@ -245,6 +246,7 @@ export function startScheduler(client) {
   if (config.guildId === STORE_ONE_GUILD_ID && process.env.ENV_FILE === '.env') {
     try { startDailyCenter(db, client); }
     catch { console.warn('[DAILY-OPS] START_FAILED'); }
+    startDueDates(db, client);
   }
 
   async function runCustomerRoleLoop() {
@@ -277,6 +279,7 @@ export function startScheduler(client) {
 
 export function stopScheduler() {
   stopDailyCenter();
+  stopDueDates();
   stopFeedbackTicketAutoClose();
   if (customerRoleHandle) clearTimeout(customerRoleHandle);
   customerRoleHandle = null;

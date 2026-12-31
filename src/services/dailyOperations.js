@@ -11,6 +11,7 @@ import { scanNitro } from './nitroCycles.js';
 import { readProbeSummary, readStoreHealth } from './operationsSnapshot.js';
 import { readWaitingTickets } from './ticketWaiting.js';
 import { lateTotals } from './lateOrders.js';
+import { dueTotals } from './orderDueDates.js';
 
 const dayMs = 86400000;
 const vnDate = ms => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
@@ -110,6 +111,12 @@ function lateLine(late) {
   return parts.length ? '\n**Khách đơn trễ đã chọn** · ' + parts.join(' · ') + ' · `/don-tre`' : '';
 }
 
+// Dates the shop promised to buyers.
+function dueLine(due) {
+  const parts = due ? [['late', 'đơn quá hẹn'], ['today', 'đơn đến hạn hôm nay']].filter(([key]) => due[key]).map(([key, label]) => due[key] + ' ' + label) : [];
+  return parts.length ? '\n**Hẹn giao** · ' + parts.join(' · ') + ' · `/hen-giao xem`' : '';
+}
+
 export function dailyMessage(report) {
   const E = createEmojiResolver(STORE);
   const display = content => new TextDisplayBuilder().setContent(content);
@@ -144,13 +151,13 @@ export function dailyMessage(report) {
   const backups = report.backups ?? [];
   const probe = report.probe;
   const { waiting } = report;
-  const alert = waiting?.three || waiting === null || backups.some(b => b?.state !== 'READY') || probe?.stale || probe?.trouble?.failed || !w || w.warrantyLate || w.unassigned || n.late || n.today || n.d1 || report.aged || report.refunds || report.sources.some(s =>
+  const alert = waiting?.three || waiting === null || backups.some(b => b?.state !== 'READY') || probe?.stale || probe?.trouble?.failed || !w || w.warrantyLate || w.unassigned || n.late || n.today || n.d1 || report.aged || report.refunds || report.due?.late || report.sources.some(s =>
     s.status !== 'READY' || !s.available || s.stockouts || s.blocked || s.changes || s.expiring);
   const card = new ContainerBuilder().setAccentColor(alert ? 0xf2ae55 : 0x48cba1)
     .addTextDisplayComponents(display('## ' + E('icon_chart') + ' Vận hành Cenar · ' + date(vnDate(report.at))),
       display(E('panel_order') + ' **' + report.processing + ' đơn đang xử lý** · ' + report.aged + ' đơn từ 7 ngày'
         + (report.oldest ? '\nĐơn cũ nhất tạo ngày ' + date(report.oldest) : '')
-        + '\n' + E('icon_wallet') + ' **' + report.refunds + ' đơn chờ hoàn**' + lateLine(report.late)),
+        + '\n' + E('icon_wallet') + ' **' + report.refunds + ' đơn chờ hoàn**' + dueLine(report.due) + lateLine(report.late)),
       ...(waiting !== undefined ? [display(E('ticket_open') + ' **Khách đang chờ shop trả lời**\n' + waitingLines(waiting))] : []))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
     .addTextDisplayComponents(display(summary+'\n[Phân công và xem hạn xử lý](https://cenarstore.xyz/admin/follow-up)'),
@@ -206,9 +213,9 @@ export function dailyRunner({ db, client, now = Date.now, read = getSupplierCata
       const backups = stores.map(store => store.backup ?? null);
       if (day !== vnDate(now())) return;
       const report = { ...dailySnapshot(db, time, read), backups, probe };
-      let late = null;
-      try { late = lateTotals(db); } catch { /* The rest of the morning card is still useful. */ }
-      const card = dailyMessage({ ...report, waiting, late });
+      let late = null, promised = null;
+      try { late = lateTotals(db); promised = dueTotals(db, time); } catch { /* The rest of the morning card is still useful. */ }
+      const card = dailyMessage({ ...report, waiting, late, due: promised });
       if (!reserve.run(day, JSON.stringify(report)).changes) return;
       try {
         const sent = await channel.send({ ...card, flags: card.flags | MessageFlags.SuppressNotifications,

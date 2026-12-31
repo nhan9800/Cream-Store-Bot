@@ -1,4 +1,5 @@
 import { db, nowIso } from '../database/db.js';
+import { dueOf } from './orderDueDates.js';
 
 export const ORDER_PROGRESS_STAGES = {
   QUEUED: 'Đã thanh toán · chờ xử lý',
@@ -42,7 +43,8 @@ export function getOrderProgress(order, database = db) {
     ...(STOPPED_OR_WARRANTY.includes(order.status) && order.status_changed_at
       ? [{ id: 'state', stage, label: labels[stage], note: '', timestamp: order.status_changed_at }] : []),
   ].filter(e => e.timestamp).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
-  return { stage, label: labels[stage], note: last?.note || '', version: last?.id || 0,
+  const dueAt = dueOf(database, order.order_code);
+  return { stage, label: labels[stage], note: last?.note || '', version: last?.id || 0, dueAt: dueAt ? new Date(dueAt).toISOString() : null,
     updatedAt: (order.status === 'COMPLETED' || STOPPED_OR_WARRANTY.includes(order.status))
       ? order.status_changed_at || order.completed_at || order.created_at : last?.created_at || order.paid_at || order.created_at,
     writable: writable(order, database), ticketClosed: ticketStatus(order, database) === 'CLOSED', timeline };
