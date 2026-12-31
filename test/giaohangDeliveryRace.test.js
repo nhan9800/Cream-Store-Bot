@@ -206,13 +206,13 @@ describe('manual delivery fences around Discord I/O', () => {
       .toThrow(expect.objectContaining({ code: 'ORDER_COMPLETION_CONFLICT' }));
     expect(getOrderByCode(f.code)).toMatchObject({ status: 'PROCESSING', total_amount: 120000, completed_at: null });
   });
-  it('delivers the new Spotify Family plan with email only', async () => {
-    const f = fixture({ plan: SPOTIFY_PRODUCTS[0] });
+  it.each(SPOTIFY_PRODUCTS.map(plan => [plan.duration_months, plan]))('delivers the %i-month Spotify Family plan with email only', async (months, plan) => {
+    const f = fixture({ plan });
     const read = f.interaction.options.getString;
     f.interaction.options.getString = name => name === 'mat_khau' ? null : read(name);
     detectDeliverySubscriptionService.mockReturnValueOnce('spotify_family');
     await execute(f.interaction);
-    expect(getOrderByCode(f.code)).toMatchObject({ status: 'COMPLETED', credential_password: null, duration_months: 13 });
+    expect(getOrderByCode(f.code)).toMatchObject({ status: 'COMPLETED', credential_password: null, duration_months: months });
     const notice = JSON.stringify(f.send.mock.calls[0][0]);
     expect(notice).toContain('Shop không cần mật khẩu.');
     expect(notice).not.toMatch(/delivery:claim|nhận thông tin đăng nhập/);

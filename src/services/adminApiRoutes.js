@@ -6,7 +6,7 @@ import { readStoreHealth, readProbeSummary } from './operationsSnapshot.js';
 import { getAdminPriceIssues, getPendingBoards, rescanPrices, withPriceLock } from './priceSync.js';
 import { confirmRetail, previewRetail, retailHistory, retailOwner } from './retailSync.js';
 import { supplierAlerts } from './supplierAutobuyCatalogService.js';
-import { isSpotifyFamily13Months, isSpotifyIndividual } from '../config/spotifyIndividual.js';
+import { isSpotifyFamilyPlan, isSpotifyIndividual } from '../config/spotifyIndividual.js';
 import { db } from '../database/db.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -330,7 +330,7 @@ export function registerAdminRoutes(app) {
   function subscriptionServiceFromOrder(order) {
     return {
       NITRO: 'nitro',
-      SPOTIFY: isSpotifyFamily13Months(order) ? 'spotify_family' : 'spotify',
+      SPOTIFY: isSpotifyFamilyPlan(order) ? 'spotify_family' : 'spotify',
       YOUTUBE: 'youtube',
       NETFLIX: 'netflix',
       OTHER: 'other',

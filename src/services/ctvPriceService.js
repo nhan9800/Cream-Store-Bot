@@ -1,5 +1,5 @@
 import { GEMINI_SALES_PAUSED, isGeminiSalePaused } from '../config/geminiProAntigravity202611.js';
-import { SPOTIFY_PRODUCTS, SPOTIFY_SUPPORT } from '../config/spotifyIndividual.js';
+import { SPOTIFY_PRODUCTS, SPOTIFY_KEYS, SPOTIFY_SUPPORT } from '../config/spotifyIndividual.js';
 import { YOUTUBE_PRODUCTS } from '../config/youtubePremiumPlans.js';
 import {
   ActionRowBuilder,
@@ -107,7 +107,7 @@ function buildOfficialCtvPricePanel(guildId) {
   spotify.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent(isCatalogProductPaused('spotify')
     ? '- **Tạm ngưng nhận đơn mới** · ' + SPOTIFY_SUPPORT
-    : '- **' + CTV_OFFICIAL_PRICE_CATALOG.spotify[0].label + '** · Giá CTV: hỏi shop trong ticket'));
+    : CTV_OFFICIAL_PRICE_CATALOG.spotify.map(({ label }) => `- **${label}** · Giá CTV: hỏi shop trong ticket`).join('\n')));
   spotify.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   spotify.addTextDisplayComponents(new TextDisplayBuilder().setContent([
     `${E('cenar_support')} Giá trên chỉ áp dụng cho tài khoản đã được duyệt role **CTV**.`,
@@ -161,7 +161,7 @@ export function buildCtvPricePages(guildId) {
   const products = getActiveProducts(guildId).filter(p => !isGeminiSalePaused(p));
   const lines = products.length
     ? products.map((product) => {
-        if (product.product_key === SPOTIFY_PRODUCTS[0].product_key && product.ctv_price == null) {
+        if (SPOTIFY_KEYS.includes(product.product_key) && product.ctv_price == null) {
           const name = international ? translateProductName(product.name) : product.name;
           const note = international ? 'Reseller price: ask the shop in a ticket' : 'Giá CTV: hỏi shop trong ticket';
           return `${customProductEmoji(guildId, product.emoji, E)} **${name}** · ${note}`;

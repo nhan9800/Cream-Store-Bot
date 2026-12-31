@@ -1,3 +1,4 @@
+import { translateProductDescription } from '../src/utils/internationalCatalog.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Collection, MessageFlags } from 'discord.js';
 import { CORE_UI_EMOJI_ASSETS } from '../src/config/coreEmojiPack2026.js';
@@ -139,33 +140,39 @@ describe('Cenar price board V3', () => {
     expect(panels.find((panel) => panel.group.key === 'adobe')?.items.length).toBeGreaterThan(0);
     expect(panels.find((panel) => panel.group.key === 'youtube_stable')?.items).toHaveLength(10);
     expect(panels.some((panel) => panel.group.key === 'youtube_family_switch')).toBe(false);
-    expect(panels.find((panel) => panel.group.key === 'spotify')?.items).toHaveLength(1);
+    expect(panels.find((panel) => panel.group.key === 'spotify')?.items).toHaveLength(2);
     expect(panels.find((panel) => panel.group.key === 'server_boost')?.items).toHaveLength(1);
     expect(panels.find((panel) => panel.group.key === 'netflix')?.items).toHaveLength(1);
     expect(panels.some((panel) => panel.group.key === 'other')).toBe(false);
   });
 
-  it('sells just the 13-month Spotify Family plan on the existing post', () => {
-    const products = getActiveProducts(GUILD_ID).filter(p => p.service_type === 'spotify');
-    expect(products).toMatchObject([{
-      product_key: 'spotify-premium-13-months', name: 'Spotify Premium 13 Tháng (Family riêng theo quốc gia)',
-      duration_months: 13, price: 380000, ctv_price: null, warranty_policy: 'Full 13 tháng',
-      original_price: 0, activation_method: 'OWN_ACCOUNT', is_featured: 1, emoji: 'brand_spotify',
-    }]);
+  it('sells the 6- and 13-month Spotify Family plans on the existing post', () => {
+    const products = getActiveProducts(GUILD_ID).filter(p => p.service_type === 'spotify')
+      .sort((a, b) => a.duration_months - b.duration_months);
+    expect(products).toMatchObject([['spotify-premium-family-6-months', 6, 270000, 0], ['spotify-premium-13-months', 13, 380000, 1]].map(([product_key, months, price, is_featured]) => ({
+      product_key, name: `Spotify Premium ${months} Tháng (Family riêng theo quốc gia)`,
+      duration_months: months, price, ctv_price: null, warranty_policy: `Full ${months} tháng`,
+      original_price: 0, activation_method: 'OWN_ACCOUNT', is_featured, emoji: 'brand_spotify',
+    })));
+    // Same description, apart from the length of the pack.
+    expect(products[0].description).toBe(products[1].description.replace('13 tháng', '6 tháng'));
+    expect(products[0].description).toContain('Nếu mất Premium trong 6 tháng, shop thêm lại');
+    expect(translateProductDescription(products[0].description)).toContain('during the 6 months');
+    expect(translateProductDescription(products[1].description)).toContain('during the 13 months');
     const entry = buildPriceForumEntries(GUILD_ID, {}, products).find(p => p.key === 'spotify');
     expect(entry.name).toBe('12 · Spotify Premium');
     const english = buildPriceForumEntries('1070676180103086132', {}, products).find(p => p.key === 'spotify');
     expect(serialize(english.payloads[0])).toContain('The shop does not need your password.');
     expect(serialize(english.payloads[0])).not.toMatch(/Tháng|quốc gia|Individual/);
     const text = serialize(entry.payloads[0]);
-    for (const phrase of ['380.000đ', 'product:select', 'Shop không cần mật khẩu.', '1–2 tài khoản', 'sống cùng địa chỉ',
-      'Shop có công cụ sao lưu playlist', 'Đơn cũ vẫn được hỗ trợ', products[0].description]) expect(text).toContain(phrase);
+    for (const phrase of ['270.000đ', '380.000đ', 'trong thời hạn gói', 'product:select', 'Shop không cần mật khẩu.', '1–2 tài khoản', 'sống cùng địa chỉ',
+      'Shop có công cụ sao lưu playlist', 'Đơn cũ vẫn được hỗ trợ']) expect(text).toContain(phrase);
     expect(text).not.toMatch(/Individual|gia hạn định kỳ/);
     expect(entry.payloads[0].components.at(-1).toJSON().components[0].options)
-      .toMatchObject([{ value: String(products[0].id), label: products[0].name }]);
+      .toMatchObject(products.map(product => ({ value: String(product.id), label: product.name })));
   });
 
-  it('keeps the post numbers and shows one disabled button when Spotify is paused', () => {
+  it('keeps the post numbers and shows disabled buttons when Spotify is paused', () => {
     const services = config.pausedCatalogServices;
     config.pausedCatalogServices = ['spotify'];
     try {
@@ -179,8 +186,9 @@ describe('Cenar price board V3', () => {
       const [closed] = all.find(entry => entry.key === 'spotify').payloads;
       expect(serialize(closed)).toContain('Tạm ngưng nhận đơn mới');
       expect(serialize(closed)).toContain('Đơn cũ vẫn được hỗ trợ');
-      expect(serialize(closed)).not.toMatch(/380\.000|product:select/);
+      expect(serialize(closed)).not.toMatch(/[23][78]0\.000|product:select/);
       expect(closed.components.at(-1).toJSON().components).toMatchObject([
+        { label: '6 tháng · Tạm ngưng bán', disabled: true, custom_id: expect.stringMatching(/^product:paused:\d+$/) },
         { label: '13 tháng · Tạm ngưng bán', disabled: true, custom_id: expect.stringMatching(/^product:paused:\d+$/) },
       ]);
     } finally { config.pausedCatalogServices = services; }
@@ -224,9 +232,10 @@ describe('Cenar price board V3', () => {
     const spotify = publicProducts.filter((product) => String(product.product_key || '').startsWith('spotify-premium-'));
     const serialized = buildPriceBoardPayloads(GUILD_ID, {}, products).map(serialize).join('\n');
 
-    expect(spotify).toMatchObject([{ product_key: 'spotify-premium-13-months' }]);
+    expect(spotify.map(product => product.product_key).sort()).toEqual(['spotify-premium-13-months', 'spotify-premium-family-6-months']);
     expect(serialized).not.toContain('Spotify Premium Individual');
     expect(serialized).not.toContain('Spotify Premium Add Family');
+    expect(serialized).toContain('Spotify Premium 6 Tháng');
     expect(serialized).toContain('Spotify Premium 13 Tháng');
     expect(serialized).not.toContain('5 Slot Spotify');
     expect(serialized).not.toContain('Sản Phẩm Khác');

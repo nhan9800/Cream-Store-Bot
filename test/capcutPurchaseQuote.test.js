@@ -192,14 +192,14 @@ describe('review before payment', () => {
     untouched();
   });
 
-  it('lets a CTV buy Spotify at retail when no partner price is set', async () => {
+  it.each([[0, '270.000đ', 270000, 6], [1, '380.000đ', 380000, 13]])('lets a CTV buy Spotify pack %i at retail when no partner price is set', async (index, shown, totalAmount, durationMonths) => {
     mocks.ctv = true;
-    mocks.product = { ...SPOTIFY_PRODUCTS[0], id: 1, is_active: 1 };
+    mocks.product = { ...SPOTIFY_PRODUCTS[index], id: 1, is_active: 1 };
     const user = await review(null);
-    expect(last(user.editReply)).toContain('Tổng thanh toán: 380.000đ');
+    expect(last(user.editReply)).toContain(`Tổng thanh toán: ${shown}`);
     await press(user, 'qr');
     expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
-      productName: mocks.product.name, totalAmount: 380000, durationMonths: 13,
+      productName: mocks.product.name, totalAmount, durationMonths,
     }));
   });
 

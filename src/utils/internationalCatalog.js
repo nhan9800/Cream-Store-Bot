@@ -1,10 +1,11 @@
 import { config } from '../config.js';
 import { GEMINI_PRO_CDK_DESCRIPTION, GEMINI_PRO_CDK_DESCRIPTION_EN, GEMINI_PRO_CDK_WARRANTY, GEMINI_PRO_CDK_WARRANTY_EN } from '../config/geminiProCdk202611.js';
 import { translateGeminiAntigravityDescription } from '../config/geminiProAntigravity202611.js';
-import { SPOTIFY_NOTE } from '../config/spotifyIndividual.js';
+import { SPOTIFY_PRODUCTS } from '../config/spotifyIndividual.js';
 
+const spotifyNoteEn = term => `Upgrade your own Spotify account and keep your playlists. Each country has its own Family group. If you lose Premium during ${term}, the shop will add you back, usually the same day.`;
 export const SPOTIFY_EN = {
-  note: 'Upgrade your own Spotify account and keep your playlists. Each country has its own Family group. If you lose Premium during the 13 months, the shop will add you back, usually the same day.',
+  note: spotifyNoteEn('your plan'),
   ticket: 'After purchase, send your Spotify account email and country in a private ticket. The shop does not need your password.',
   backup: 'The shop has a playlist backup tool if you need it.',
   notice: 'Of the 50 accounts the shop tested, 1–2 lost Premium. Spotify requires Family members to live at the same address, so you may still be removed from the group.',
@@ -92,7 +93,8 @@ export function translateProductWarranty(value) {
 }
 
 export function translateProductDescription(value) {
-  if (value === SPOTIFY_NOTE) return SPOTIFY_EN.note;
+  const spotify = SPOTIFY_PRODUCTS.find(plan => plan.description === value);
+  if (spotify) return spotifyNoteEn(`the ${spotify.duration_months} months`);
   if (value === GEMINI_PRO_CDK_DESCRIPTION) return GEMINI_PRO_CDK_DESCRIPTION_EN;
   const geminiAntigravityEn = translateGeminiAntigravityDescription(value);
   if (geminiAntigravityEn) return geminiAntigravityEn;

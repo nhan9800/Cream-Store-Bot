@@ -501,7 +501,8 @@ describe('Telegram shop with the real order engine', () => {
     expect(products().length).toBeGreaterThan(30);
     expect(products().every(product => published.get(product.productKey) === product.unitPriceVnd)).toBe(true);
     expect(products().some(product => /decor/i.test(product.name))).toBe(false);
-    expect(products().filter(product => /spotify/i.test(product.name))).toMatchObject([
+    expect(products().filter(product => /spotify/i.test(product.name)).sort((a, b) => a.unitPriceVnd - b.unitPriceVnd)).toMatchObject([
+      { name: 'Spotify Premium 6 Tháng (Family riêng theo quốc gia)', unitPriceVnd: 270000 },
       { name: 'Spotify Premium 13 Tháng (Family riêng theo quốc gia)', unitPriceVnd: 380000 },
     ]);
 

@@ -44,18 +44,17 @@ describe('/giaohang subscription synchronization', () => {
     else process.env.ENCRYPTION_KEY = originalEncryptionKey;
   });
 
-  it('tracks email-only Spotify Family through the full 13 months even after redelivery', () => {
-    const order = { ...netflixOrder, order_code: ORDER_CODE + '_FAMILY', product_name: SPOTIFY_PRODUCTS[0].name,
-      service_type: 'spotify', duration_months: 13, delivered_at: '2027-01-31T12:00:00.000Z' };
+  it.each([[0, 6, '2027-07-31T12:00:00.000Z'], [1, 13, '2028-02-29T12:00:00.000Z']])('tracks email-only Spotify Family pack %i through all %i months even after redelivery', (index, months, expiry) => {
+    const order = { ...netflixOrder, order_code: ORDER_CODE + '_FAMILY', product_name: SPOTIFY_PRODUCTS[index].name,
+      service_type: 'spotify', duration_months: months, delivered_at: '2027-01-31T12:00:00.000Z' };
     const input = { order, gmailEmail: 'family@example.test' };
     expect(() => buildDeliverySubscriptionInput({ order })).toThrow(/email/i);
     expect(() => buildDeliverySubscriptionInput({ ...input, order: netflixOrder })).toThrow(/mật khẩu/);
-    const expiry = '2028-02-29T12:00:00.000Z';
     expect(addOrderDuration(order.delivered_at, order).toISOString()).toBe(expiry);
     try {
       const sub = syncDeliverySubscription(input);
       expect(sub).toMatchObject({ service_type: 'spotify_family', gmail_password: '', renewal_mode: 'full_paid',
-        total_duration_months: 13, renewal_cycle_months: 0, next_renewal_at: null, expiry_at: expiry });
+        total_duration_months: months, renewal_cycle_months: 0, next_renewal_at: null, expiry_at: expiry });
       expect(getSubscriptionProgress(sub)).toMatchObject({ nextAction: 'DISCONNECT', nextActionAt: expiry });
       expect(syncDeliverySubscription(input)).toMatchObject({ id: sub.id, gmail_password: '', expiry_at: expiry });
     } finally {

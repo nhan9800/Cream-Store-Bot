@@ -1,4 +1,4 @@
-import { isSpotifyFamily13Months } from '../config/spotifyIndividual.js';
+import { isSpotifyFamilyPlan } from '../config/spotifyIndividual.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -1591,7 +1591,7 @@ export function buildDeliveryNoticeV2(order) {
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(joinLines(
       h2(`${E('order_product')}  Đơn Hàng Đã Được Giao!`),
-      isSpotifyFamily13Months(order)
+      isSpotifyFamilyPlan(order)
         ? `> ${fmt.user(order.customer_id)} — Shop không cần mật khẩu.`
         : `> ${fmt.user(order.customer_id)} — ${E('icon_doc')} Nếu đơn có tài khoản, bấm nút bên dưới để nhận thông tin đăng nhập.`,
     ))
