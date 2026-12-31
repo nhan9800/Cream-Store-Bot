@@ -22,7 +22,7 @@ Check `telegramShop` in the bot health response: `status` should be `READY` and 
 
 ## Noel prices
 
-`src/data/noelOffers.json` is a byte-for-byte copy of the website's `src/app/noel/offers.json`. Change both together. The home screen shows "Giá Noel" only between `startsAt` and `endsAt`. These prices have conditions, so a buyer sends a request and pays nothing yet. The owner gets a card: "Xác nhận, gửi QR" creates the order at that price and sends the QR; replying to the card talks to the buyer. A request is valid for 24 hours and never after the sale ends.
+`src/data/noelOffers.json` is a byte-for-byte copy of the website's `src/app/noel/offers.json`. Change both together. The home screen shows "Giá Noel" only between `startsAt` and `endsAt`. From the end of Noel until 21/02/2027 the home banner is `home-tet.mp4`, then `home.mp4` returns by itself. These prices have conditions, so a buyer sends a request and pays nothing yet. The owner gets a card: "Xác nhận, gửi QR" creates the order at that price and sends the QR; replying to the card talks to the buyer. A request is valid for 24 hours and never after the sale ends.
 
 ## Discord and website orders
 
