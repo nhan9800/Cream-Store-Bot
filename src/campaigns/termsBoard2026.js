@@ -73,7 +73,7 @@ export function buildTermsBoardPayload() {
     `• Đổi ý khi **chưa giao**: hoàn **${policy.processingOrderRefundPercent}%** số tiền đơn (thấp hơn nếu nguồn đã mua không lấy lại được), hoặc **đổi gói khác** nếu shop chưa mua nguồn. Đã giao đúng: shop không bắt buộc hoàn.`,
     `• Hãng ngừng/đổi gói: hoàn phần còn lại, phí thường **${policy.providerChangeFeePercent}%** theo thỏa thuận lúc mua.`,
     `${E('payment_qr')} Bạn **xem trước** bảng tính, STK, QR rồi mới xác nhận; shop gửi bảng mới kèm lý do thì xác nhận lại.`,
-    `${E('status_warn')} Chuyển khoản dự kiến **2–3 tuần**. Shop không hỏi mật khẩu, số thẻ, OTP. Vi phạm quy định làm mất gói: không hoàn.`,
+    `${E('status_warn')} Chuyển khoản **sau Tết Âm lịch 2027** (mùng 1 là 06/02/2027). Shop không hỏi mật khẩu, số thẻ, OTP. Vi phạm quy định làm mất gói: không hoàn.`,
   ]);
 
   const family = section(0xFF0000, [
