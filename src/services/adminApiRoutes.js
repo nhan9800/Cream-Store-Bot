@@ -454,12 +454,12 @@ export function registerAdminRoutes(app) {
       const daily = getDailyNetRevenue(db, { days: 30 });
 
       const todayHourly = db.prepare(`
-        SELECT strftime('%H', created_at) AS hour, COALESCE(SUM(amount_paid), 0) AS total
+        SELECT strftime('%H', created_at, '+7 hours') AS hour, COALESCE(SUM(amount_paid), 0) AS total
         FROM orders
         WHERE payment_status = 'PAID'
           AND status != 'CANCELLED'
-          AND date(created_at) = date('now')
-        GROUP BY strftime('%H', created_at)
+          AND date(created_at, '+7 hours') = date('now', '+7 hours')
+        GROUP BY strftime('%H', created_at, '+7 hours')
         ORDER BY hour ASC
       `).all();
 

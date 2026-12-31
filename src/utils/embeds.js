@@ -644,7 +644,7 @@ export function buildWarrantyProductSelectComponents(orders, guildId = null) {
   const options = orders.slice(0, 25).map(order => {
     const opt = {
       label: `${order.order_code} — ${String(international ? translateProductName(order.product_name) : order.product_name ?? '').slice(0, 50)}`,
-      description: `${international ? 'Completed' : 'Hoàn thành'}: ${order.completed_at ? new Date(order.completed_at).toLocaleDateString(international ? 'en-US' : 'vi-VN') : 'N/A'}`,
+      description: `${international ? 'Completed' : 'Hoàn thành'}: ${order.completed_at ? new Date(order.completed_at).toLocaleDateString(international ? 'en-US' : 'vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'N/A'}`,
       value: order.order_code,
     };
     if (productEmoji) opt.emoji = productEmoji;

@@ -4,6 +4,7 @@ import { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } from 'discord.
 import { getRevenueStatsRaw } from '../services/v11DbHelpers.js';
 import { db } from '../database/db.js';
 import { getRevenueSummary } from '../services/refundLedgerService.js';
+import { startOfVietnamDay, startOfVietnamMonth } from '../utils/time.js';
 
 export const data = new SlashCommandBuilder()
   .setName('thongke')
@@ -34,16 +35,14 @@ export async function execute(interaction) {
     const now = new Date();
     
     if (timeRange === 'today') {
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      startDateIso = today.toISOString();
+      startDateIso = startOfVietnamDay(now).toISOString();
       endDateIso = now.toISOString();
     } else if (timeRange === 'week') {
       const lastWeek = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
       startDateIso = lastWeek.toISOString();
       endDateIso = now.toISOString();
     } else if (timeRange === 'month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-      startDateIso = firstDay.toISOString();
+      startDateIso = startOfVietnamMonth(now).toISOString();
       endDateIso = now.toISOString();
     }
 
