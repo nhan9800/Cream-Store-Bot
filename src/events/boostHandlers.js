@@ -22,6 +22,7 @@ import { getCustomerFlag } from '../services/blacklistService.js';
 import { isStaffMember, isManager } from '../utils/permissions.js';
 import { getBoostPrice, updateBoostPrice } from '../services/boostPricingService.js';
 import { safeReply } from './shared.js';
+import { addVietnamMonths } from '../utils/time.js';
 
 export async function handleBoostBuy(interaction) {
   const E = createEmojiResolver(interaction.guildId);
@@ -709,9 +710,7 @@ export async function handleBoostActivateButton(interaction, code) {
     .setCustomId(`boost:activate:modal:${code}`)
     .setTitle(`Kích Hoạt Boost — ${code}`);
 
-  const now = new Date();
-  const expiryDate = new Date(now);
-  expiryDate.setMonth(expiryDate.getMonth() + (order.duration_months || 1));
+  const expiryDate = addVietnamMonths(new Date(), order.duration_months || 1);
   const defaultExpiry = expiryDate.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
   modal.addComponents(

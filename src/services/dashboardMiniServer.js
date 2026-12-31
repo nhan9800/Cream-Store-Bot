@@ -23,6 +23,8 @@ import {
 } from './dashboardAuth.js';
 import { anonymizeCustomerEmail } from '../utils/productFormatting.js';
 import { config } from '../config.js';
+import { addOrderDuration } from '../utils/formatters.js';
+import { addVietnamMonths } from '../utils/time.js';
 import { getSubscriptionProgress } from './subscriptionService.js';
 import { getPriceBoardProducts, PRICE_BOARD_VERSION } from './autoSetupPriceBoardService.js';
 import { isCatalogProductPaused } from './productCatalogService.js';
@@ -433,9 +435,7 @@ export function registerDashboardRoutes(app) {
         let stDate = o.claimed_at || o.status_changed_at || o.created_at;
         let expDate = o.expiry_at;
         if (!expDate) {
-           const start = new Date(stDate);
-           start.setMonth(start.getMonth() + (o.duration_months || 1));
-           expDate = start.toISOString();
+           expDate = addOrderDuration(stDate, o)?.toISOString() ?? null;
         }
         return {
           id: o.order_code,
@@ -584,9 +584,7 @@ export function registerDashboardRoutes(app) {
       const nowTs = new Date();
       let newExpiry = order.expiry_at;
       if (!newExpiry) {
-        newExpiry = new Date(nowTs);
-        newExpiry.setMonth(newExpiry.getMonth() + (order.duration_months || 1));
-        newExpiry = newExpiry.toISOString();
+        newExpiry = addOrderDuration(nowTs, order)?.toISOString() ?? null;
       }
 
       db.prepare("UPDATE orders SET status = 'COMPLETED', completed_at = COALESCE(completed_at, ?), expiry_at = ?, status_changed_at = ?, history_json = ? WHERE order_code = ?")
@@ -943,36 +941,35 @@ export function registerDashboardRoutes(app) {
     try {
       // Daily revenue for last 14 days — chỉ tính PAID + không cancelled
       const daily = safeAll(`
-        SELECT date(created_at) AS day, COALESCE(SUM(amount_paid), 0) AS total
+        SELECT date(created_at, '+7 hours') AS day, COALESCE(SUM(amount_paid), 0) AS total
         FROM orders
         WHERE payment_status = 'PAID'
           AND status != 'CANCELLED'
           AND created_at >= datetime('now', '-14 days')
-        GROUP BY date(created_at)
+        GROUP BY date(created_at, '+7 hours')
         ORDER BY day ASC
       `);
 
       // Monthly revenue for last 6 months
       const monthly = safeAll(`
-        SELECT strftime('%Y-%m', created_at) AS month, COALESCE(SUM(amount_paid), 0) AS total
+        SELECT strftime('%Y-%m', created_at, '+7 hours') AS month, COALESCE(SUM(amount_paid), 0) AS total
         FROM orders
         WHERE payment_status = 'PAID'
           AND status != 'CANCELLED'
           AND created_at >= datetime('now', '-6 months')
-        GROUP BY strftime('%Y-%m', created_at)
+        GROUP BY strftime('%Y-%m', created_at, '+7 hours')
         ORDER BY month ASC
       `);
 
       // Fill missing days with 0
       const filledDaily = [];
-      const now = new Date();
+      const now = Date.now() + 7 * 3_600_000; // read with UTC methods, this is the calendar in Vietnam
       for (let i = 13; i >= 0; i--) {
-        const d = new Date(now);
-        d.setDate(d.getDate() - i);
+        const d = new Date(now - i * 86_400_000);
         const key = d.toISOString().split('T')[0];
         const match = daily.find(r => r.day === key);
         filledDaily.push({
-          label: `${d.getDate()}/${d.getMonth() + 1}`,
+          label: `${d.getUTCDate()}/${d.getUTCMonth() + 1}`,
           date: key,
           total: match ? Number(match.total) : 0,
         });
@@ -1102,8 +1099,7 @@ export function registerDashboardRoutes(app) {
       const now = new Date();
       let currentExpiry = order.expiry_at ? new Date(order.expiry_at) : new Date();
       let newStart = currentExpiry > now ? currentExpiry : now;
-      let newExpiry = new Date(newStart);
-      newExpiry.setMonth(newExpiry.getMonth() + monthsNum);
+      const newExpiry = addVietnamMonths(newStart, monthsNum);
 
       const hist = order.history_json ? JSON.parse(order.history_json) : [];
       hist.push({

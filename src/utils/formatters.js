@@ -2,6 +2,7 @@ import { isSpotifyFamilyPlan } from '../config/spotifyIndividual.js';
 import { addCalendarMonths } from '../services/spotifyFamilyUtils.js';
 import { createEmojiResolver } from './emojiHelper.js';
 import { API_CREDIT_DURATION, isApiCreditProduct } from '../config/apiCreditCatalog.js';
+import { addVietnamMonths } from './time.js';
 
 export function getOrderStatusLabel(status, guildId = null) {
   const E = createEmojiResolver(guildId);
@@ -86,7 +87,7 @@ export function addOrderDuration(baseDate, order = {}, fallbackMonths = 1) {
     next.setUTCDate(next.getUTCDate() + duration.value);
   } else {
     if (isSpotifyFamilyPlan(order)) return new Date(addCalendarMonths(next, duration.value));
-    next.setUTCMonth(next.getUTCMonth() + duration.value);
+    return addVietnamMonths(next, duration.value);
   }
   return next;
 }

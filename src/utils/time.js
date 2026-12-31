@@ -1,3 +1,28 @@
+const VIETNAM_OFFSET = 7 * 60 * 60 * 1000;
+const onVietnamCalendar = (value) => new Date(new Date(value).getTime() + VIETNAM_OFFSET);
+
+/** Midnight in Vietnam, whatever the time zone of the hosting. */
+export function startOfVietnamDay(value = new Date()) {
+  const local = onVietnamCalendar(value);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - VIETNAM_OFFSET);
+}
+
+export function startOfVietnamMonth(value = new Date()) {
+  const local = onVietnamCalendar(value);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) - VIETNAM_OFFSET);
+}
+
+/** The same day some months later in Vietnam; a shorter month ends on its last day (31/12 + 2 months = 28/02). */
+export function addVietnamMonths(value, months) {
+  const local = onVietnamCalendar(value);
+  const day = local.getUTCDate();
+  local.setUTCDate(1);
+  local.setUTCMonth(local.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 0)).getUTCDate();
+  local.setUTCDate(Math.min(day, lastDay));
+  return new Date(local.getTime() - VIETNAM_OFFSET);
+}
+
 export function addMinutes(date, minutes) {
   const result = new Date(date);
   result.setMinutes(result.getMinutes() + minutes);
@@ -14,6 +39,7 @@ export function formatDateTime(dateLike) {
   const date = new Date(dateLike);
 
   return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(date);

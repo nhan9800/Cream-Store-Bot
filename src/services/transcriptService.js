@@ -14,17 +14,19 @@ function escapeHtml(input) {
     .replace(/'/g, '&#39;');
 }
 
+const VN = { timeZone: 'Asia/Ho_Chi_Minh' };
 const TS_FMT = new Intl.DateTimeFormat('vi-VN', {
+  ...VN,
   day: '2-digit', month: '2-digit', year: 'numeric',
   hour: '2-digit', minute: '2-digit',
 });
 
 function formatDiscordTs(ms, style) {
   const d = new Date(ms);
-  if (style === 'd') return d.toLocaleDateString('vi-VN');
-  if (style === 'D') return d.toLocaleDateString('vi-VN', { day: '2-digit', month: 'long', year: 'numeric' });
-  if (style === 't') return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-  if (style === 'T') return d.toLocaleTimeString('vi-VN');
+  if (style === 'd') return d.toLocaleDateString('vi-VN', VN);
+  if (style === 'D') return d.toLocaleDateString('vi-VN', { ...VN, day: '2-digit', month: 'long', year: 'numeric' });
+  if (style === 't') return d.toLocaleTimeString('vi-VN', { ...VN, hour: '2-digit', minute: '2-digit' });
+  if (style === 'T') return d.toLocaleTimeString('vi-VN', VN);
   if (style === 'R') {
     const diff = ms - Date.now();
     const abs = Math.abs(diff);
@@ -371,7 +373,7 @@ function renderTranscriptHtml(channel, messages) {
     const ts         = TS_FMT.format(new Date(head.createdTimestamp));
 
     const bodies = g.messages.map((m, idx) => {
-      const stamp = idx === 0 ? '' : `<span class="inline-ts">${escapeHtml(new Date(m.createdTimestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }))}</span>`;
+      const stamp = idx === 0 ? '' : `<span class="inline-ts">${escapeHtml(new Date(m.createdTimestamp).toLocaleTimeString('vi-VN', { ...VN, hour: '2-digit', minute: '2-digit' }))}</span>`;
       return `<div class="msg">${stamp}${renderMessageBody(m)}</div>`;
     }).join('');
 
