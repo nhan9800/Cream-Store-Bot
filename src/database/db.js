@@ -70,6 +70,19 @@ export function initDatabase() {
       responded_at INTEGER NOT NULL,
       PRIMARY KEY (ticket_id, order_code)
     );
+    -- One card per late order, with the buyer's answer. Recorded only, it never moves an order or money.
+    CREATE TABLE IF NOT EXISTS late_order_choices (
+      order_code TEXT PRIMARY KEY,
+      customer_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      message_id TEXT,
+      state TEXT NOT NULL CHECK (state IN ('SENDING', 'SENT', 'UNCERTAIN')),
+      choice TEXT CHECK (choice IN ('wait', 'swap', 'refund', 'talk')),
+      detail TEXT,
+      sent_by TEXT NOT NULL,
+      sent_at INTEGER NOT NULL,
+      chosen_at INTEGER
+    );
     CREATE TABLE IF NOT EXISTS announcement_role_cooldowns (
       guild_id TEXT PRIMARY KEY,
       draft_id TEXT NOT NULL,

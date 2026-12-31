@@ -23,6 +23,7 @@ import { isStaffMember, isManager } from '../utils/permissions.js';
 import { getBoostPrice, updateBoostPrice } from '../services/boostPricingService.js';
 import { safeReply } from './shared.js';
 import { addVietnamMonths } from '../utils/time.js';
+import { parseVietnamTime } from '../utils/refundTime.js';
 
 export async function handleBoostBuy(interaction) {
   const E = createEmojiResolver(interaction.guildId);
@@ -388,7 +389,7 @@ export async function handleBoostManageButton(interaction, code) {
   }
 
   const expiry = order.boost_expires_at
-    ? new Date(order.boost_expires_at).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+    ? new Date(order.boost_expires_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' })
     : '';
   const modal = new ModalBuilder()
     .setCustomId(`boost:manage:modal:${order.order_code}`)
@@ -425,16 +426,10 @@ export async function handleBoostManageButton(interaction, code) {
   await interaction.showModal(modal);
 }
 
-function parseBoostDate(value) {
+/** The typed day is the last day of the boost in Vietnam, whatever the time zone of the hosting. */
+export function parseBoostDate(value) {
   if (!value) return null;
-  const match = String(value).trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
-  if (!match) return undefined;
-  const day = Number(match[1]);
-  const month = Number(match[2]);
-  const year = Number(match[3]);
-  const date = new Date(year, month - 1, day, 23, 59, 59);
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return undefined;
-  return date.toISOString();
+  return parseVietnamTime(`${String(value).trim()} 23:59`) ?? undefined;
 }
 
 export async function handleBoostManageModal(interaction, code) {
@@ -711,7 +706,7 @@ export async function handleBoostActivateButton(interaction, code) {
     .setTitle(`Kích Hoạt Boost — ${code}`);
 
   const expiryDate = addVietnamMonths(new Date(), order.duration_months || 1);
-  const defaultExpiry = expiryDate.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const defaultExpiry = expiryDate.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' });
 
   modal.addComponents(
     new ActionRowBuilder().addComponents(

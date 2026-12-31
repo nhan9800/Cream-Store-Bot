@@ -1,3 +1,5 @@
+import { addVietnamMonths } from '../utils/time.js';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function validDate(value, fallback = null) {
@@ -9,14 +11,7 @@ export function addYoutubeCalendarMonths(value, amount = 1) {
   const source = validDate(value);
   if (!source) throw new Error('Ngày gia hạn YouTube không hợp lệ.');
   const months = Math.max(0, Number.parseInt(String(amount), 10) || 0);
-  if (months === 0) return source.toISOString();
-  const day = source.getUTCDate();
-  const target = new Date(source.getTime());
-  target.setUTCDate(1);
-  target.setUTCMonth(target.getUTCMonth() + months);
-  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(day, lastDay));
-  return target.toISOString();
+  return addVietnamMonths(source, months).toISOString();
 }
 
 export function maskYoutubeGmail(value) {

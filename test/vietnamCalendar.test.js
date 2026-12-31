@@ -1,6 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/database/db.js';
 import { execute as thongke } from '../src/commands/thongke.js';
+import { parseBoostDate } from '../src/events/boostHandlers.js';
+import { addCalendarMonths, calculateFamilyProgress } from '../src/services/spotifyFamilyUtils.js';
+import { addSubscriptionMonths } from '../src/services/subscriptionService.js';
+import { addYoutubeCalendarMonths } from '../src/services/youtubeRenewalUtils.js';
 import { addOrderDuration } from '../src/utils/formatters.js';
 import { addVietnamMonths, startOfVietnamDay, startOfVietnamMonth } from '../src/utils/time.js';
 
@@ -33,6 +37,31 @@ describe('calendar in Vietnam', () => {
     expect(startOfVietnamMonth(at('2027-01-01T00:05:00')).toISOString()).toBe('2026-12-31T17:00:00.000Z');
     expect(startOfVietnamDay(at('2026-12-31T23:59:00')).toISOString()).toBe('2026-12-30T17:00:00.000Z');
     expect(startOfVietnamMonth(at('2026-12-31T23:59:00')).toISOString()).toBe('2026-11-30T17:00:00.000Z');
+  });
+});
+
+describe('renewal dates of the packs', () => {
+  const next = (add) => (time, count) => new Date(add(at(time).toISOString(), count)).toISOString();
+  it.each([['Nitro and Netflix', addSubscriptionMonths], ['YouTube', addYoutubeCalendarMonths], ['Spotify Family', addCalendarMonths]])
+  ('%s counts from the day seen in Vietnam', (_, add) => {
+    const later = next(add);
+    // Bought just after midnight on the 1st: the old sum ended up to three days early.
+    expect(later('2027-03-01T01:00:00', 2)).toBe(at('2027-05-01T01:00:00').toISOString());
+    expect(later('2027-05-01T00:00:00', 1)).toBe(at('2027-06-01T00:00:00').toISOString());
+    expect(later('2026-12-31T06:00:00', 2)).toBe(at('2027-02-28T06:00:00').toISOString());
+    expect(later('2026-12-15T15:00:00', 12)).toBe(at('2027-12-15T15:00:00').toISOString());
+  });
+
+  it('shows a whole month between two renewals of a family', () => {
+    const progress = calculateFamilyProgress({ next_renewal_at: at('2027-06-01T00:00:00').toISOString() }, 0, at('2027-05-02T00:00:00'));
+    expect(progress).toMatchObject({ cycleTotalDays: 31, daysRemaining: 30 });
+  });
+
+  it('reads a typed boost date as the end of that day in Vietnam', () => {
+    expect(parseBoostDate('28/02/2027')).toBe(at('2027-02-28T23:59:00').toISOString());
+    expect(parseBoostDate('31/02/2027')).toBeUndefined();
+    expect(parseBoostDate('mai')).toBeUndefined();
+    expect(parseBoostDate('')).toBeNull();
   });
 });
 

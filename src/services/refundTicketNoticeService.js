@@ -122,7 +122,7 @@ export async function publishStandardRefundCase(db, { id, guild, guildConfig }) 
 }
 
 /** Open private tickets of this customer for this order, newest first. */
-const openTickets = (db, { guildId, customerId, orderCode }) => db.prepare(`SELECT channel_id FROM tickets WHERE guild_id=? AND customer_id=? AND status='OPEN'
+export const openTickets = (db, { guildId, customerId, orderCode }) => db.prepare(`SELECT channel_id FROM tickets WHERE guild_id=? AND customer_id=? AND status='OPEN'
   AND (related_order_code=? OR channel_id=(SELECT ticket_channel_id FROM orders WHERE order_code=?)) ORDER BY id DESC`)
   .all(guildId, customerId, orderCode, orderCode).map(({ channel_id }) => channel_id);
 
