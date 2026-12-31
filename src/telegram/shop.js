@@ -24,6 +24,9 @@ import * as views from './views.js';
 const PARTY_EFFECT = '5046509860389126442';
 const ANIMATIONS = { home: { duration: 10 }, work: { duration: 4 }, done: { duration: 3 }, order: { duration: 3, height: 420 },
   ...Object.fromEntries(Object.values(KINDS).map(kind => [kind.media, { duration: 3, height: 420 }])) };
+/** Tết Đinh Mùi: the same days as the website's look (src/lib/season.ts there). */
+const TET = [Date.parse('2027-01-02T00:00:00+07:00'), Date.parse('2027-02-21T00:00:00+07:00')];
+export const isTet = time => time >= TET[0] && time < TET[1];
 const MAX_UNPAID = 2;
 const TICK_MS = 4000;
 const PROBE_MS = 90 * 60_000;
@@ -87,11 +90,12 @@ export function createTelegramShop({ db, call, services, ownerId = null, channel
 
   // ── Sending ─────────────────────────────────────────────────────────────
   function asset(name) {
-    if (!media.has(name)) {
-      const data = mediaFile(`${name}.mp4`);
-      media.set(name, { data, fingerprint: createHash('sha256').update(data).digest('hex') });
+    const file = name === 'home' && isTet(now()) ? 'home-tet' : name;
+    if (!media.has(file)) {
+      const data = mediaFile(`${file}.mp4`);
+      media.set(file, { data, fingerprint: createHash('sha256').update(data).digest('hex') });
     }
-    return media.get(name);
+    return media.get(file);
   }
   const markup = view => ({ inline_keyboard: view.keyboard ?? [] });
   const hasCustom = view => /<tg-emoji /.test(view.caption ?? view.text ?? '');

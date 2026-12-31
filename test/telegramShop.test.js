@@ -178,6 +178,23 @@ describe('Telegram customer identity', () => {
   });
 });
 
+describe('Telegram home banner', () => {
+  it('wears Tết from the end of Noel to the first full moon, then changes back', async () => {
+    const banner = async start => { const t = fixture({ start: Date.parse(start) }); await t.say('/start'); return t.calls.find(c => c.method === 'sendAnimation'); };
+    const art = name => fs.readFileSync(path.resolve('assets/telegram', name));
+    for (const [start, name] of [['2027-01-01T23:59:00+07:00', 'home.mp4'], ['2027-01-02T00:00:00+07:00', 'home-tet.mp4'], ['2027-02-20T23:59:00+07:00', 'home-tet.mp4'], ['2027-02-21T00:00:00+07:00', 'home.mp4']]) {
+      const sent = await banner(start);
+      // Telegram keeps one copy, so the file goes up again only when the picture changes.
+      if (sent.files?.home) expect(sent.files.home.data.equals(art(name)), start).toBe(true);
+      else expect(sent.params.animation, start).toBe('cached-file');
+      expect(sent.params).toMatchObject({ width: 960, height: 540, duration: 10 });
+    }
+    const uploads = [];
+    for (const start of ['2027-01-01T12:00:00+07:00', '2027-01-10T12:00:00+07:00', '2027-03-01T12:00:00+07:00']) uploads.push((await banner(start)).files?.home?.data.length ?? 0);
+    expect(uploads.slice(1)).toEqual([art('home-tet.mp4').length, art('home.mp4').length]);
+  });
+});
+
 describe('Telegram shop with the real order engine', () => {
   it('is automatic up to payment, then waits for the owner to hand the goods over', async () => {
     const t = fixture();
