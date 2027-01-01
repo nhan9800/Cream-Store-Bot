@@ -25,10 +25,10 @@ const lateAfter = (product, days) => {
 
 const SELECT = `SELECT o.order_code code, o.guild_id guildId, o.customer_id customerId, o.product_name product, o.quantity,
     o.amount_paid paid, COALESCE(unixepoch(o.paid_at),unixepoch(o.created_at))*1000 since,
-    c.state, c.choice, c.detail, c.channel_id channelId, c.message_id messageId, c.sent_at sentAt, c.chosen_at chosenAt,
+    d.due_at dueAt, c.state, c.choice, c.detail, c.channel_id channelId, c.message_id messageId, c.sent_at sentAt, c.chosen_at chosenAt,
     EXISTS(SELECT 1 FROM tickets t WHERE t.guild_id=o.guild_id AND t.customer_id=o.customer_id AND t.status='OPEN'
       AND (t.related_order_code=o.order_code OR t.channel_id=o.ticket_channel_id)) hasTicket
-  FROM orders o LEFT JOIN late_order_choices c ON c.order_code=o.order_code
+  FROM orders o LEFT JOIN late_order_choices c ON c.order_code=o.order_code LEFT JOIN order_due_dates d ON d.order_code=o.order_code
   WHERE o.guild_id IN ('${STORE}','WEB') AND o.status='PROCESSING' AND o.payment_status='PAID'
     AND o.delivered_at IS NULL AND COALESCE(o.fulfillment_mode,'')<>'SUPPLIER'`;
 
@@ -41,10 +41,10 @@ function group(row, now) {
   return row.guildId === STORE && /^\d{17,20}$/.test(row.customerId) && row.hasTicket ? 'ask' : 'unreachable';
 }
 
-/** Paid, undelivered orders older than `days`, oldest first. */
+/** Paid, undelivered orders past their promised date, or older than `days` when nothing was promised. Oldest first. */
 export function lateOrders(db, { now = Date.now(), days = LATE_DAYS } = {}) {
   return db.prepare(`${SELECT} ORDER BY since, o.id`).all()
-    .filter(row => row.state || now - row.since >= lateAfter(row.product, days))
+    .filter(row => row.state || (row.dueAt ? now >= row.dueAt : now - row.since >= lateAfter(row.product, days)))
     .map(row => ({ ...row, group: group(row, now) }));
 }
 

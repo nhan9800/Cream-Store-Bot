@@ -195,6 +195,15 @@ describe('Telegram home banner', () => {
   });
 });
 
+describe('Telegram order screen', () => {
+  it('shows the promised date only while the shop is preparing the goods', () => {
+    const order = { orderCode: 'CN_123456', productName: NAME, quantity: 1, totalAmount: 50000, dueAt: Date.parse('2027-01-02T21:00:00+07:00') };
+    const shown = (state, extra) => views.orderView(createUi(null, false), { ...order, ...extra }, state).caption;
+    expect(shown('working')).toContain('Hẹn giao: <b>trước 21:00 ngày 02/01</b>');
+    for (const caption of [shown('working', { dueAt: null }), shown('done'), shown('unpaid'), shown('review')]) expect(caption).not.toContain('Hẹn giao');
+  });
+});
+
 describe('Telegram shop with the real order engine', () => {
   it('is automatic up to payment, then waits for the owner to hand the goods over', async () => {
     const t = fixture();
