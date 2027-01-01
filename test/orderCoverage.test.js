@@ -157,10 +157,13 @@ describe('warranty saved on the order', () => {
     const { order_code: code } = create({ warrantyText: 'Bảo hành 7 ngày' });
     db.prepare("UPDATE orders SET payment_status='PAID', amount_paid=100000 WHERE order_code=?").run(code);
     setOrderStatus(code, 'COMPLETED');
-    db.prepare("UPDATE orders SET completed_at='2026-12-01T00:00:00.000Z', expiry_at='2027-01-01T00:00:00.000Z' WHERE order_code=?").run(code);
+    // Relative dates: the 7-day warranty is over, the one-month pack still runs, so there is always something to refund.
+    const day = offset => new Date(Date.now() + offset * 86400000).toISOString();
+    const completedAt = day(-10), warrantyEnd = new Date(Date.parse(completedAt) + 7 * 86400000).toISOString();
+    db.prepare('UPDATE orders SET completed_at=?, expiry_at=? WHERE order_code=?').run(completedAt, day(20), code);
     const view = (options = { includeOwnership: true }) => { const order = getOrderByCode(code); return buildCustomerOrderView(order, { ...options, refund: orderRefundStatus(order) }); };
     const list = () => { const rows = [getOrderByCode(code)]; attachMemberCare(rows); return rows[0]; };
-    const warranty = { text: 'Bảo hành 7 ngày', none: false, until: '2026-12-08T00:00:00.000Z' };
+    const warranty = { text: 'Bảo hành 7 ngày', none: false, until: warrantyEnd };
     expect(view()).toMatchObject({ warranty, refund: null });
     expect(list()).toMatchObject({ warranty, refund: null });
     expect(view({})).not.toHaveProperty('warranty');
