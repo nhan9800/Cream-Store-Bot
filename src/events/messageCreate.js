@@ -20,6 +20,7 @@ import { moderateMessage } from '../services/aiModerationService.js';
 import { scanScamMessage, incrementLinkWarningCount, logAbuseEvent } from '../utils/antiScam.js';
 import { quarantineDetectedScamMessage } from '../services/scamProtectionService.js';
 import { createEmojiResolver } from '../utils/emojiHelper.js';
+import { isStaffNamedNitroTicket } from '../utils/formatters.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from '../database/db.js';
@@ -386,8 +387,9 @@ export async function execute(message) {
     const isNichu2mKeyword = /nichu\s*2\s*m|nitro\s*2\s*m|nichu\s*2\s*tháng|nitro\s*2\s*tháng/i.test(message.content);
     const hasGmail = /[a-zA-Z0-9._%+-]+@gmail\.com/i.test(message.content);
     
-    // Logic dự phòng thông minh: Nếu tên channel ticket có chứa nitro/nichu/trial/boost và tin nhắn chứa gmail
-    const isNitroTicketChan = /nitro|nichu|boost|trial/i.test(message.channel.name);
+    // Dự phòng khi nhân viên tự đặt tên kênh theo Nitro. Tên do bot đặt có ở mọi gói Nitro nên không tính,
+    // vì hướng dẫn này chỉ dành cho gói 2 tháng.
+    const isNitroTicketChan = isStaffNamedNitroTicket(message.channel.name, ticket.ticket_code);
     
     let isNitro2mOrder = false;
     if (ticket.related_order_code) {
