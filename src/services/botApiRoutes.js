@@ -785,7 +785,9 @@ export function registerBotApiRoutes(app) {
                 if ([
                   'shop_name', 'shop_description', 'hotline', 
                   'discord_link', 'facebook_link', 'support_email', 
-                  'maintenance_mode'
+                  'maintenance_mode',
+                  // JSON notes the owner writes in the web admin; the website validates and shows them.
+                  'service_status'
                 ].includes(r.key)) {
                     settings[r.key] = r.value;
                 }
