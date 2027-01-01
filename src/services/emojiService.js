@@ -690,13 +690,41 @@ export function resolveLiveCustomEmoji(candidate, guildId) {
   return '';
 }
 
+/** The token itself when it is exactly a current emoji of this server. */
+function liveServerEmoji(guildId, token) {
+  const id = parseDiscordEmoji(token)?.id;
+  const live = id && global.discordClient?.guilds?.cache?.get?.(String(guildId))?.emojis?.cache?.get?.(id);
+  return live && asLiveMention(live) === token ? token : '';
+}
+
+function usedInOrderName(token) {
+  try {
+    return Boolean(db.prepare('SELECT 1 FROM orders WHERE instr(product_name, ?) > 0 LIMIT 1').get(token));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Staff decorate the product name in /order with emoji of their own server.
+ * Those stay as typed, even when the emoji's name also matches a slot of the
+ * bot's pack (the Spotify logo used to become a music note). Any other old
+ * icon is still replaced by the current pack artwork.
+ */
+function presentationEmoji(guildId, token) {
+  const themed = resolveLiveCustomEmoji(token, guildId);
+  if (themed === token || !liveServerEmoji(guildId, token)) return themed;
+  return usedInOrderName(token) ? token : themed;
+}
+
 export function sanitizeCustomEmojiText(guildId, text, { legacySlots = {} } = {}) {
   const replaceTokens = (part) => part.replace(/<a?:[a-zA-Z0-9_]+:\d+>|:[a-zA-Z0-9_]+:/g, (token) => {
     const parsed = parseDiscordEmoji(token);
     const name = parsed?.name || token.match(/^:([a-zA-Z0-9_]+):$/)?.[1];
     const explicitSlot = legacySlots[parsed?.id] || legacySlots[name] || legacySlots[normalizedEmojiName(name)];
     if (!token.startsWith('<') && !explicitSlot && !getCanonicalEmojiSlot(name)) return token;
-    return explicitSlot ? getEmoji(guildId, explicitSlot) : resolveLiveCustomEmoji(token, guildId);
+    if (explicitSlot) return getEmoji(guildId, explicitSlot);
+    return presentationEmoji(guildId, token);
   });
   // Delivered credentials, examples, timestamps and links are literal data.
   // Only presentation outside protected spans is normalized; unknown colon
@@ -732,7 +760,7 @@ export function formatProductDisplayName(guildId, productName, fallbackResolver 
       slotName.toLowerCase() === lookupName
       || aliases.some((alias) => alias.toLowerCase() === lookupName)
     ))?.[0];
-    return resolveProductEmoji(guildId, token)
+    return liveServerEmoji(guildId, token) || resolveProductEmoji(guildId, token)
       || (slot && typeof fallbackResolver === 'function' ? resolveLiveCustomEmoji(fallbackResolver(slot), guildId) : '')
       || '';
   };
