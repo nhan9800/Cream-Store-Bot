@@ -6,11 +6,11 @@ import { consumeManualAnnouncementWrite } from './manualAnnouncementWrite.js';
 
 const installed = Symbol('cenar.liveEmojiBoundary');
 const CUSTOM_TOKEN = /<a?:[A-Za-z0-9_]+:\d+>/g;
-function componentEmoji(value,guildId) {
-  const live = resolveLiveCustomEmoji(value,guildId);
-  const match = live.match(/^<(a?):([A-Za-z0-9_]+):(\d+)>$/);
+function mentionEmoji(mention) {
+  const match = mention.match(/^<(a?):([A-Za-z0-9_]+):(\d+)>$/);
   return match ? {id:match[3],name:match[2],animated:match[1]==='a'} : null;
 }
+const componentEmoji = (value,guildId) => mentionEmoji(resolveLiveCustomEmoji(value,guildId));
 export function normalizeMessagePresentation(payload,guildId) {
   if (!payload || typeof payload !== 'object') return payload;
   const text = value => typeof value === 'string' ? sanitizeCustomEmojiText(guildId,value) : value;
@@ -29,12 +29,14 @@ export function normalizeMessagePresentation(payload,guildId) {
     if (typeof result.description === 'string') result.description=plain(result.description);
     // Discord labels cannot render custom emoji markup; emoji is a separate
     // field. Values/custom_ids are protocol data and are never rewritten.
+    let fromLabel=false;
     if (!result.emoji && typeof result.label==='string') {
+      // text() has already verified this token, so it is not looked up again.
       const token=text(result.label).match(CUSTOM_TOKEN)?.[0];
-      if (token) result.emoji=componentEmoji(token,guildId);
+      if (token) { result.emoji=mentionEmoji(token); fromLabel=true; }
     }
     for (const key of ['label','placeholder']) if (typeof result[key]==='string') result[key]=plain(result[key]);
-    if (result.emoji) {
+    if (result.emoji && !fromLabel) {
       const emoji=componentEmoji(result.emoji,guildId);
       if (emoji) result.emoji=emoji; else delete result.emoji;
     }
