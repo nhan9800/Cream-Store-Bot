@@ -115,6 +115,13 @@ describe('CapCut purchase quoted-price guard', () => {
 });
 
 describe('review before payment', () => {
+  it('names the ticket after the service, not its shop category', async () => {
+    mocks.product = { ...mocks.product, product_key: 'discord-nitro-boost-1-thang-login', name: 'Discord Nitro Boost 1 Tháng (Login)', service_type: 'GAME' };
+    const user = await review();
+    await press(user, 'qr');
+    expect(user.channelFixture.setName).toHaveBeenCalledExactlyOnceWith('nitro-fixture');
+  });
+
   it('shows product, duration, warranty, total and wallet without creating or charging anything', async () => {
     const user = await review('100000', { quantity: '3' });
     untouched();

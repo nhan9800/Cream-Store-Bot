@@ -189,6 +189,41 @@ export function buildTicketChannelName(ticketCode, prefix = 'ticket') {
   return sanitizeChannelName(`${prefix}-${shortId}`);
 }
 
+// A shop category ("GAME", "AI", "STREAMING") covers many services, so staff could not tell a Nitro
+// ticket from its channel name. First match wins: Decor names also mention Nitro, API names mention Claude.
+const TICKET_PREFIX_BY_PRODUCT = [
+  [/\bdecor\b/, 'decor'],
+  [/server boost/, 'boost-server'],
+  [/nitro/, 'nitro'],
+  [/\bapi\b/, 'api'],
+  [/chat ?gpt/, 'chatgpt'],
+  [/claude/, 'claude'],
+  [/gemini/, 'gemini'],
+  [/adobe/, 'adobe'],
+  [/capcut/, 'capcut'],
+  [/canva/, 'canva'],
+  [/office 365/, 'office'],
+  [/netflix/, 'netflix'],
+  [/spotify/, 'spotify'],
+  [/youtube/, 'youtube'],
+  [/duolingo/, 'duolingo'],
+  [/locket/, 'locket'],
+  [/gear ?up/, 'gearup'],
+  [/exitlag/, 'exitlag'],
+];
+
+/** Channel prefix for an order ticket, from the product the customer bought. */
+export function ticketPrefixForProduct(productName) {
+  const name = plainOrderName(productName).toLowerCase();
+  return TICKET_PREFIX_BY_PRODUCT.find(([pattern]) => pattern.test(name))?.[1] ?? 'ticket';
+}
+
+/** Staff renamed the channel after Nitro. The bot's own "nitro-…" names do not say which Nitro plan was bought. */
+export function isStaffNamedNitroTicket(channelName, ticketCode) {
+  return /nitro|nichu|boost|trial/i.test(channelName)
+    && !['nitro', 'boost-server'].some((prefix) => channelName === buildTicketChannelName(ticketCode, prefix));
+}
+
 export function buildWarrantyChannelName(orderCode) {
   const shortId = String(orderCode ?? '')
     .replace(/^(CN|CR)_/, '')

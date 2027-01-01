@@ -16,7 +16,7 @@ import { activeTicketCreations, getTicketCategoryId } from '../events/shared.js'
 import { aiProductDuration, aiProductSubscriptionDuration } from '../utils/aiProductFacts.js';
 import { buildTicketControlComponents, buildTicketWelcomeV2 } from '../utils/embeds.js';
 import { createEmojiResolver, withButtonEmoji } from '../utils/emojiHelper.js';
-import { buildOrderLogContent, buildTicketChannelName } from '../utils/formatters.js';
+import { buildOrderLogContent, buildTicketChannelName, ticketPrefixForProduct } from '../utils/formatters.js';
 import { catalogWarrantyText, coverageText } from '../utils/orderCoverage.js';
 import { canOpenMultipleOrderTickets, TICKET_MEMBER_PERMISSIONS } from '../utils/permissions.js';
 import { ensureRateLimit } from './abuseService.js';
@@ -234,7 +234,7 @@ async function placeOrder(interaction, entry, method) {
   getCenarHub()?.upsertUser({ discord_id: user.id, discord_username: user.username, display_name: interaction.member?.displayName })
     .catch((error) => console.error('[HUB] Lỗi upsertUser:', error.message));
   await channel.setName(isCtv ? `🥝-ctv-${ticket.ticket_code}`
-    : buildTicketChannelName(ticket.ticket_code, (product.service_type || 'ticket').toLowerCase())).catch(() => null);
+    : buildTicketChannelName(ticket.ticket_code, ticketPrefixForProduct(product.name))).catch(() => null);
 
   let order;
   try {
